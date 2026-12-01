@@ -39,7 +39,7 @@ export const AccessCheckView: React.FC<IAccessCheckViewProps> = (props) => {
       {environmentName && loading && <Spinner label="Rechte werden geprüft …" labelPosition="right" />}
       {environmentName && !loading && check?.status === 'noAccess' && (
         <MessageBar messageBarType={MessageBarType.error} isMultiline>
-          {check.message} Bitte beim Environment-Admin die Rolle <strong>System Customizer</strong> anfragen.
+          {check.message} Bitte bei der verantwortlichen Person der Umgebung die Rolle <strong>System Customizer</strong> anfragen.
           {helpUrl && <> <Link href={helpUrl} target="_blank" rel="noreferrer" underline>Zugriff anfragen</Link></>}
           {onRecheck && <> · <Link onClick={onRecheck} underline>Rechte erneut prüfen</Link></>}
         </MessageBar>
@@ -74,13 +74,13 @@ export const AccessCheckView: React.FC<IAccessCheckViewProps> = (props) => {
           </ul>
           {check.accessMode !== undefined && check.accessMode !== 0 && (
             <MessageBar messageBarType={MessageBarType.warning} isMultiline>
-              Dein Zugriff in diesem Environment ist eingeschränkt (z. B. ohne gültige Lizenz). Rechte können dadurch
+              Dein Zugriff in dieser Umgebung ist eingeschränkt (z. B. ohne gültige Lizenz). Rechte können dadurch
               trotz passender Rolle fehlen.
             </MessageBar>
           )}
           {missing.length > 0 && (
             <MessageBar messageBarType={MessageBarType.error} isMultiline>
-              Dir fehlt hier: <strong>{missing.map(m => m.label).join(', ')}</strong>. Bitte beim Environment-Admin die Rolle{' '}
+              Dir fehlt hier: <strong>{missing.map(m => m.label).join(', ')}</strong>. Bitte bei der verantwortlichen Person der Umgebung die Rolle{' '}
               <strong>{missing.some(m => m.role === 'System Administrator') ? 'System Administrator' : 'System Customizer'}</strong>{' '}
               anfragen. <Link onClick={onShowHelp} underline>Welche Rechte brauche ich?</Link>
               {helpUrl && <> · <Link href={helpUrl} target="_blank" rel="noreferrer" underline>Zugriff anfragen</Link></>}
@@ -100,10 +100,12 @@ export interface IContentSummaryProps {
   loading: boolean;
   error?: string;
   content?: ISolutionContent;
+  /** Flow/App/Agent: Inhalt wurde automatisch zusammengestellt */
+  objectMode?: boolean;
 }
 
 /** Was steckt in der Solution? (Root-Komponenten nach Typ, Cloud-Flows mit Namen) */
-export const ContentSummary: React.FC<IContentSummaryProps> = ({ loading, error, content }) => {
+export const ContentSummary: React.FC<IContentSummaryProps> = ({ loading, error, content, objectMode }) => {
   const [showNames, setShowNames] = React.useState(false);
   const namesId = React.useId();
   if (loading) {
@@ -146,8 +148,9 @@ export const ContentSummary: React.FC<IContentSummaryProps> = ({ loading, error,
         </div>
       )}
       <Text variant="small" className={styles.muted} block>
-        Fehlt hier etwas (z. B. eine App, ein Flow oder eine Tabelle)? Dann ist es nicht in der Solution und wird nicht
-        übertragen – im Maker-Portal unter „Vorhandene hinzufügen“ ergänzen.
+        {objectMode
+          ? 'Diese Teile hat das Webpart automatisch zusammengestellt. Du musst nichts ergänzen.'
+          : 'Fehlt hier etwas (z. B. eine App, ein Flow oder eine Tabelle)? Dann ist es nicht in der Solution und wird nicht übertragen – im Maker-Portal unter „Vorhandene hinzufügen“ ergänzen.'}
       </Text>
     </Stack>
   );
@@ -160,10 +163,11 @@ export interface IDependencyReportViewProps {
   error?: string;
   report?: IDependencyReport;
   targetName?: string;
+  objectMode?: boolean;
 }
 
 /** Fehlende Abhängigkeiten: nicht in der Solution enthalten bzw. benötigte Solutions im Ziel. */
-export const DependencyReportView: React.FC<IDependencyReportViewProps> = ({ loading, error, report, targetName }) => {
+export const DependencyReportView: React.FC<IDependencyReportViewProps> = ({ loading, error, report, targetName, objectMode }) => {
   if (loading) {
     return <Spinner label="Abhängigkeiten werden geprüft …" labelPosition="right" />;
   }
@@ -192,9 +196,13 @@ export const DependencyReportView: React.FC<IDependencyReportViewProps> = ({ loa
     <Stack tokens={{ childrenGap: 8 }}>
       {report.notInSolution.length > 0 && (
         <MessageBar messageBarType={MessageBarType.warning} isMultiline>
-          <strong>{report.notInSolution.length} Komponente{report.notInSolution.length === 1 ? '' : 'n'} wird von der Solution benötigt, ist aber nicht enthalten.</strong>{' '}
-          Gibt es sie im Ziel nicht schon, scheitert der Import. Am besten im Maker-Portal in die Solution aufnehmen
-          („Vorhandene hinzufügen“) und danach hier „Solutions neu laden“.
+          {objectMode
+            ? <><strong>{report.notInSolution.length} benötigte{report.notInSolution.length === 1 ? 's Teil kommt' : ' Teile kommen'} nicht automatisch mit.</strong>{' '}
+              Gibt es {report.notInSolution.length === 1 ? 'es' : 'sie'} im Ziel nicht schon, schlägt der Transfer fehl. Bitte wende dich an deine
+              Power-Platform-Ansprechperson – am einfachsten wird dann eine gemeinsame Lösung übertragen.</>
+            : <><strong>{report.notInSolution.length} Komponente{report.notInSolution.length === 1 ? '' : 'n'} wird von der Solution benötigt, ist aber nicht enthalten.</strong>{' '}
+              Gibt es sie im Ziel nicht schon, scheitert der Import. Am besten im Maker-Portal in die Solution aufnehmen
+              („Vorhandene hinzufügen“) und danach hier „Solutions neu laden“.</>}
           <ul className={styles.helpList}>
             {report.notInSolution.slice(0, 15).map((m, i) => (
               <li key={i}>{m.label}{m.neededBy.length > 0 && <span className={styles.muted}> – benötigt von {m.neededBy.join(', ')}</span>}</li>

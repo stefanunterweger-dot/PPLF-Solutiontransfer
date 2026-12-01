@@ -64,14 +64,14 @@ export const EnvironmentPicker: React.FC<IEnvironmentPickerProps> = (props) => {
       <VirtualizedComboBox
         componentRef={comboRef}
         label={label}
-        placeholder={`${baseList.length} Environments – Name, Typ oder URL eingeben …`}
+        placeholder={`${baseList.length} Umgebungen – Name, Typ oder URL eingeben …`}
         options={options}
         selectedKey={selectedId || null}
         disabled={disabled}
         allowFreeInput
         autoComplete="off"
         onRenderLowerContent={() => options.length === 0
-          ? <Text variant="small" className={styles.muted} styles={{ root: { display: 'block', padding: '8px 12px' } }}>Keine Treffer – „Environment fehlt?“ nutzen</Text>
+          ? <Text variant="small" className={styles.muted} styles={{ root: { display: 'block', padding: '8px 12px' } }}>Keine Treffer – „Umgebung fehlt?“ nutzen</Text>
           : null}
         useComboBoxAsMenuWidth
         openOnKeyboardFocus
@@ -111,7 +111,7 @@ export const EnvironmentPicker: React.FC<IEnvironmentPickerProps> = (props) => {
       {selected && (
         <Text variant="small" className={styles.muted}>
           {skuLabel(selected.sku)} · {selected.region} · {selected.instanceUrl}
-          {selected.isManaged ? ' · Managed Environment' : ''}
+          {selected.isManaged ? ' · verwaltete Umgebung' : ''}
           {noAccess(selected.id) && <span className={styles.noAccessTag}> · kein Zugriff</span>}
         </Text>
       )}

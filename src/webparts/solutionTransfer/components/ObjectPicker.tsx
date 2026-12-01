@@ -69,7 +69,7 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
       selection.setKeySelected(selectedId, true, false);
     }
     selection.setChangeEvents(true, true);
-  }, [items, selectedId]);
+  }, [items, selectedId, disabled]);
 
   const columns: IColumn[] = [
     {
@@ -102,7 +102,7 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
         />
         <Toggle
           inlineLabel
-          label="Nur meine"
+          label="Nur von mir erstellte"
           checked={onlyMine}
           disabled={disabled}
           onChange={(_, c) => setOnlyMine(!!c)}
@@ -123,7 +123,8 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
               : `${items.length}${more ? '+' : ''} ${labels.many}${more ? ' – bitte Suche verwenden, um weitere zu finden' : ''}`}
           </Text>
           {items.length > 0 && (
-            <div className={styles.solutionList} data-is-scrollable="true">
+            <div className={styles.solutionList} data-is-scrollable="true" aria-disabled={disabled}
+              style={disabled ? { pointerEvents: 'none', opacity: 0.7 } : undefined}>
               <DetailsList
                 items={items}
                 columns={columns}
@@ -140,12 +141,15 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
           {kind !== 'agent' && (
             <MessageBar messageBarType={MessageBarType.info} isMultiline>
               {kind === 'flow'
-                ? <>Dein Flow ist nicht in der Liste? Dann liegt er unter „Meine Flows“ außerhalb von Dataverse. Diese Flows
-                  werden in einer der nächsten Versionen unterstützt. Bis dahin: Flow im Power-Automate-Portal über
-                  „Solutions → Vorhandene hinzufügen → Außerhalb von Dataverse“ in eine Solution aufnehmen.</>
-                : <>Deine App ist nicht in der Liste? Dann liegt sie außerhalb von Dataverse. Solche Apps werden in einer der
-                  nächsten Versionen unterstützt. Bis dahin: App im Maker-Portal über „Solutions → Vorhandene hinzufügen →
-                  Außerhalb von Dataverse“ in eine Solution aufnehmen.</>}
+                ? <><strong>Dein Flow fehlt?</strong> 1. Schalte „Nur von mir erstellte“ aus – dann siehst du auch Flows, die
+                  andere mit dir geteilt haben. 2. Fehlt er immer noch, wurde er außerhalb einer Lösung erstellt (in Power
+                  Automate unter „Meine Flows“). Solche Flows kann das Webpart bald übertragen. Bis dahin kannst du ihn selbst
+                  in eine Lösung holen: in Power Automate links „Lösungen“ → Lösung öffnen → „Vorhandene hinzufügen“ →
+                  „Automatisierung“ → „Cloud-Flow“ → „Außerhalb von Dataverse“.</>
+                : <><strong>Deine App fehlt?</strong> 1. Schalte „Nur von mir erstellte“ aus – dann siehst du auch Apps, die
+                  andere mit dir geteilt haben. 2. Fehlt sie immer noch, wurde sie außerhalb einer Lösung erstellt. Solche Apps
+                  kann das Webpart bald übertragen. Bis dahin kannst du sie selbst in eine Lösung holen: in Power Apps links
+                  „Lösungen“ → Lösung öffnen → „Vorhandene hinzufügen“ → „App“ → „Canvas-App“ → „Außerhalb von Dataverse“.</>}
               {' '}<Link href={portalLink} target="_blank" rel="noreferrer" underline>Im Portal öffnen</Link>
             </MessageBar>
           )}

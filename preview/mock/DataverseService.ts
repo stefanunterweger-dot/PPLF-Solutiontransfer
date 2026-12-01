@@ -128,6 +128,8 @@ export class DataverseService {
     await wait(700); return { solutionid: `tmp-${uniqueName}`, uniquename: uniqueName, friendlyname: friendlyName, version, ismanaged: false };
   }
   public async addSolutionComponent(): Promise<void> { await wait(600); }
+  public async deleteStaleTransferPackages(): Promise<void> { await wait(100); }
+  public async removeManagedTables(): Promise<number> { await wait(100); return 0; }
   public async deleteSolution(): Promise<void> { await wait(300); }
   public async findBot(): Promise<{ botid: string; statuscode: number }> { await wait(300); return { botid: 'bot-1', statuscode: 3 }; }
   public async waitForBotProvisioning(_id: string, p: (t: string) => void): Promise<number> { p('Agent wird im Ziel bereitgestellt …'); await wait(1500); return 1; }

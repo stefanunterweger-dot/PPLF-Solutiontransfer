@@ -8,7 +8,7 @@ export interface IProgressSectionProps {
   steps: ITransferStep[];
   log: ILogLine[];
   running: boolean;
-  result?: { succeeded: boolean; message: string };
+  result?: { succeeded: boolean; message: string; warning?: boolean };
   exportFile?: ISolutionFile;
   backupFile?: ISolutionFile;
   targetSolutionsUrl?: string;
@@ -69,10 +69,10 @@ export const ProgressSection: React.FC<IProgressSectionProps> = (props) => {
       </ul>
 
       {result && !running && (
-        <MessageBar messageBarType={result.succeeded ? MessageBarType.success : MessageBarType.error} isMultiline>
+        <MessageBar messageBarType={!result.succeeded ? MessageBarType.error : result.warning ? MessageBarType.warning : MessageBarType.success} isMultiline>
           {result.message}
           {result.succeeded && targetSolutionsUrl && (
-            <> <Link href={targetSolutionsUrl} target="_blank" rel="noreferrer" underline>Im Ziel-Environment öffnen</Link></>
+            <> <Link href={targetSolutionsUrl} target="_blank" rel="noreferrer" underline>Im Ziel öffnen</Link></>
           )}
         </MessageBar>
       )}

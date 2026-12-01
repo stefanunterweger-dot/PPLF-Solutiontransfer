@@ -85,7 +85,7 @@ export const AddEnvironmentDialog: React.FC<IAddEnvironmentDialogProps> = ({ hid
       });
     } catch (e) {
       if (run === runRef.current) {
-        setError(`Kein Zugriff auf dieses Environment oder URL falsch: ${errorMessage(e)}`);
+        setError(`Kein Zugriff auf diese Umgebung oder URL falsch: ${errorMessage(e)}`);
       }
     } finally {
       if (run === runRef.current) {
@@ -98,21 +98,21 @@ export const AddEnvironmentDialog: React.FC<IAddEnvironmentDialogProps> = ({ hid
     <Dialog
       hidden={hidden}
       onDismiss={onDismiss}
-      dialogContentProps={{ type: DialogType.normal, title: 'Environment fehlt?' }}
+      dialogContentProps={{ type: DialogType.normal, title: 'Umgebung fehlt?' }}
       minWidth={480}
     >
       <Stack tokens={{ childrenGap: 10 }}>
         <Text block>
-          In der Liste erscheinen sicher die Environments, in denen du <strong>Environment Maker</strong> oder System
-          Administrator bist. Fehlt ein Environment (z. B. weil du dort nur <strong>System Customizer</strong> bist),
-          gib hier seine URL ein.
+          In der Liste erscheinen sicher die Umgebungen, in denen du <strong>Environment Maker</strong> oder System
+          Administrator bist. Fehlt eine Umgebung (z. B. weil du dort nur <strong>System Customizer</strong> bist),
+          gib hier ihre URL ein.
         </Text>
         <Text variant="small" block>
-          Die URL bekommst du vom Environment-Admin (Power Platform Admin Center → Environment → „Environment-URL“) oder
-          aus der Adresszeile einer modellgesteuerten App dieses Environments – die komplette Adresse einfügen genügt.
+          Die URL bekommst du vom Environment-Admin (Power Platform Admin Center → Umgebung → „Umgebungs-URL“) oder
+          aus der Adresszeile einer modellgesteuerten App dieser Umgebung – die komplette Adresse einfügen genügt.
         </Text>
         <TextField
-          label="Environment-URL"
+          label="Adresse der Umgebung (URL)"
           placeholder="https://contoso.crm4.dynamics.com"
           value={url}
           disabled={busy}

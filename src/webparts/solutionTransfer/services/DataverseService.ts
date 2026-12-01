@@ -773,17 +773,19 @@ export class DataverseService {
     const filters: string[] = [];
     let path: string;
     if (kind === 'flow') {
-      filters.push('category eq 5', 'type eq 1');
+      filters.push('category eq 5', 'type eq 1', 'ismanaged eq false');
       if (term) { filters.push(`contains(name,'${term}')`); }
       if (userId) { filters.push(`_ownerid_value eq ${userId}`); }
       path = `workflows?$select=workflowid,name,statecode,modifiedon,_ownerid_value&$orderby=name&$top=201&$filter=${encodeURIComponent(filters.join(' and '))}`;
     } else if (kind === 'app') {
+      // Nur klassische Canvas-Apps (keine Komponentenbibliotheken/benutzerdefinierten Seiten), nur bearbeitbare
+      filters.push('canvasapptype eq 0', 'ismanaged eq false');
       if (term) { filters.push(`contains(displayname,'${term}')`); }
       if (userId) { filters.push(`_ownerid_value eq ${userId}`); }
       path = `canvasapps?$select=canvasappid,displayname,name,lastpublishtime,_ownerid_value` +
         (filters.length ? `&$filter=${encodeURIComponent(filters.join(' and '))}` : '');
     } else {
-      filters.push('statecode eq 0');
+      filters.push('statecode eq 0', 'ismanaged eq false');
       if (term) { filters.push(`contains(name,'${term}')`); }
       if (userId) { filters.push(`_ownerid_value eq ${userId}`); }
       path = `bots?$select=botid,name,schemaname,statuscode,publishedon,modifiedon,_ownerid_value&$orderby=name&$top=201&$filter=${encodeURIComponent(filters.join(' and '))}`;
@@ -839,7 +841,8 @@ export class DataverseService {
     const existing = await this.getSolutionByUniqueName(uniqueName);
     if (existing) {
       if (existing.ismanaged) {
-        throw new Error(`Im Quell-Environment gibt es bereits eine verwaltete Solution "${uniqueName}".`);
+        throw new Error('In dieser Umgebung ist das Objekt eine fertige, schreibgeschützte Version (aus einem früheren Transfer). ' +
+          'Bitte aus der ursprünglichen Umgebung übertragen.');
       }
       await this.setSolutionVersion(existing.solutionid, version);
       return { ...existing, version };
@@ -849,7 +852,8 @@ export class DataverseService {
       uniquename: uniqueName,
       friendlyname: friendlyName.substring(0, 255),
       version,
-      description: 'Vorübergehendes Transfer-Paket des Webparts "Solution Transfer". Kann gelöscht werden – die enthaltenen Komponenten bleiben erhalten.',
+      description: 'Hilfs-Lösung des Webparts "Solution Transfer". In der Quelle nach dem Transfer überflüssig (wird automatisch gelöscht). ' +
+        'Im Ziel als verwaltete Version installiert: NICHT löschen – das würde das übertragene Objekt entfernen.',
       'publisherid@odata.bind': `/publishers(${publisherId})`
     });
     const created = await this.getSolutionByUniqueName(uniqueName);
@@ -868,6 +872,45 @@ export class DataverseService {
       AddRequiredComponents: addRequired,
       DoNotIncludeSubcomponents: false
     });
+  }
+
+  /**
+   * Löscht liegen gebliebene eigene Transfer-Pakete (z. B. nach geschlossenem Browser-Tab), älter als die angegebene Zeit.
+   * Nicht verwaltete Solutions: nur der Container wird gelöscht, die Komponenten bleiben erhalten.
+   */
+  public async deleteStaleTransferPackages(keepUniqueName: string, olderThanHours: number): Promise<void> {
+    const me = await this.getUserId();
+    const cutoff = new Date(Date.now() - olderThanHours * 3600000).toISOString();
+    const filter = `startswith(uniquename,'pplf_xfer_') and ismanaged eq false and _createdby_value eq ${me} and modifiedon lt ${cutoff}`;
+    const res = await this._get<IODataList<{ solutionid: string; uniquename: string }>>(
+      `solutions?$select=solutionid,uniquename&$filter=${encodeURIComponent(filter)}`);
+    for (const s of res.value) {
+      if (s.uniquename !== keepUniqueName) {
+        await this.deleteSolution(s.solutionid).then(() => undefined, () => undefined);
+      }
+    }
+  }
+
+  /**
+   * Entfernt verwaltete Tabellen (z. B. Systemtabellen wie account), die AddRequiredComponents mit ins Paket gezogen hat.
+   * Sie existieren im Ziel bereits bzw. gehören zu einer anderen Solution – die Vollständigkeitsprüfung meldet Fehlendes.
+   */
+  public async removeManagedTables(solutionUniqueName: string, solutionId: string): Promise<number> {
+    const rows = await this._getAll<{ objectid: string }>(
+      `solutioncomponents?$select=objectid&$filter=${encodeURIComponent(`_solutionid_value eq ${solutionId} and componenttype eq 1`)}`);
+    let removed = 0;
+    for (const r of rows) {
+      try {
+        const e = await this._get<{ IsManaged?: boolean }>(`EntityDefinitions(${r.objectid})?$select=IsManaged`);
+        if (e.IsManaged) {
+          await this._post('RemoveSolutionComponent', { ComponentId: r.objectid, ComponentType: 1, SolutionUniqueName: solutionUniqueName });
+          removed++;
+        }
+      } catch {
+        // einzelne Tabelle nicht prüfbar – bleibt im Paket
+      }
+    }
+    return removed;
   }
 
   /** Löscht eine (nicht verwaltete) Solution. Bei nicht verwalteten Solutions bleiben die Komponenten erhalten. */

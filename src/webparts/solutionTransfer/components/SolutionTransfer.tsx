@@ -38,6 +38,17 @@ interface IIssue {
   text: string;
 }
 
+/** Passende Übersicht im Ziel je Typ (Flows, Apps, Agents oder Lösungen). */
+function targetListUrl(kind: TransferKind | undefined, envId: string): string {
+  const env = encodeURIComponent(envId);
+  switch (kind) {
+    case 'flow': return `https://make.powerautomate.com/environments/${env}/flows`;
+    case 'app': return `https://make.powerapps.com/environments/${env}/apps`;
+    case 'agent': return `https://copilotstudio.microsoft.com/environments/${env}/bots`;
+    default: return PowerPlatformService.makerSolutionsUrl(envId);
+  }
+}
+
 const NO_ACCESS_KEY = 'pplf-solutiontransfer-noaccess-v1';
 
 function readNoAccess(): Set<string> {
@@ -118,7 +129,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const [running, setRunning] = React.useState(false);
   const [steps, setSteps] = React.useState<ITransferStep[]>([]);
   const [log, setLog] = React.useState<ILogLine[]>([]);
-  const [result, setResult] = React.useState<{ succeeded: boolean; message: string; nextSteps?: INextStep[] }>();
+  const [result, setResult] = React.useState<{ succeeded: boolean; message: string; nextSteps?: INextStep[]; warning?: boolean }>();
   const [exportFile, setExportFile] = React.useState<ISolutionFile>();
   const [backupFile, setBackupFile] = React.useState<ISolutionFile>();
   const [historyToken, setHistoryToken] = React.useState(0);
@@ -133,6 +144,10 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const [preparedObjectId, setPreparedObjectId] = React.useState<string>();
   // Vorbereitetes Transfer-Paket in der Quelle – wird nach dem Transfer bzw. beim Abbrechen wieder entfernt
   const tempPackageRef = React.useRef<{ instanceUrl: string; solutionId: string } | undefined>();
+  // Generation der Vorbereitung – veraltete Ergebnisse (Quelle/Objekt gewechselt) werden verworfen
+  const prepareGenRef = React.useRef(0);
+  // Zuletzt übertragenes Objekt (für die Anzeige "übertragen – noch einmal?")
+  const [transferredObjectId, setTransferredObjectId] = React.useState<string>();
   const isObjectMode = !!kind && kind !== 'solution';
 
   // Prüfung: Rechte, Inhalt, Abhängigkeiten
@@ -229,6 +244,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
 
   /** Vorbereitetes Transfer-Paket verwerfen (in der Quelle löschen – Komponenten bleiben unverändert). */
   const discardPackage = React.useCallback((): void => {
+    prepareGenRef.current++;
     const temp = tempPackageRef.current;
     tempPackageRef.current = undefined;
     if (temp) {
@@ -240,11 +256,25 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
 
   // Beim Schließen der Seite nicht verwendetes Paket aufräumen (Best effort)
   React.useEffect(() => () => {
+    prepareGenRef.current++;
     const temp = tempPackageRef.current;
     if (temp) {
       removeTransferPackage(DataverseService.get(aadHttpClientFactory, temp.instanceUrl), temp.solutionId).catch(() => undefined);
     }
   }, []);
+
+  // Seite verlassen, während ein Paket vorbereitet ist oder ein Transfer läuft → Rückfrage des Browsers
+  React.useEffect(() => {
+    if (!running && !preparing && !preparedObjectId) {
+      return undefined;
+    }
+    const onBeforeUnload = (e: BeforeUnloadEvent): void => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [running, preparing, preparedObjectId]);
 
   const selectKind = (k: TransferKind | undefined): void => {
     discardPackage();
@@ -253,8 +283,23 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     setSteps([]);
     setResult(undefined);
     setKind(k);
-    setOptions(o => ({ ...o, managed: k === 'solution' || k === undefined ? props.defaultManaged : false, upgrade: false }));
+    setTransferredObjectId(undefined);
+    setOptions(o => ({ ...o, managed: k === 'solution' || k === undefined ? props.defaultManaged : false, upgrade: false, publishBeforeExport: false }));
     setBumpVersion(false);
+  };
+
+  /** Quelle wechseln (auch über "Umgebung fehlt?"): im Objektmodus Auswahl und Paket verwerfen */
+  const changeSource = (env: IEnvironment | undefined): void => {
+    if (isObjectMode && (!env || !source || env.id !== source.id)) {
+      discardPackage();
+      setSelectedObject(undefined);
+      setSolution(undefined);
+      setTransferredObjectId(undefined);
+    }
+    setSource(env);
+    if (env && target && env.id === target.id) {
+      setTarget(undefined);
+    }
   };
 
   const selectObject = (o: ITransferObject | undefined): void => {
@@ -263,6 +308,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     discardPackage();
     setSolution(undefined);
+    setTransferredObjectId(undefined);
     setSelectedObject(o);
   };
 
@@ -272,17 +318,27 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       return;
     }
     const obj = selectedObject;
+    const src = source;
+    const gen = ++prepareGenRef.current;
     setPreparing(true);
     setPrepareError(undefined);
     try {
-      const svc = DataverseService.get(aadHttpClientFactory, source.instanceUrl);
+      const svc = DataverseService.get(aadHttpClientFactory, src.instanceUrl);
       const pkg = await prepareTransferPackage(svc, obj);
-      tempPackageRef.current = { instanceUrl: source.instanceUrl, solutionId: pkg.solutionid };
+      if (prepareGenRef.current !== gen) {
+        // Inzwischen Quelle/Objekt gewechselt oder Seite verlassen → Paket gleich wieder entfernen
+        removeTransferPackage(svc, pkg.solutionid).catch(() => undefined);
+        return;
+      }
+      tempPackageRef.current = { instanceUrl: src.instanceUrl, solutionId: pkg.solutionid };
       setPreparedObjectId(obj.id);
+      setTransferredObjectId(undefined);
       setSolution(pkg);
     } catch (e) {
-      const hint = friendlyErrorHint(isApiError(e) ? e.code : undefined, errorMessage(e));
-      setPrepareError(`${errorMessage(e)}${hint ? ` – ${hint}` : ''}`);
+      if (prepareGenRef.current === gen) {
+        const hint = friendlyErrorHint(isApiError(e) ? e.code : undefined, errorMessage(e));
+        setPrepareError(`${errorMessage(e)}${hint ? ` – ${hint}` : ''}`);
+      }
     } finally {
       setPreparing(false);
     }
@@ -303,9 +359,12 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   connectionSelectionRef.current = connectionSelection;
   React.useEffect(() => {
     analysisGenRef.current++;
-    const key = `${source?.id}|${target?.id}|${solution?.solutionid}`;
+    const subject = isObjectMode ? (selectedObject ? selectedObject.id : '') : (solution ? solution.solutionid : '');
+    const key = `${source?.id}|${target?.id}|${subject}`;
     const sameKey = analysisKeyRef.current === key;
-    analysisKeyRef.current = key;
+    if (solution) {
+      analysisKeyRef.current = key;
+    }
     const keepValues = sameKey ? envVarValuesRef.current : {};
     const keepSelection = sameKey ? connectionSelectionRef.current : {};
     setTargetSolution(undefined);
@@ -564,7 +623,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   // Fail-closed: Ziel mit unbekanntem Typ (per URL hinzugefügt) wird wie Produktion behandelt
   const targetSkuUnknown = !!target && (target.sku === 'Unbekannt' || !target.sku);
   const isProd = !!target && (target.sku === 'Production' || targetSkuUnknown);
-  const prodSuffix = targetSkuUnknown ? ' (Typ des Ziel-Environments unbekannt – wird wie Produktion behandelt)' : '';
+  const prodSuffix = targetSkuUnknown ? ' (Typ der Ziel-Umgebung unbekannt – wird wie Produktion behandelt)' : '';
 
   const issues: IIssue[] = React.useMemo(() => {
     const list: IIssue[] = [];
@@ -572,10 +631,12 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       return list;
     }
     if (isProd && !props.allowProductionTarget) {
-      list.push({ level: 'error', text: `Import in Produktions-Environments ist in den Webpart-Einstellungen deaktiviert${prodSuffix}.` });
+      list.push({ level: 'error', text: `Import in Produktionsumgebungen ist in den Webpart-Einstellungen deaktiviert${prodSuffix}.` });
     }
     if (isProd && !options.managed && !props.allowUnmanagedToProduction) {
-      list.push({ level: 'error', text: `Nicht verwaltete Solutions dürfen nicht in Produktion importiert werden${prodSuffix}. Bitte "Verwaltet" wählen.` });
+      list.push({ level: 'error', text: isObjectMode
+        ? `In Produktionsumgebungen ist nur die „Fertige, schreibgeschützte Version“ erlaubt${prodSuffix} – bitte unter „Optionen“ auswählen.`
+        : `Nicht verwaltete Solutions dürfen nicht in Produktion importiert werden${prodSuffix}. Bitte "Verwaltet" wählen.` });
     }
     if (bumpVersion && !isValidVersion(options.newVersion)) {
       list.push({ level: 'error', text: `"${options.newVersion}" ist keine gültige Versionsnummer (z. B. 1.0.0.1).` });
@@ -593,13 +654,19 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       } else if (targetSolution.ismanaged && options.managed && cmp === 0) {
         list.push({
           level: options.upgrade ? 'error' : 'warning',
-          text: `Die Version ${effectiveVersion} ist bereits im Ziel installiert.${options.upgrade ? ' Ein Upgrade benötigt eine höhere Version.' : ' Tipp: Version vor dem Export erhöhen.'}`
+          text: isObjectMode
+            ? 'Diese Version ist im Ziel schon installiert. Bitte „Andere Auswahl“ und neu vorbereiten.'
+            : `Die Version ${effectiveVersion} ist bereits im Ziel installiert.${options.upgrade ? ' Ein Upgrade benötigt eine höhere Version.' : ' Tipp: Version vor dem Export erhöhen.'}`
         });
       } else {
-        list.push({ level: 'info', text: `Im Ziel installiert: ${targetSolution.version} (${targetSolution.ismanaged ? 'verwaltet' : 'nicht verwaltet'}) → wird auf ${effectiveVersion} aktualisiert.` });
+        list.push({ level: 'info', text: isObjectMode && kind
+          ? `${KIND_LABELS[kind].one} wurde bereits nach „${target.displayName}“ übertragen und wird jetzt aktualisiert.`
+          : `Im Ziel installiert: ${targetSolution.version} (${targetSolution.ismanaged ? 'verwaltet' : 'nicht verwaltet'}) → wird auf ${effectiveVersion} aktualisiert.` });
       }
     } else if (targetSolution === null) {
-      list.push({ level: 'info', text: `Die Solution ist im Ziel noch nicht vorhanden – Neuinstallation von ${effectiveVersion}.` });
+      list.push({ level: 'info', text: isObjectMode && kind
+        ? `${KIND_LABELS[kind].one} ist in „${target.displayName}“ noch nicht vorhanden und wird neu angelegt.`
+        : `Die Solution ist im Ziel noch nicht vorhanden – Neuinstallation von ${effectiveVersion}.` });
     }
     if (sourceBlocked) {
       list.push({ level: 'error', text: `Dir fehlen Rechte in der Quelle (${sourceAccess?.status === 'noAccess' ? 'kein Zugriff' : sourceMissing.map(m => m.label).join(', ')}). Details unter „Prüfung → Deine Rechte“.` });
@@ -633,10 +700,23 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const hasErrors = issues.some(i => i.level === 'error');
   // Erst starten, wenn alle Prüfungen fertig sind (Rechte, Inhalt → Plug-ins/Rollen, Abhängigkeiten)
   const checksPending = sourceAccessLoading || targetAccessLoading || contentLoading || depLoading;
-  const canTransfer = !!source && !!target && !!solution && !analyzing && !checksPending && !running && !hasErrors &&
-    targetSolution !== undefined && !analysisError;
-  const canExport = !!source && !!solution && !sourceAccessLoading && !running && !sourceBlocked &&
+  const objectReady = !isObjectMode || (!!selectedObject && preparedObjectId === selectedObject.id);
+  const canTransfer = !!source && !!target && !!solution && objectReady && !analyzing && !checksPending && !running && !preparing &&
+    !hasErrors && targetSolution !== undefined && !analysisError;
+  const canExport = !!source && !!solution && objectReady && !sourceAccessLoading && !running && !preparing && !sourceBlocked &&
     !(bumpVersion && !isValidVersion(options.newVersion));
+
+  // Objektmodus: In Produktion ist nur die schreibgeschützte Version erlaubt → automatisch umstellen
+  const [autoManagedHint, setAutoManagedHint] = React.useState(false);
+  React.useEffect(() => {
+    const blocked = isProd && !props.allowUnmanagedToProduction;
+    if (isObjectMode && blocked && !options.managed) {
+      setOptions(o => ({ ...o, managed: true }));
+      setAutoManagedHint(true);
+    } else if (!blocked) {
+      setAutoManagedHint(false);
+    }
+  }, [isObjectMode, isProd, props.allowUnmanagedToProduction]);
 
   // ------------------------------------------------------------ Ausführen
 
@@ -663,7 +743,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         ...options,
         newVersion: bumpVersion ? options.newVersion.trim() : '',
         upgrade: exportOnly ? false : options.upgrade,
-        backupTarget: exportOnly ? false : options.backupTarget
+        backupTarget: exportOnly || isObjectMode ? false : options.backupTarget,
+        publishBeforeExport: isObjectMode ? false : options.publishBeforeExport
       },
       envVarValues: exportOnly ? [] : envVars
         .map(v => ({ schemaname: v.schemaname, value: envVarValues[v.schemaname.toLowerCase()] || '' }))
@@ -677,8 +758,13 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         }))
         .filter(c => c.connectionId !== ''),
       kind: kind || 'solution',
-      object: isObjectMode && selectedObject && preparedObjectId === selectedObject.id ? selectedObject : undefined
+      object: isObjectMode && selectedObject && preparedObjectId === selectedObject.id ? selectedObject : undefined,
+      // Einzelobjekte ohne Tabellen/Formulare brauchen kein "Alle Anpassungen veröffentlichen" im Ziel
+      skipTargetPublish: isObjectMode && !content?.hasTables
     };
+    if (isObjectMode && !plan.object) {
+      return;
+    }
     if (plan.object) {
       // Das Paket wird vom Transfer selbst wieder entfernt
       tempPackageRef.current = undefined;
@@ -696,11 +782,12 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         onLog: addLog,
         onFile: (kind, file) => kind === 'export' ? setExportFile(file) : setBackupFile(file)
       }, props.logListId ? { service: logService, listId: props.logListId } : undefined);
-      setResult({ succeeded: r.succeeded, message: r.message, nextSteps: r.nextSteps });
+      setResult({ succeeded: r.succeeded, message: r.message, nextSteps: r.nextSteps, warning: r.warning });
       if (plan.object) {
         // Transfer-Paket existiert nicht mehr – für einen weiteren Transfer neu vorbereiten
         setSolution(undefined);
         setPreparedObjectId(undefined);
+        setTransferredObjectId(plan.object.id);
       }
       if (r.succeeded && plan.options.newVersion && !plan.object) {
         // Neue Version in der Liste übernehmen
@@ -739,9 +826,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
           <ActionButton iconProps={{ iconName: 'Permissions' }} onClick={() => setRightsHelpOpen(true)}>
             Welche Rechte brauche ich?
           </ActionButton>
-          {!envLoading && <Text variant="small" className={styles.muted}>{environments.length} Environments mit Dataverse</Text>}
-          <TooltipHost content="Environment-Liste neu laden (wird sonst 30 Minuten zwischengespeichert)">
-            <IconButton iconProps={{ iconName: 'Refresh' }} onClick={() => loadEnvironments(true)} disabled={envLoading || running} ariaLabel="Environments neu laden" />
+          {!envLoading && <Text variant="small" className={styles.muted}>{environments.length} Umgebungen</Text>}
+          <TooltipHost content="Liste der Umgebungen neu laden (wird sonst 30 Minuten zwischengespeichert)">
+            <IconButton iconProps={{ iconName: 'Refresh' }} onClick={() => loadEnvironments(true)} disabled={envLoading || running} ariaLabel="Umgebungen neu laden" />
           </TooltipHost>
         </Stack>
       </div>
@@ -770,11 +857,11 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         <div>
           {envError && (
             <MessageBar messageBarType={MessageBarType.error} isMultiline>
-              Environments konnten nicht geladen werden: {envError}
+              Umgebungen konnten nicht geladen werden: {envError}
               <br />Prüfe, ob die API-Berechtigungen („PowerApps Service“ und „Dynamics CRM“) im SharePoint Admin Center genehmigt sind.
             </MessageBar>
           )}
-          {envLoading ? <Spinner label="Environments werden geladen …" styles={{ root: { marginTop: 16 } }} /> : !kind ? (
+          {envLoading ? <Spinner label="Umgebungen werden geladen …" styles={{ root: { marginTop: 16 } }} /> : !kind ? (
             <StartPage onSelect={selectKind} />
           ) : (
             <>
@@ -787,27 +874,17 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
               <Section n={1} title={kind === 'solution' ? 'Quelle' : `Quelle: ${KIND_LABELS[kind].one} wählen`}>
                 <div className={styles.columns}>
                   <EnvironmentPicker
-                    label="Quell-Environment"
+                    label="Quell-Umgebung"
                     environments={environments}
                     selectedId={source?.id}
                     noAccessIds={noAccessIds}
-                    disabled={running}
-                    onChange={env => {
-                      if (isObjectMode && (!env || !source || env.id !== source.id)) {
-                        discardPackage();
-                        setSelectedObject(undefined);
-                        setSolution(undefined);
-                      }
-                      setSource(env);
-                      if (env && target && env.id === target.id) {
-                        setTarget(undefined);
-                      }
-                    }}
+                    disabled={running || preparing}
+                    onChange={changeSource}
                   />
                   <div />
                 </div>
                 <div className={styles.envHelp}>
-                  <Link onClick={() => setAddEnvFor('source')} disabled={running} underline>Environment fehlt?</Link>
+                  <Link onClick={() => setAddEnvFor('source')} disabled={running || preparing} underline>Umgebung fehlt?</Link>
                 </div>
                 {source && isObjectMode && kind && (
                   <Stack tokens={{ childrenGap: 10 }} styles={{ root: { marginTop: 12 } }}>
@@ -819,13 +896,24 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       disabled={running || preparing}
                       onSelect={selectObject}
                     />
-                    {selectedObject && preparedObjectId !== selectedObject.id && (
+                    {selectedObject && transferredObjectId === selectedObject.id && !preparedObjectId && (
+                      <MessageBar messageBarType={MessageBarType.success} isMultiline>
+                        „{selectedObject.name}“ wurde übertragen. Das Ergebnis und was du jetzt noch tun solltest, findest du
+                        unten unter „Ausführen“.{' '}
+                        <Link onClick={() => { prepare().catch(() => undefined); }} disabled={preparing || running} underline>
+                          Noch einmal übertragen (z. B. in eine weitere Umgebung)
+                        </Link>
+                      </MessageBar>
+                    )}
+                    {selectedObject && preparedObjectId !== selectedObject.id && transferredObjectId !== selectedObject.id && (
                       <div className={styles.prepareBox}>
                         <Text block>
-                          <strong>{KIND_LABELS[kind].one} „{selectedObject.name}“</strong> wird für die Übertragung in ein
-                          vorübergehendes <strong>Transfer-Paket</strong> gepackt – zusammen mit allem, was dazugehört
+                          Für die Übertragung legt das Webpart in der Quelle kurz eine <strong>Hilfs-Lösung</strong> „Transfer:{' '}
+                          {selectedObject.name}“ an und packt {KIND_LABELS[kind].article} mit allem hinein, was dazugehört
                           (z. B. Verbindungen, Umgebungsvariablen{kind === 'agent' ? ', Themen, Wissen und Aktionen' : ''}).
-                          In der Quelle ändert sich dabei nichts; das Paket wird nach dem Transfer wieder entfernt.
+                          {' '}{KIND_LABELS[kind].one} selbst wird nicht verändert. Die Hilfs-Lösung wird nach dem Transfer (oder
+                          bei „Andere Auswahl“) automatisch gelöscht. Findest du sie später trotzdem noch unter „Lösungen“, kannst
+                          du sie gefahrlos löschen.
                         </Text>
                         <PrimaryButton
                           text={preparing ? 'Wird vorbereitet …' : 'Weiter: vorbereiten und prüfen'}
@@ -866,7 +954,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
               <Section n={2} title="Ziel">
                 <div className={styles.columns}>
                   <EnvironmentPicker
-                    label="Ziel-Environment"
+                    label="Ziel-Umgebung"
                     environments={environments}
                     selectedId={target?.id}
                     excludeId={source?.id}
@@ -879,19 +967,19 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     {target && isProd && (
                       <MessageBar messageBarType={MessageBarType.severeWarning}>
                         {targetSkuUnknown
-                          ? <>Typ des Ziel-Environments ist unbekannt – es wird wie ein <strong>Produktions</strong>-Environment behandelt.</>
-                          : <>Ziel ist ein <strong>Produktions</strong>-Environment.</>}
+                          ? <>Der Typ der Ziel-Umgebung ist unbekannt – sie wird wie eine <strong>Produktionsumgebung</strong> behandelt.</>
+                          : <>Das Ziel ist eine <strong>Produktionsumgebung</strong>.</>}
                       </MessageBar>
                     )}
                   </Stack>
                 </div>
                 <div className={styles.envHelp}>
-                  <Link onClick={() => setAddEnvFor('target')} disabled={running} underline>Environment fehlt?</Link>
+                  <Link onClick={() => setAddEnvFor('target')} disabled={running || preparing} underline>Umgebung fehlt?</Link>
                 </div>
                 {analysisError && (
                   <MessageBar messageBarType={MessageBarType.error} isMultiline styles={{ root: { marginTop: 8 } }}>
                     Analyse fehlgeschlagen: {analysisError}
-                    <br />Du benötigst in beiden Environments die Rolle „System Customizer“ oder „System Administrator“.
+                    <br />Du benötigst in beiden Umgebungen die Rolle „System Customizer“ oder „System Administrator“.
                   </MessageBar>
                 )}
                 {!analyzing && issues.length > 0 && (
@@ -932,13 +1020,13 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     </MessageBar>
 
                     <div>
-                      <h4 className={styles.subsectionTitle}>Inhalt der Solution</h4>
-                      <ContentSummary loading={contentLoading} error={contentError} content={content} />
+                      <h4 className={styles.subsectionTitle}>{isObjectMode ? 'Das kommt mit' : 'Inhalt der Solution'}</h4>
+                      <ContentSummary loading={contentLoading} error={contentError} content={content} objectMode={isObjectMode} />
                     </div>
 
                     <div className={styles.subsection}>
                       <h4 className={styles.subsectionTitle}>Vollständigkeit</h4>
-                      <DependencyReportView loading={depLoading} error={depError} report={depReport} targetName={target?.displayName} />
+                      <DependencyReportView loading={depLoading} error={depError} report={depReport} targetName={target?.displayName} objectMode={isObjectMode} />
                     </div>
 
                     <div className={styles.subsection}>
@@ -1034,13 +1122,21 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     </>)}
                   </Stack>
                   <Stack tokens={{ childrenGap: 10 }}>
-                    <Text styles={{ root: { fontWeight: 600 } }}>Import</Text>
+                    <Text styles={{ root: { fontWeight: 600 } }}>{isObjectMode ? 'Nach dem Transfer' : 'Import'}</Text>
+                    {autoManagedHint && isObjectMode && (
+                      <Text variant="small" className={styles.muted}>
+                        Für Produktionsumgebungen ist nur die schreibgeschützte Version erlaubt – sie wurde automatisch ausgewählt.
+                      </Text>
+                    )}
                     <Checkbox
-                      label="Flows und Plug-in-Schritte nach dem Import aktivieren"
+                      label={isObjectMode
+                        ? (kind === 'flow' ? 'Flow im Ziel einschalten' : 'Enthaltene Flows im Ziel einschalten')
+                        : 'Flows und Plug-in-Schritte nach dem Import aktivieren'}
                       checked={options.publishWorkflows}
                       disabled={running}
                       onChange={(_, c) => setOptions({ ...options, publishWorkflows: !!c })}
                     />
+                    {!isObjectMode && (<>
                     <Checkbox
                       label="Nicht verwaltete Anpassungen im Ziel überschreiben"
                       checked={options.overwriteUnmanaged}
@@ -1065,6 +1161,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                         Bewahre die heruntergeladene Datei jedes Transfers als Versionsstand auf.
                       </Text>
                     )}
+                    </>)}
                   </Stack>
                 </div>
               </Section>
@@ -1072,7 +1169,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
               {solution && (
                 <Section n={5} title="Werte für das Ziel: Umgebungsvariablen & Verbindungen">
                   {!target ? (
-                    <Text className={styles.muted}>Wähle ein Ziel-Environment, um die Werte festzulegen.</Text>
+                    <Text className={styles.muted}>Wähle eine Ziel-Umgebung, um die Werte festzulegen.</Text>
                   ) : (
                     <ParametersSection
                       loading={analyzing}
@@ -1109,8 +1206,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     onClick={() => setConfirmOpen('export')}
                   />
                   {target && (
-                    <Link href={PowerPlatformService.makerSolutionsUrl(target.id)} target="_blank" rel="noreferrer" underline styles={{ root: { alignSelf: 'center' } }}>
-                      Solutions im Ziel öffnen
+                    <Link href={targetListUrl(kind, target.id)} target="_blank" rel="noreferrer" underline styles={{ root: { alignSelf: 'center' } }}>
+                      {kind === 'flow' ? 'Flows im Ziel öffnen' : kind === 'app' ? 'Apps im Ziel öffnen' : kind === 'agent' ? 'Agents im Ziel öffnen' : 'Lösungen im Ziel öffnen'}
                     </Link>
                   )}
                 </Stack>
@@ -1123,9 +1220,17 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       result={result}
                       exportFile={exportFile}
                       backupFile={backupFile}
-                      targetSolutionsUrl={lastTarget ? PowerPlatformService.makerSolutionsUrl(lastTarget.id) : undefined}
+                      targetSolutionsUrl={lastTarget ? targetListUrl(kind, lastTarget.id) : undefined}
                       nextSteps={result?.nextSteps}
                     />
+                    {result && !running && (
+                      <DefaultButton
+                        iconProps={{ iconName: 'Home' }}
+                        text="Neuen Transfer beginnen"
+                        onClick={() => selectKind(undefined)}
+                        styles={{ root: { marginTop: 12 } }}
+                      />
+                    )}
                   </div>
                 )}
               </Section>
@@ -1159,10 +1264,19 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
             {confirmOpen === 'transfer' && target && (
               <>
                 <Text><strong>Ziel:</strong> {target.displayName} ({skuLabel(target.sku)})</Text>
-                <Text><strong>Typ:</strong> {options.managed ? 'verwaltet' : 'nicht verwaltet'}{options.upgrade ? ', Upgrade' : ''}</Text>
-                {!options.managed && (
+                {isObjectMode
+                  ? <Text><strong>Im Ziel als:</strong> {options.managed ? 'schreibgeschützte Version' : 'bearbeitbare Kopie'}</Text>
+                  : <Text><strong>Typ:</strong> {options.managed ? 'verwaltet' : 'nicht verwaltet'}{options.upgrade ? ', Upgrade' : ''}</Text>}
+                {isObjectMode && targetSolution && kind && (
+                  <MessageBar messageBarType={MessageBarType.warning} isMultiline>
+                    Achtung: {KIND_LABELS[kind].one} wurde schon einmal nach „{target.displayName}“ übertragen. Die Kopie dort wird
+                    ersetzt – Änderungen, die direkt im Ziel gemacht wurden, gehen dabei verloren.
+                  </MessageBar>
+                )}
+                {!options.managed && !(isObjectMode && !content?.hasTables) && (
                   <Text variant="small" className={styles.muted}>
-                    Nach dem Import werden im Ziel alle offenen Anpassungen veröffentlicht – auch die anderer Personen.
+                    Hinweis: Dabei werden in „{target.displayName}“ auch noch nicht veröffentlichte Änderungen von Kolleginnen und
+                    Kollegen (z. B. an Tabellen oder Formularen) veröffentlicht. Arbeitet dort gerade jemand, sprich dich kurz ab.
                   </Text>
                 )}
                 {checksPending && <Text variant="small" className={styles.muted}>Prüfungen laufen noch …</Text>}
@@ -1173,7 +1287,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                   <Checkbox
                     label={targetSkuUnknown
                       ? `Ich bestätige den Import in "${target.displayName}" (Typ unbekannt – möglicherweise Produktion).`
-                      : `Ich bestätige den Import in das Produktions-Environment "${target.displayName}".`}
+                      : `Ich bestätige den Import in die Produktionsumgebung "${target.displayName}".`}
                     checked={prodConfirmed}
                     onChange={(_, c) => setProdConfirmed(!!c)}
                   />
@@ -1181,7 +1295,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
               </>
             )}
             {confirmOpen === 'export' && (
-              <Text variant="small" className={styles.muted}>Die Solution wird exportiert und steht danach zum Download bereit.</Text>
+              <Text variant="small" className={styles.muted}>
+                {isObjectMode && kind ? `${KIND_LABELS[kind].one} wird mit allen benötigten Teilen exportiert` : 'Die Solution wird exportiert'} und steht danach zum Download bereit.
+              </Text>
             )}
           </Stack>
         )}
@@ -1207,10 +1323,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
             : [...list, env].sort((a, b) => a.displayName.localeCompare(b.displayName, 'de')));
           const existing = environments.find(e => e.id.toLowerCase() === env.id.toLowerCase()) || env;
           if (addEnvFor === 'source') {
-            setSource(existing);
-            if (target && target.id === existing.id) {
-              setTarget(undefined);
-            }
+            changeSource(existing);
           } else if (addEnvFor === 'target' && (!source || source.id !== existing.id)) {
             setTarget(existing);
           }

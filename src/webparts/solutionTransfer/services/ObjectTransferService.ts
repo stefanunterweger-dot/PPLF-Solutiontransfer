@@ -17,7 +17,7 @@ export function transferSolutionName(obj: ITransferObject): string {
 /** Version aus Datum/Uhrzeit – steigt bei jedem Transfer (wichtig für Updates verwalteter Pakete im Ziel). */
 export function transferVersion(now: Date): string {
   const p = (n: number): string => (n < 10 ? '0' : '') + n;
-  return `1.0.${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}.${p(now.getHours())}${p(now.getMinutes())}`;
+  return `1.0.${now.getUTCFullYear()}${p(now.getUTCMonth() + 1)}${p(now.getUTCDate())}.${p(now.getUTCHours())}${p(now.getUTCMinutes())}`;
 }
 
 async function componentTypeOf(source: DataverseService, kind: ITransferObject['kind']): Promise<number> {
@@ -43,10 +43,14 @@ export async function prepareTransferPackage(source: DataverseService, obj: ITra
   const uniqueName = transferSolutionName(obj);
   const friendly = `Transfer: ${obj.name}`;
   const componentType = await componentTypeOf(source, obj.kind);
+  // Liegen gebliebene eigene Hilfs-Lösungen (z. B. nach geschlossenem Tab) aufräumen – Best effort
+  await source.deleteStaleTransferPackages(uniqueName, 2).then(() => undefined, () => undefined);
   const existed = !!(await source.getSolutionByUniqueName(uniqueName));
   const solution = await source.ensureTransferSolution(uniqueName, friendly, transferVersion(new Date()));
   try {
     await source.addSolutionComponent(uniqueName, obj.id, componentType, true);
+    // Verwaltete Tabellen (System-/fremde Solutions) nicht mitschicken
+    await source.removeManagedTables(uniqueName, solution.solutionid).then(() => undefined, () => undefined);
   } catch (e) {
     if (!existed) {
       await source.deleteSolution(solution.solutionid).then(() => undefined, () => undefined);
@@ -62,10 +66,25 @@ export async function removeTransferPackage(source: DataverseService, solutionId
 }
 
 /** Checkliste "Jetzt noch erledigen" nach einem erfolgreichen Transfer. */
-export function nextSteps(kind: TransferKind, source: IEnvironment, target: IEnvironment, managed: boolean, agentId?: string): INextStep[] {
+export function nextSteps(
+  kind: TransferKind, source: IEnvironment, target: IEnvironment, managed: boolean, agentId?: string,
+  issues?: { agentNotPublished?: boolean; licenseMissing?: boolean; targetNotPublished?: boolean; cleanupFailed?: string }
+): INextStep[] {
   const env = encodeURIComponent(target.id);
   const src = encodeURIComponent(source.id);
   const steps: INextStep[] = [];
+  const agentUrl = agentId ? `https://copilotstudio.microsoft.com/environments/${env}/bots/${agentId}/overview` : `https://copilotstudio.microsoft.com/environments/${env}/bots`;
+  if (issues?.licenseMissing) {
+    steps.push({ text: 'Wichtig: In der Ziel-Umgebung fehlt die Copilot-Studio-Kapazität. Bitte beim Admin anfragen und danach den Agent veröffentlichen.', url: agentUrl, linkText: 'Agent in Copilot Studio' });
+  } else if (issues?.agentNotPublished) {
+    steps.push({ text: 'Wichtig: Der Agent konnte nicht automatisch veröffentlicht werden – bitte in Copilot Studio auf „Veröffentlichen“ klicken.', url: agentUrl, linkText: 'Agent in Copilot Studio' });
+  }
+  if (issues?.targetNotPublished) {
+    steps.push({ text: 'Wichtig: Im Ziel „Alle Anpassungen veröffentlichen“ ausführen (hat automatisch nicht geklappt).', url: `https://make.powerapps.com/environments/${env}/solutions`, linkText: 'Lösungen im Ziel' });
+  }
+  if (issues?.cleanupFailed) {
+    steps.push({ text: `Die Hilfs-Lösung „${issues.cleanupFailed}“ in der Quelle konnte nicht gelöscht werden. Bitte unter „Lösungen“ löschen – dein Objekt bleibt dabei erhalten.`, url: `https://make.powerapps.com/environments/${src}/solutions`, linkText: 'Lösungen in der Quelle' });
+  }
   switch (kind) {
     case 'flow':
       steps.push({ text: 'Flow im Ziel öffnen und prüfen, ob er eingeschaltet ist und läuft.', url: `https://make.powerautomate.com/environments/${env}/flows`, linkText: 'Flows im Ziel' });
@@ -78,11 +97,7 @@ export function nextSteps(kind: TransferKind, source: IEnvironment, target: IEnv
       steps.push({ text: 'Links, Teams-Registerkarten oder SharePoint-Einbettungen auf die App im Ziel umstellen.' });
       break;
     case 'agent':
-      steps.push({
-        text: 'Anmeldung (Authentifizierung) des Agents prüfen und ggf. neu einrichten.',
-        url: agentId ? `https://copilotstudio.microsoft.com/environments/${env}/bots/${agentId}/overview` : `https://copilotstudio.microsoft.com/environments/${env}/bots`,
-        linkText: 'Agent in Copilot Studio'
-      });
+      steps.push({ text: 'Anmeldung (Authentifizierung) des Agents prüfen und ggf. neu einrichten.', url: agentUrl, linkText: 'Agent in Copilot Studio' });
       steps.push({ text: 'Kanäle neu aktivieren (z. B. Teams und Microsoft 365 Copilot, Website).' });
       steps.push({ text: 'Agent mit den Kolleginnen und Kollegen teilen.' });
       steps.push({ text: 'Hochgeladene Wissensdateien werden im Ziel neu eingelesen – das kann einige Minuten dauern.' });
@@ -91,8 +106,12 @@ export function nextSteps(kind: TransferKind, source: IEnvironment, target: IEnv
       steps.push({ text: 'Solution im Ziel öffnen und prüfen, ob alle Apps und Flows wie erwartet funktionieren.', url: `https://make.powerapps.com/environments/${env}/solutions`, linkText: 'Solutions im Ziel' });
       steps.push({ text: 'Prüfen, ob die Flows eingeschaltet sind, und Apps mit Kolleginnen und Kollegen teilen.' });
   }
-  if (!managed && kind !== 'solution') {
-    steps.push({ text: 'Hinweis: Im Ziel liegt jetzt eine bearbeitbare Kopie. Weitere Transfers desselben Objekts aktualisieren diese Kopie.' });
+  if (kind !== 'solution') {
+    steps.push({
+      text: managed
+        ? 'Gut zu wissen: Im Ziel liegt eine schreibgeschützte Version in der Lösung „Transfer: …“. Diese Lösung bitte nicht löschen – sie hält das Objekt. Änderungen machst du in der Quelle und überträgst danach neu.'
+        : 'Gut zu wissen: Änderungen machst du am besten in der Quelle und überträgst danach neu. Änderungen direkt im Ziel werden beim nächsten Transfer überschrieben.'
+    });
   }
   return steps;
 }

@@ -22,6 +22,8 @@ export interface ITransferPlan {
   kind?: TransferKind;
   /** Bei Flow/App/Agent: das Objekt; plan.solution ist dann das vorübergehende Transfer-Paket */
   object?: ITransferObject;
+  /** Nicht verwaltet: "Alle Anpassungen veröffentlichen" im Ziel überspringen (z. B. Flow ohne Tabellen/Formulare) */
+  skipTargetPublish?: boolean;
 }
 
 export interface ITransferCallbacks {
@@ -36,6 +38,8 @@ export interface ITransferResult {
   durationSec: number;
   /** Checkliste "Jetzt noch erledigen" (nur bei Erfolg) */
   nextSteps?: INextStep[];
+  /** Übertragen, aber ein Nachbearbeitungsschritt hat nicht geklappt */
+  warning?: boolean;
 }
 
 export function buildSteps(plan: ITransferPlan): ITransferStep[] {
@@ -58,7 +62,7 @@ export function buildSteps(plan: ITransferPlan): ITransferStep[] {
     if (o.upgrade) {
       steps.push({ key: 'upgrade', label: 'Upgrade anwenden (alte Version entfernen)', status: 'pending' });
     }
-    if (!o.managed) {
+    if (!o.managed && !plan.skipTargetPublish) {
       steps.push({ key: 'publishTarget', label: 'Alle Anpassungen im Ziel veröffentlichen (auch offene Änderungen anderer)', status: 'pending' });
     }
     if (plan.object && plan.object.kind === 'agent') {
@@ -89,6 +93,8 @@ export async function runTransfer(
   };
 
   let result: ITransferResult;
+  const post: { agentNotPublished?: boolean; licenseMissing?: boolean; targetNotPublished?: boolean; cleanupFailed?: string } = {};
+  let agentId: string | undefined;
   try {
     const source = DataverseService.get(factory, plan.source.instanceUrl);
     const target = plan.target ? DataverseService.get(factory, plan.target.instanceUrl) : undefined;
@@ -206,7 +212,7 @@ export async function runTransfer(
       }
 
       // 8. Nicht verwaltet: Anpassungen im Ziel veröffentlichen (Fehler nur als Warnung)
-      if (!o.managed) {
+      if (!o.managed && !plan.skipTargetPublish) {
         step('publishTarget', 'running', 'Nötig nach nicht verwaltetem Import – kann einige Minuten dauern …');
         try {
           await target.publishAllCustomizations(text => step('publishTarget', 'running', text));
@@ -215,10 +221,10 @@ export async function runTransfer(
         } catch (e) {
           cb.onLog('warning', `Veröffentlichen im Ziel fehlgeschlagen: ${errorMessage(e)} – bitte im Maker-Portal „Alle Anpassungen veröffentlichen“ ausführen.`);
           step('publishTarget', 'error', 'bitte manuell veröffentlichen');
+          post.targetNotPublished = true;
         }
       }
       // 9. Agent: Bereitstellung abwarten und veröffentlichen (Fehler nur als Warnung)
-      let agentId: string | undefined;
       if (plan.object && plan.object.kind === 'agent' && plan.object.schemaName) {
         step('agent', 'running', 'Agent wird gesucht …');
         try {
@@ -231,9 +237,11 @@ export async function runTransfer(
           if (status === 5) {
             cb.onLog('warning', 'Im Ziel fehlt die Copilot-Studio-Kapazität (Lizenz/Credits). Bitte beim Admin anfragen – danach den Agent in Copilot Studio veröffentlichen.');
             step('agent', 'error', 'Lizenz/Kapazität fehlt im Ziel');
+            post.licenseMissing = true;
           } else if (status === 4) {
             cb.onLog('warning', 'Die Bereitstellung des Agents im Ziel ist fehlgeschlagen. Bitte in Copilot Studio prüfen.');
             step('agent', 'error', 'Bereitstellung fehlgeschlagen');
+            post.agentNotPublished = true;
           } else {
             step('agent', 'running', 'Agent wird veröffentlicht …');
             await target.publishBot(bot.botid);
@@ -243,6 +251,7 @@ export async function runTransfer(
         } catch (e) {
           cb.onLog('warning', `Agent konnte nicht automatisch veröffentlicht werden: ${errorMessage(e)} – bitte in Copilot Studio „Veröffentlichen“ klicken.`);
           step('agent', 'error', 'bitte in Copilot Studio veröffentlichen');
+          post.agentNotPublished = true;
         }
       }
 
@@ -250,8 +259,7 @@ export async function runTransfer(
       result = {
         succeeded: true,
         message: `${what} erfolgreich nach "${plan.target.displayName}" übertragen.`,
-        durationSec: (Date.now() - startTime) / 1000,
-        nextSteps: nextSteps(plan.kind || 'solution', plan.source, plan.target, o.managed, agentId)
+        durationSec: (Date.now() - startTime) / 1000
       };
     }
   } catch (e) {
@@ -271,8 +279,18 @@ export async function runTransfer(
       await removeTransferPackage(DataverseService.get(factory, plan.source.instanceUrl), plan.solution.solutionid);
       cb.onStep('cleanup', 'done');
     } catch (e) {
-      cb.onLog('warning', `Transfer-Paket „${plan.solution.uniquename}“ konnte in der Quelle nicht entfernt werden: ${errorMessage(e)}. Es kann gefahrlos gelöscht werden.`);
+      cb.onLog('warning', `Die Hilfs-Lösung „${plan.solution.friendlyname}“ konnte in der Quelle nicht gelöscht werden: ${errorMessage(e)}. Sie kann gefahrlos gelöscht werden.`);
       cb.onStep('cleanup', 'error', 'bitte manuell löschen');
+      post.cleanupFailed = plan.solution.friendlyname;
+    }
+  }
+
+  // Checkliste "Jetzt noch erledigen" (inkl. nicht geglückter Nachbearbeitung)
+  if (result.succeeded && plan.target) {
+    result.nextSteps = nextSteps(plan.kind || 'solution', plan.source, plan.target, o.managed, agentId, post);
+    if (post.agentNotPublished || post.licenseMissing || post.targetNotPublished) {
+      result.warning = true;
+      result.message = `${result.message} Ein Schritt danach hat nicht geklappt – siehe „Jetzt noch erledigen“.`;
     }
   }
 

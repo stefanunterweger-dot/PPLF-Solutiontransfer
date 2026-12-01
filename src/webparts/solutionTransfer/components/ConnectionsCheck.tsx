@@ -84,8 +84,8 @@ export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
   if (connRefs.length === 0) {
     return (
       <Text className={styles.muted} block>
-        <Icon iconName="CompletedSolid" className={styles.done} ariaLabel="in Ordnung" /> Die Solution enthält keine
-        Verbindungsreferenzen – im Ziel werden keine Verbindungen benötigt.
+        <Icon iconName="CompletedSolid" className={styles.done} ariaLabel="in Ordnung" /> Es werden keine Verbindungen
+        benötigt.
       </Text>
     );
   }
@@ -97,8 +97,8 @@ export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
   return (
     <Stack tokens={{ childrenGap: 10 }}>
       <Text block>
-        Die Solution enthält <strong>{connRefs.length} Verbindungsreferenz{connRefs.length === 1 ? '' : 'en'}</strong> für{' '}
-        <strong>{groups.length} Connector{groups.length === 1 ? '' : 'en'}</strong>.
+        Benötigt {groups.length === 1 ? 'wird eine Verbindung' : `werden Verbindungen`} für{' '}
+        <strong>{groups.map(g => g.label).join(', ')}</strong>.
         {hasTarget
           ? <> Für jeden Connector muss es in <strong>{targetName}</strong> eine Verbindung geben, die dir gehört oder mit dir geteilt ist.</>
           : <> Nach Auswahl des Ziels wird geprüft, ob dort passende Verbindungen vorhanden sind.</>}
