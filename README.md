@@ -53,6 +53,10 @@ Das Webpart greift **nicht** auf die CoE-Starter-Kit-Tabellen zu. Es verwendet n
 
 Auch bei großen Tenants gibt es keine Schleifen pro Benutzer, Gruppe oder Environment. Pro Transfer laufen nur wenige, gezielt gefilterte Abfragen.
 
+## Ausblick
+
+Geplant ist eine Startseite „Was möchtest du übertragen?“ mit **Solution · Cloud-Flow · Canvas-App · Agent**. Dazu kommen ein Abhängigkeits-Check („Was wird zusätzlich gebraucht?“) und eine Überarbeitung für nicht-technische Benutzer. Konzept: [docs/Konzept-Flows-Apps-Agents.md](docs/Konzept-Flows-Apps-Agents.md)
+
 ## Installation
 
 1. **Paket bereitstellen:** `sppkg/pplf-solution-transfer.sppkg` in den App-Katalog hochladen und *mandantenweit bereitstellen* auswählen.
