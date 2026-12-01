@@ -10,7 +10,6 @@ import {
   PropertyPaneToggle
 } from '@microsoft/sp-property-pane';
 import { BaseClientSideWebPart } from '@microsoft/sp-webpart-base';
-import { IReadonlyTheme } from '@microsoft/sp-component-base';
 
 import * as strings from 'SolutionTransferWebPartStrings';
 import SolutionTransfer from './components/SolutionTransfer';
@@ -28,7 +27,6 @@ export interface ISolutionTransferWebPartProps {
 
 export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolutionTransferWebPartProps> {
   private _root: Root | undefined;
-  private _isDarkTheme: boolean = false;
   private _powerPlatform!: PowerPlatformService;
   private _logService!: LogService;
   private _listOptions: IPropertyPaneDropdownOption[] = [];
@@ -47,7 +45,6 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
       defaultManaged: this.properties.defaultManaged !== false,
       allowProductionTarget: this.properties.allowProductionTarget !== false,
       allowUnmanagedToProduction: !!this.properties.allowUnmanagedToProduction,
-      isDarkTheme: this._isDarkTheme,
       userDisplayName: this.context.pageContext.user.displayName,
       aadHttpClientFactory: this.context.aadHttpClientFactory,
       powerPlatform: this._powerPlatform,
@@ -58,11 +55,6 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
       this._root = createRoot(this.domElement);
     }
     this._root.render(element);
-  }
-
-  protected onThemeChanged(currentTheme: IReadonlyTheme | undefined): void {
-    // Das Webpart verwendet bewusst das feste ÖBB-Design (oebbTheme.ts) statt des SharePoint-Seitenthemes.
-    this._isDarkTheme = !!currentTheme?.isInverted;
   }
 
   protected onPropertyPaneConfigurationStart(): void {

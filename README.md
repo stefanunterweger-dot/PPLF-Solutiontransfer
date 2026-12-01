@@ -20,6 +20,23 @@ Es läuft direkt auf einer SharePoint-Seite und arbeitet immer **im Kontext des 
 | **Sicherheit** | Bei Produktions-Zielen ist eine zusätzliche Bestätigung nötig. Import in Produktion und „unmanaged in Produktion“ sind in den Webpart-Einstellungen sperrbar |
 | **Verlauf** | Optionale SharePoint-Liste, in die jeder Transfer geschrieben wird. Der Tab „Verlauf“ zeigt die letzten 200 Einträge |
 
+## Design (ÖBB Corporate Design)
+
+Das Webpart verwendet ein festes ÖBB-Design, unabhängig vom SharePoint-Seitentheme. Es gilt nur für das Webpart, der Rest der Seite bleibt unverändert.
+
+| Element | Umsetzung |
+|---|---|
+| Primärfarbe | ÖBB-Rot **#E2002A** (belegt über oebb.at, die Design-Tokens des Ticketshops und das CD-Manual) |
+| Flächen und Linien | Hintergrund #F5F5F5, weiße Karten, Linien #E4E4E4, Sekundärtext #666666, Akzent Navy #111B42 |
+| Buttons | eckig, rot gefüllt mit weißer fetter Schrift, beim Hover invertiert (weiß, rote Schrift und roter Rahmen) |
+| Links | rot und unterstrichen, Hover grau; in Meldungen Navy (kein Rot auf Grün oder Gelb) |
+| Schrift | *Frutiger Next*, wenn sie auf dem Client vorhanden ist (lizenzpflichtig, wird nicht mitgeliefert), sonst Segoe UI bzw. Arial |
+| Barrierefreiheit | Kontraste nach WCAG AA, Fehler bewusst in einem anderen Rot (#A4262C) als die Marke, Status zusätzlich als Text |
+
+Technisch: `src/webparts/solutionTransfer/oebbTheme.ts` (Fluent-UI-Theme über `ThemeProvider`, kein globales `loadTheme`) und die SCSS-Variablen in `components/SolutionTransfer.module.scss`. Bei Farbänderungen müssen beide angepasst werden.
+
+![Ergebnis](preview/screenshots/03-ergebnis.png)
+
 ### Verwendete Schnittstellen
 
 Das Webpart greift **nicht** auf die CoE-Starter-Kit-Tabellen zu. Es verwendet nur:

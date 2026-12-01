@@ -1,6 +1,6 @@
 import * as React from 'react';
 import {
-  Checkbox, ChoiceGroup, DefaultButton, Dialog, DialogFooter, DialogType, Icon, MessageBar, MessageBarType, Pivot,
+  Checkbox, ChoiceGroup, DefaultButton, Dialog, DialogFooter, DialogType, Icon, Link, MessageBar, MessageBarType, Pivot,
   PivotItem, PrimaryButton, Spinner, Stack, Text, TextField, TooltipHost, IconButton
 } from '@fluentui/react';
 import { ThemeProvider } from '@fluentui/react/lib/Theme';
@@ -90,6 +90,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const [historyToken, setHistoryToken] = React.useState(0);
   const [lastTarget, setLastTarget] = React.useState<IEnvironment>();
   const [tab, setTab] = React.useState<'transfer' | 'history'>('transfer');
+  const idBase = React.useId();
+  const tabIdOf = (key: string): string => `${idBase}-tab-${key}`;
+  const panelId = `${idBase}-panel`;
 
   // ------------------------------------------------------------ Laden
 
@@ -367,15 +370,16 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         <Pivot
           headersOnly
           selectedKey={tab}
+          getTabId={tabIdOf}
           onLinkClick={item => setTab(item?.props.itemKey === 'history' ? 'history' : 'transfer')}
           aria-label="Ansicht wählen"
         >
-          <PivotItem headerText="Transfer" itemKey="transfer" itemIcon="Switch" />
-          <PivotItem headerText="Verlauf" itemKey="history" itemIcon="History" />
+          <PivotItem headerText="Transfer" itemKey="transfer" itemIcon="Switch" headerButtonProps={{ 'aria-controls': panelId }} />
+          <PivotItem headerText="Verlauf" itemKey="history" itemIcon="History" headerButtonProps={{ 'aria-controls': panelId }} />
         </Pivot>
       </div>
 
-      <div className={styles.body}>
+      <div className={styles.body} role="tabpanel" id={panelId} aria-labelledby={tabIdOf(tab)}>
         {tab === 'transfer' && (
         <div>
           {envError && (
@@ -575,9 +579,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     onClick={() => setConfirmOpen('export')}
                   />
                   {target && (
-                    <a className={styles.link} href={PowerPlatformService.makerSolutionsUrl(target.id)} target="_blank" rel="noreferrer" style={{ alignSelf: 'center' }}>
+                    <Link href={PowerPlatformService.makerSolutionsUrl(target.id)} target="_blank" rel="noreferrer" underline styles={{ root: { alignSelf: 'center' } }}>
                       Solutions im Ziel öffnen
-                    </a>
+                    </Link>
                   )}
                 </Stack>
                 {steps.length > 0 && (

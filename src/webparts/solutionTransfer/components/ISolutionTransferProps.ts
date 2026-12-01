@@ -8,7 +8,6 @@ export interface ISolutionTransferProps {
   defaultManaged: boolean;
   allowProductionTarget: boolean;
   allowUnmanagedToProduction: boolean;
-  isDarkTheme: boolean;
   userDisplayName: string;
   aadHttpClientFactory: AadHttpClientFactory;
   powerPlatform: PowerPlatformService;

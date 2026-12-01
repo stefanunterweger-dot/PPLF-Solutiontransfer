@@ -76,7 +76,7 @@ export const ParametersSection: React.FC<IParametersSectionProps> = (props) => {
                       <Text block>{v.displayname}</Text>
                       <Text variant="small" className={styles.muted} block>{v.schemaname} · {TYPE_LABELS[v.type] || v.type}</Text>
                     </td>
-                    <td>
+                    <td data-label="Quelle (aktuell)">
                       <Text variant="small" className={styles.muted} block>
                         {v.sourceValue !== undefined ? v.sourceValue : <em>kein Wert</em>}
                       </Text>
@@ -84,7 +84,7 @@ export const ParametersSection: React.FC<IParametersSectionProps> = (props) => {
                         <Text variant="small" className={styles.muted} block>Standard: {v.defaultValue}</Text>
                       )}
                     </td>
-                    <td>
+                    <td data-label="Wert im Ziel">
                       {v.type === EnvVarType.Boolean ? (
                         <Dropdown
                           options={[
@@ -94,12 +94,14 @@ export const ParametersSection: React.FC<IParametersSectionProps> = (props) => {
                           ]}
                           selectedKey={value}
                           disabled={disabled}
+                          ariaLabel={`Wert im Ziel für ${v.displayname}`}
                           onChange={(_, o) => onEnvVarChange(key, (o?.key as string) || '')}
                         />
                       ) : (
                         <TextField
                           value={value}
                           disabled={disabled}
+                          ariaLabel={`Wert im Ziel für ${v.displayname}`}
                           multiline={v.type === EnvVarType.Json}
                           autoAdjustHeight={v.type === EnvVarType.Json}
                           type={v.type === EnvVarType.Number ? 'number' : 'text'}
@@ -132,9 +134,9 @@ export const ParametersSection: React.FC<IParametersSectionProps> = (props) => {
             </Text>
             <div className={styles.paramLinks}>
               <Link onClick={onReloadConnections} disabled={disabled} underline>Verbindungen neu laden</Link>
-              <a className={styles.link} href={PowerPlatformService.makerConnectionsUrl(targetEnvironmentId)} target="_blank" rel="noreferrer">
+              <Link href={PowerPlatformService.makerConnectionsUrl(targetEnvironmentId)} target="_blank" rel="noreferrer" underline>
                 Verbindung im Ziel anlegen
-              </a>
+              </Link>
             </div>
           </div>
           {connectionsError && (
@@ -169,9 +171,10 @@ export const ParametersSection: React.FC<IParametersSectionProps> = (props) => {
                       <Text block>{r.displayName}</Text>
                       <Text variant="small" className={styles.muted} block>{apiName.replace(/^shared_/, '')} · {r.logicalName}</Text>
                     </td>
-                    <td>
+                    <td data-label="Verbindung im Ziel">
                       <Dropdown
                         options={options}
+                        ariaLabel={`Verbindung im Ziel für ${r.displayName}`}
                         selectedKey={selected}
                         disabled={disabled}
                         onChange={(_, o) => onConnectionChange(key, (o?.key as string) || '')}

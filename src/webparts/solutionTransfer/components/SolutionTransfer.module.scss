@@ -1,10 +1,11 @@
 // ÖBB-Corporate-Design – feste Markenwerte (bewusst KEINE SharePoint-Theme-Tokens,
 // damit das Webpart unabhängig vom Seitentheme immer im ÖBB-Design erscheint).
-// Werte müssen zu src/webparts/solutionTransfer/oebbTheme.ts passen.
+// Muss zu OEBB und OEBB_FONT_FAMILY in src/webparts/solutionTransfer/oebbTheme.ts passen.
+// SCSS-Variablen (statt CSS-Custom-Properties), weil sie auch in Dialog-/Callout-Portalen wirken.
 $oebb-red: #e2002a;
-$oebb-red-hover: #cc0025;
 $oebb-navy: #111b42;
 $oebb-text: #222222;
+$oebb-text-strong: #464646;
 $oebb-text-secondary: #666666;
 $oebb-surface: #f5f5f5;
 $oebb-line: #e4e4e4;
@@ -19,6 +20,7 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
   background: $oebb-surface;
   color: $oebb-text;
   font-family: $oebb-font;
+  font-size: 14px; // ThemeProvider mit applyTo="none" setzt keine Grundgröße
 }
 
 .solutionTransfer {
@@ -35,9 +37,8 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
   flex-wrap: wrap;
   gap: 8px;
   background: $oebb-white;
-  border-top: 4px solid $oebb-red;
   border-bottom: 1px solid $oebb-line;
-  padding: 14px 20px;
+  padding: 16px 20px;
 }
 
 .brand {
@@ -110,7 +111,7 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
   color: $oebb-text;
 }
 
-// Schrittnummer: rotes Quadrat
+// Schrittnummer: Navy-Quadrat (Rot bleibt CTA, Links und Auswahl vorbehalten)
 .stepNumber {
   display: inline-flex;
   align-items: center;
@@ -118,7 +119,7 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
   width: 28px;
   height: 28px;
   min-width: 28px;
-  background: $oebb-red;
+  background: $oebb-navy;
   color: $oebb-white;
   font-size: 15px;
   font-weight: 700;
@@ -139,11 +140,12 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
   overflow-y: auto;
   position: relative;
   border: 1px solid $oebb-line;
+}
 
-  // Ausgewählte Zeile: roter Balken links
-  :global(.ms-DetailsRow.is-selected) {
-    box-shadow: inset 4px 0 0 $oebb-red;
-  }
+// Rahmen für Tabellen ohne Höhenbegrenzung (Verlauf)
+.tableFrame {
+  border: 1px solid $oebb-line;
+  overflow-x: auto;
 }
 
 .paramTable {
@@ -172,8 +174,25 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
       min-width: 0;
     }
 
+    // Spaltenköpfe nur visuell ausblenden (bleiben für Screenreader erhalten)
     thead {
-      display: none;
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    // Spaltenbezeichnung je Zelle sichtbar machen
+    td[data-label]::before {
+      content: attr(data-label);
+      display: block;
+      font-size: 12px;
+      font-weight: 700;
+      color: $oebb-text-secondary;
+      margin-bottom: 4px;
     }
 
     td:first-child {
@@ -210,15 +229,11 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
   word-break: break-word;
 }
 
-// Links im ÖBB-Stil: rot, unterstrichen, Hover grau
-.link {
-  color: $oebb-red;
-  text-decoration: underline;
-  cursor: pointer;
-
-  &:hover, &:focus {
-    color: $oebb-text-secondary;
-  }
+// Metatext in grau hinterlegten Tabellenzeilen (ausgewählt #e4e4e4, mit Hover #dadada) abdunkeln:
+// #666 erreicht dort nur 4,5:1 bzw. 4,1:1, #464646 dagegen 7,4:1 bzw. 6,8:1 (WCAG 1.4.3)
+.root :global(.ms-DetailsRow.is-selected) .muted,
+.root :global(.ms-DetailsRow:focus) .muted {
+  color: $oebb-text-strong;
 }
 
 .steps {
@@ -249,7 +264,6 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
 .error { color: $oebb-error; }
 .warning { color: $oebb-warning; }
 .info { color: $oebb-text-secondary; }
-.running { color: $oebb-red; }
 
 .log {
   font-family: Consolas, 'Courier New', monospace;

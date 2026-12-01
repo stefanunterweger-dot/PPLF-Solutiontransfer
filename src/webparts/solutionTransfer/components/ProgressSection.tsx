@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { DefaultButton, Icon, MessageBar, MessageBarType, ProgressIndicator, Spinner, SpinnerSize, Stack, Text } from '@fluentui/react';
+import { DefaultButton, Icon, Link, MessageBar, MessageBarType, ProgressIndicator, Spinner, SpinnerSize, Stack, Text } from '@fluentui/react';
 import { ILogLine, ISolutionFile, ITransferStep } from '../models/types';
 import { downloadBase64, fileSizeFromBase64 } from '../services/utils';
 import styles from './SolutionTransfer.module.scss';
@@ -16,11 +16,11 @@ export interface IProgressSectionProps {
 
 function stepIcon(step: ITransferStep): JSX.Element {
   switch (step.status) {
-    case 'running': return <Spinner size={SpinnerSize.small} />;
-    case 'done': return <Icon iconName="CompletedSolid" className={styles.done} />;
-    case 'error': return <Icon iconName="StatusErrorFull" className={styles.error} />;
-    case 'skipped': return <Icon iconName="Blocked2" className={styles.info} />;
-    default: return <Icon iconName="CircleRing" className={styles.info} />;
+    case 'running': return <Spinner size={SpinnerSize.small} ariaLabel="läuft" ariaLive="off" />;
+    case 'done': return <Icon iconName="CompletedSolid" ariaLabel="erledigt" className={styles.done} />;
+    case 'error': return <Icon iconName="StatusErrorFull" ariaLabel="Fehler" className={styles.error} />;
+    case 'skipped': return <Icon iconName="Blocked2" ariaLabel="übersprungen" className={styles.info} />;
+    default: return <Icon iconName="CircleRing" ariaLabel="ausstehend" className={styles.info} />;
   }
 }
 
@@ -29,6 +29,14 @@ const LEVEL_CLASS: Record<ILogLine['level'], string> = {
   warning: styles.warning,
   error: styles.error,
   success: styles.done
+};
+
+/** Schweregrad zusätzlich als Text (nicht nur über Farbe, WCAG 1.4.1). */
+const LEVEL_LABEL: Record<ILogLine['level'], string> = {
+  info: '',
+  warning: 'Warnung: ',
+  error: 'Fehler: ',
+  success: 'OK: '
 };
 
 export const ProgressSection: React.FC<IProgressSectionProps> = (props) => {
@@ -62,7 +70,7 @@ export const ProgressSection: React.FC<IProgressSectionProps> = (props) => {
         <MessageBar messageBarType={result.succeeded ? MessageBarType.success : MessageBarType.error} isMultiline>
           {result.message}
           {result.succeeded && targetSolutionsUrl && (
-            <> <a className={styles.link} href={targetSolutionsUrl} target="_blank" rel="noreferrer">Im Ziel-Environment öffnen</a></>
+            <> <Link href={targetSolutionsUrl} target="_blank" rel="noreferrer" underline>Im Ziel-Environment öffnen</Link></>
           )}
         </MessageBar>
       )}
@@ -90,7 +98,7 @@ export const ProgressSection: React.FC<IProgressSectionProps> = (props) => {
         <div className={styles.log} ref={logRef}>
           {log.map((l, i) => (
             <div key={i} className={LEVEL_CLASS[l.level]}>
-              {l.time.toLocaleTimeString('de-AT')} {l.text}
+              {l.time.toLocaleTimeString('de-AT')} {LEVEL_LABEL[l.level] && <strong>{LEVEL_LABEL[l.level]}</strong>}{l.text}
             </div>
           ))}
         </div>

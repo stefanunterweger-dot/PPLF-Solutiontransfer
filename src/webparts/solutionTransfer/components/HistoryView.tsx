@@ -16,11 +16,12 @@ export interface IHistoryViewProps {
 
 const columns: IColumn[] = [
   {
-    key: 'status', name: '', minWidth: 20, maxWidth: 20,
+    key: 'status', name: 'Status', isIconOnly: true, minWidth: 20, maxWidth: 20,
     onRender: (e: IHistoryEntry) => (
-      <TooltipHost content={e.status}>
+      <TooltipHost content={e.status} setAriaDescribedBy={false}>
         <Icon
           iconName={e.status === 'Fehlgeschlagen' ? 'StatusErrorFull' : e.status === 'Nur Export' ? 'Download' : 'CompletedSolid'}
+          ariaLabel={e.status || 'Status unbekannt'}
           className={e.status === 'Fehlgeschlagen' ? styles.error : styles.done}
         />
       </TooltipHost>
@@ -71,10 +72,13 @@ export const HistoryView: React.FC<IHistoryViewProps> = ({ logService, listId, r
 
   if (!listId) {
     return (
-      <MessageBar messageBarType={MessageBarType.info} isMultiline>
-        Kein Protokoll konfiguriert. Lege die Liste mit <code>scripts/New-SolutionTransferLogList.ps1</code> an
-        und wähle sie in den Webpart-Einstellungen unter „Protokoll-Liste“ aus.
-      </MessageBar>
+      <div className={styles.card}>
+        <h3 className={styles.cardTitle}>Transfer-Verlauf</h3>
+        <MessageBar messageBarType={MessageBarType.info} isMultiline>
+          Kein Protokoll konfiguriert. Lege die Liste mit <code>scripts/New-SolutionTransferLogList.ps1</code> an
+          und wähle sie in den Webpart-Einstellungen unter „Protokoll-Liste“ aus.
+        </MessageBar>
+      </div>
     );
   }
 
@@ -83,25 +87,30 @@ export const HistoryView: React.FC<IHistoryViewProps> = ({ logService, listId, r
     `${i.title} ${i.solutionName} ${i.sourceEnv} ${i.targetEnv} ${i.author} ${i.status}`.toLowerCase().indexOf(f) >= 0);
 
   return (
-    <Stack tokens={{ childrenGap: 8 }} styles={{ root: { marginTop: 12 } }}>
-      <Stack horizontal tokens={{ childrenGap: 8 }} verticalAlign="center">
-        <SearchBox placeholder="Verlauf durchsuchen …" value={search} onChange={(_, v) => setSearch(v || '')} styles={{ root: { flexGrow: 1 } }} />
-        <IconButton iconProps={{ iconName: 'Refresh' }} title="Neu laden" onClick={() => setReload(r => r + 1)} />
+    <div className={styles.card}>
+      <Stack horizontal horizontalAlign="space-between" verticalAlign="start">
+        <h3 className={styles.cardTitle}>Transfer-Verlauf</h3>
+        <IconButton iconProps={{ iconName: 'Refresh' }} title="Neu laden" ariaLabel="Verlauf neu laden" onClick={() => setReload(r => r + 1)} />
       </Stack>
-      {loading && <Spinner label="Verlauf wird geladen …" />}
-      {error && <MessageBar messageBarType={MessageBarType.error}>{error}</MessageBar>}
-      {!loading && !error && (
-        <>
-          <Text variant="small" className={styles.muted}>Letzte {items.length} Transfers</Text>
-          <DetailsList
-            items={filtered}
-            columns={columns}
-            selectionMode={SelectionMode.none}
-            layoutMode={DetailsListLayoutMode.justified}
-            compact
-          />
-        </>
-      )}
-    </Stack>
+      <Stack tokens={{ childrenGap: 8 }}>
+        <SearchBox placeholder="Verlauf durchsuchen …" value={search} onChange={(_, v) => setSearch(v || '')} />
+        {loading && <Spinner label="Verlauf wird geladen …" />}
+        {error && <MessageBar messageBarType={MessageBarType.error}>{error}</MessageBar>}
+        {!loading && !error && (
+          <>
+            <Text variant="small" className={styles.muted}>{filtered.length} von {items.length} Transfers</Text>
+            <div className={styles.tableFrame}>
+              <DetailsList
+                items={filtered}
+                columns={columns}
+                selectionMode={SelectionMode.none}
+                layoutMode={DetailsListLayoutMode.justified}
+                compact
+              />
+            </div>
+          </>
+        )}
+      </Stack>
+    </div>
   );
 };
