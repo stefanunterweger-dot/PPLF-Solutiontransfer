@@ -38,8 +38,8 @@ export const AppHeader: React.FC<IAppHeaderProps> = ({ title, firstName, environ
   const shade = s.headerShade / 100;
   // Mindest-Abdunkelung bei eigenen Fotos (helle Fotos würden sonst Titel und Knöpfe unlesbar machen)
   const overlay = photo
-    ? `linear-gradient(90deg, rgba(0,0,0,${Math.min(0.88, Math.max(0.62, 0.45 + shade))}) 0%, ` +
-      `rgba(0,0,0,${Math.min(0.85, Math.max(0.5, 0.12 + shade))}) 60%, rgba(0,0,0,${Math.min(0.85, Math.max(0.42, shade))}) 100%)`
+    ? `linear-gradient(90deg, rgba(0,0,0,${Math.min(0.88, Math.max(0.66, 0.45 + shade))}) 0%, ` +
+      `rgba(0,0,0,${Math.min(0.85, Math.max(0.58, 0.12 + shade))}) 60%, rgba(0,0,0,${Math.min(0.85, Math.max(0.55, shade))}) 100%)`
     : shade > 0 ? `rgba(0,0,0,${shade})` : undefined;
   // Offizielles Logo nur in ÖBB-Rot (hell) oder Weiß (dunkel/Foto) – nie in einer frei gewählten Farbe
   const logoColor = !light && (design.darkHeader || photo) ? '#FFFFFF' : OEBB_RED;
@@ -56,7 +56,14 @@ export const AppHeader: React.FC<IAppHeaderProps> = ({ title, firstName, environ
         s.headerSize === 'gross' ? styles.appHeaderLarge : s.headerSize === 'kompakt' ? styles.appHeaderCompact : '',
         children ? styles.appHeaderWithTabs : ''
       ].join(' ')}
-      style={photo && !design.darkHeader ? { color: '#FFFFFF' } : undefined}
+      style={photo ? {
+        color: '#FFFFFF',
+        ['--pplf-on-header' as string]: '#FFFFFF',
+        ['--pplf-on-header-muted' as string]: '#FFFFFF',
+        ['--pplf-header-chip-bg' as string]: 'rgba(0, 0, 0, 0.34)',
+        ['--pplf-header-chip-border' as string]: 'rgba(255, 255, 255, 0.4)',
+        ['--pplf-header-text-shadow' as string]: '0 1px 3px rgba(0, 0, 0, 0.45)'
+      } as React.CSSProperties : undefined}
     >
       {bg && <div className={photo ? styles.headerArt : `${styles.headerArt} ${styles.headerArtMotif}`} style={bg} aria-hidden="true" />}
       {overlay && <div className={styles.headerShade} style={{ background: overlay }} aria-hidden="true" />}

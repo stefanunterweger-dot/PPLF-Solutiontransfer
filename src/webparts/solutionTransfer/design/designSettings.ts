@@ -282,11 +282,19 @@ export function resolveDesign(input: IDesignSettings | undefined): IResolvedDesi
   const onAccent = readableOn(accent);
   const darkPage = readableOn(page) === WHITE;
   const onPage = darkPage ? WHITE : TEXT;
-  const onPageMuted = darkPage ? mutedOn(page, WHITE, 0.78) : ensureContrast('#5C5C5C', page, 4.5);
+  // Bei eigenem Seitenfoto liegt der Text auf "Seitenfarbe 80 % über Foto" → gegen den ungünstigsten Fall rechnen
+  const pagePhoto = typeof s.pageImage === 'string' && !!s.pageImage && s.pageImage.indexOf('preset:') !== 0;
+  const pageWorst = pagePhoto ? mix(page, darkPage ? WHITE : '#000000', 0.2) : page;
+  const onPageMuted = darkPage ? mutedOn(pageWorst, WHITE, 0.78) : ensureContrast('#5C5C5C', pageWorst, 4.5);
 
   const headerBase = s.headerStyle === 'hell' ? WHITE : accent;
   const darkHeader = s.headerStyle !== 'hell' && readableOn(headerBase) === WHITE;
   const onHeader = s.headerStyle === 'hell' ? TEXT : readableOn(headerBase);
+  // Liegt ein Motiv/Foto unter dem Kopftext, gibt es keine verlässliche Fläche → Untertitel und Reiter in voller Textfarbe
+  const headerHasArt = s.headerStyle !== 'hell' && !!s.headerImage;
+  const onHeaderMuted = s.headerStyle === 'hell' ? '#4F4F4F'
+    : headerHasArt ? onHeader
+      : mutedOn(headerBase, onHeader, onHeader === WHITE ? 0.82 : 0.78);
 
   const radius = Math.round(s.cornerRadius);
   const compact = s.density === 'kompakt';
@@ -317,7 +325,11 @@ export function resolveDesign(input: IDesignSettings | undefined): IResolvedDesi
     '--pplf-on-page-muted': onPageMuted,
     '--pplf-header-bg': headerBase,
     '--pplf-on-header': onHeader,
-    '--pplf-on-header-muted': onHeader === WHITE ? mutedOn(headerBase, WHITE, 0.82) : '#4F4F4F',
+    '--pplf-on-header-muted': onHeaderMuted,
+    // Flächen unter den Kopf-Aktionen passend zur Textfarbe (weißer Text → dunkle Fläche, dunkler Text → helle Fläche)
+    '--pplf-header-chip-bg': onHeader === WHITE ? 'rgba(0, 0, 0, 0.34)' : 'rgba(255, 255, 255, 0.62)',
+    '--pplf-header-chip-border': onHeader === WHITE ? 'rgba(255, 255, 255, 0.4)' : 'rgba(0, 0, 0, 0.22)',
+    '--pplf-header-text-shadow': onHeader === WHITE ? '0 1px 3px rgba(0, 0, 0, 0.45)' : 'none',
     '--pplf-header-shade': String(s.headerShade / 100),
     '--pplf-card-bg': WHITE,
     '--pplf-card-border': cardBorder,
@@ -333,6 +345,7 @@ export function resolveDesign(input: IDesignSettings | undefined): IResolvedDesi
     '--pplf-text': TEXT,
     '--pplf-text-muted': '#5C5C5C',
     '--pplf-line': '#E3E6EC',
+    '--pplf-line-page': darkPage ? 'rgba(255, 255, 255, 0.22)' : '#E3E6EC',
     '--pplf-surface': '#F6F7F9',
     '--pplf-success': '#107C10',
     '--pplf-success-soft': '#E7F4E4',

@@ -664,6 +664,21 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const isProd = !!target && (target.sku === 'Production' || targetSkuUnknown);
   const prodSuffix = targetSkuUnknown ? ' (Typ der Ziel-Umgebung unbekannt – wird wie Produktion behandelt)' : '';
 
+  /** Connectoren, für die im Ziel noch keine Verbindung zugeordnet ist (für Hinweise in Tafel und Optionen) */
+  const unboundNames = React.useMemo(() => {
+    const names: string[] = [];
+    connRefs.filter(r => !connectionSelection[r.logicalName.toLowerCase()] && !r.targetConnectionId).forEach(r => {
+      const label = PowerPlatformService.connectorLabel(PowerPlatformService.apiNameFromConnectorId(r.connectorId));
+      if (names.indexOf(label) < 0) {
+        names.push(label);
+      }
+    });
+    return names;
+  }, [connRefs, connectionSelection]);
+  const unboundJoined = unboundNames.length > 1
+    ? `${unboundNames.slice(0, -1).join(', ')} und ${unboundNames[unboundNames.length - 1]}`
+    : unboundNames[0] || '';
+
   const issues: IIssue[] = React.useMemo(() => {
     const list: IIssue[] = [];
     if (!solution || !target) {
@@ -747,14 +762,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     const unbound = connRefs.filter(r => !connectionSelection[r.logicalName.toLowerCase()] && !r.targetConnectionId);
     if (unbound.length > 0) {
-      const names: string[] = [];
-      unbound.forEach(r => {
-        const label = PowerPlatformService.connectorLabel(PowerPlatformService.apiNameFromConnectorId(r.connectorId));
-        if (names.indexOf(label) < 0) {
-          names.push(label);
-        }
-      });
-      const joined = names.length > 1 ? `${names.slice(0, -1).join(', ')} und ${names[names.length - 1]}` : names[0];
+      const joined = unboundJoined;
       list.push({
         level: 'warning',
         text: `Für ${joined} fehlt im Ziel noch eine Verbindung – ohne sie ${isObjectMode && kind === 'flow' ? 'bleibt der Flow' : 'bleiben die betroffenen Flows'} nach dem Transfer ausgeschaltet.`,
@@ -763,7 +771,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     return list;
   }, [solution, target, targetSolution, options, bumpVersion, envVars, envVarValues, connRefs, connectionSelection, effectiveVersion,
-    sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content, analysisError]);
+    sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content, analysisError, unboundJoined]);
 
   const hasErrors = issues.some(i => i.level === 'error');
   // Erst starten, wenn alle Prüfungen fertig sind (Rechte, Inhalt → Plug-ins/Rollen, Abhängigkeiten)
@@ -1102,9 +1110,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                 label: { color: 'var(--pplf-on-page-muted, #5c5c5c)' },
                 circle: {
                   borderTopColor: 'var(--pplf-focus-page, #111b42)',
-                  borderRightColor: 'var(--pplf-line, #e3e6ec)',
-                  borderBottomColor: 'var(--pplf-line, #e3e6ec)',
-                  borderLeftColor: 'var(--pplf-line, #e3e6ec)'
+                  borderRightColor: 'var(--pplf-line-page, #e3e6ec)',
+                  borderBottomColor: 'var(--pplf-line-page, #e3e6ec)',
+                  borderLeftColor: 'var(--pplf-line-page, #e3e6ec)'
                 }
               }}
             />
@@ -1412,6 +1420,13 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       disabled={running}
                       onChange={(_, c) => setOptions({ ...options, publishWorkflows: !!c })}
                     />
+                    {options.publishWorkflows && !!target && unboundNames.length > 0 && (
+                      <Text variant="small" className={styles.muted} block>
+                        <Icon iconName="Info" aria-hidden="true" /> Für {unboundJoined} fehlt im Ziel noch eine Verbindung – bis dahin
+                        {isObjectMode && kind === 'flow' ? ' bleibt der Flow' : ' bleiben betroffene Flows'} nach dem Transfer aus.{' '}
+                        <Link onClick={() => jumpTo(`${idBase}-sec34`)} underline>Zu den Verbindungen</Link>
+                      </Text>
+                    )}
                     {!isObjectMode && (<>
                     <Checkbox
                       label="Nicht verwaltete Anpassungen im Ziel überschreiben"

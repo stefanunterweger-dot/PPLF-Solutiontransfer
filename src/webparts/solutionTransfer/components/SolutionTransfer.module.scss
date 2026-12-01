@@ -112,7 +112,7 @@ $oebb-font: $font;
 }
 
 .appHeaderDark {
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  text-shadow: var(--pplf-header-text-shadow, 0 1px 3px rgba(0, 0, 0, 0.45));
 }
 
 .appHeaderLarge {
@@ -164,8 +164,8 @@ $oebb-font: $font;
 
 // Eingebaute Motive links ausblenden, damit Titel und Logo frei stehen
 .headerArtMotif {
-  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.2) 35%, rgba(0, 0, 0, 0.55) 60%, #000 82%);
-  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.2) 35%, rgba(0, 0, 0, 0.55) 60%, #000 82%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.1) 45%, rgba(0, 0, 0, 0.4) 70%, #000 92%);
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.1) 45%, rgba(0, 0, 0, 0.4) 70%, #000 92%);
 
   @container pplf (max-width: 640px) {
     -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.35) 60%, #000 100%);
@@ -314,9 +314,9 @@ $oebb-font: $font;
   color: inherit !important;
   height: 36px;
   padding: 0 12px;
-  border: 1px solid rgba(255, 255, 255, 0.4) !important;
+  border: 1px solid var(--pplf-header-chip-border, rgba(255, 255, 255, 0.4)) !important;
   border-radius: $pill;
-  background: rgba(0, 0, 0, 0.34) !important;
+  background: var(--pplf-header-chip-bg, rgba(0, 0, 0, 0.34)) !important;
 
   .appHeaderLight & {
     border-color: $line !important;
@@ -359,8 +359,8 @@ $oebb-font: $font;
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
-  background: rgba(0, 0, 0, 0.34);
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: var(--pplf-header-chip-bg, rgba(0, 0, 0, 0.34));
+  border: 1px solid var(--pplf-header-chip-border, rgba(255, 255, 255, 0.22));
 
   .appHeaderLight & {
     background: $accent-soft;
@@ -1679,7 +1679,7 @@ $oebb-font: $font;
   margin: 4px 0 0 0;
   font-size: 14px;
   line-height: 1.45;
-  color: $on-header-muted;
+  color: $on-header;
 }
 
 .readyActions {

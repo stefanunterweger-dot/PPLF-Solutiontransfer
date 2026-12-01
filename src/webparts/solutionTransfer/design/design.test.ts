@@ -120,6 +120,16 @@ describe('Design-Einstellungen', () => {
     });
   });
 
+  it('hält gedimmten Kopftext auch bei mittelhellen Zweitfarben lesbar (≥ 4,5:1)', () => {
+    ['#00A3E0', '#FF8C00', '#7FBA00', '#00B7C3', '#0078D4', '#111B42'].forEach(accent => {
+      const r = resolveDesign({ headerStyle: 'farbe', headerImage: '', accentColor: accent });
+      expect(contrast(r.vars['--pplf-on-header-muted'], r.vars['--pplf-header-bg'])).toBeGreaterThanOrEqual(4.5);
+    });
+    // Mit Motiv: volle Textfarbe
+    const m = resolveDesign({ headerStyle: 'farbe', headerImage: 'preset:tempo', accentColor: '#0057B8' });
+    expect(m.vars['--pplf-on-header-muted']).toBe(m.vars['--pplf-on-header']);
+  });
+
   it('setzt den Vornamen in die Begrüßung ein', () => {
     expect(greetingText('Servus, {vorname}!', 'Stefan')).toBe('Servus, Stefan!');
     expect(greetingText('Servus, {vorname}!', undefined)).toBe('Servus!');
