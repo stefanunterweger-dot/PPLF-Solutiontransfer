@@ -13,10 +13,12 @@ const generated: IEnvironment[] = Array.from({ length: 597 }, (_, i) => ({
   instanceUrl: `https://org${i}.crm4.dynamics.com`, isDefault: false, isManaged: i % 3 === 0
 }));
 export class PowerPlatformService {
-  public async getEnvironments(): Promise<{ environments: IEnvironment[]; adminScope: boolean }> {
+  private _manual: IEnvironment[] = [];
+  public async getEnvironments(): Promise<{ environments: IEnvironment[]; adminCount: number; userCount: number }> {
     await wait(700);
-    return { environments: [...named, ...generated].sort((a, b) => a.displayName.localeCompare(b.displayName, 'de')), adminScope: true };
+    return { environments: [...named, ...generated, ...this._manual].sort((a, b) => a.displayName.localeCompare(b.displayName, 'de')), adminCount: 600, userCount: 12 };
   }
+  public addManualEnvironment(env: IEnvironment): void { this._manual.push(env); }
   private _calls = 0;
   public async getConnections(): Promise<IConnection[]> {
     await wait(400);

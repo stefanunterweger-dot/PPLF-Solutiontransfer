@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { IComboBox, IComboBoxOption, VirtualizedComboBox, Stack, Text } from '@fluentui/react';
+import { IComboBox, IComboBoxOption, SelectableOptionMenuItemType, VirtualizedComboBox, Stack, Text } from '@fluentui/react';
 import { IEnvironment } from '../models/types';
 import styles from './SolutionTransfer.module.scss';
 
@@ -34,18 +34,25 @@ export const EnvironmentPicker: React.FC<IEnvironmentPickerProps> = (props) => {
   const [filter, setFilter] = React.useState<string>('');
   const comboRef = React.useRef<IComboBox>(null);
 
+  // Wichtig: Die Optionsliste behält IMMER dieselbe Länge und Reihenfolge – nicht passende Einträge werden nur
+  // versteckt (hidden). Ein Verkürzen der Liste während der Eingabe lässt die Fluent-ComboBox abstürzen
+  // (veralteter Index in componentDidUpdate).
+  const baseList = React.useMemo(() => environments.filter(e => e.id !== excludeId), [environments, excludeId]);
   const options: IComboBoxOption[] = React.useMemo(() => {
     const f = filter.trim().toLowerCase();
-    return environments
-      .filter(e => e.id !== excludeId)
-      .filter(e => !f ||
-        e.displayName.toLowerCase().indexOf(f) >= 0 ||
-        e.sku.toLowerCase().indexOf(f) >= 0 ||
-        skuLabel(e.sku).toLowerCase().indexOf(f) >= 0 ||
-        e.instanceUrl.toLowerCase().indexOf(f) >= 0 ||
-        e.region.toLowerCase().indexOf(f) >= 0)
-      .map(e => ({ key: e.id, text: e.displayName, data: e }));
-  }, [environments, excludeId, filter]);
+    const matches = (e: IEnvironment): boolean => !f ||
+      e.displayName.toLowerCase().indexOf(f) >= 0 ||
+      e.sku.toLowerCase().indexOf(f) >= 0 ||
+      skuLabel(e.sku).toLowerCase().indexOf(f) >= 0 ||
+      e.instanceUrl.toLowerCase().indexOf(f) >= 0 ||
+      e.region.toLowerCase().indexOf(f) >= 0;
+    const list: IComboBoxOption[] = baseList.map(e => ({ key: e.id, text: e.displayName, data: e, hidden: !matches(e) }));
+    const anyVisible = list.some(o => !o.hidden);
+    return [
+      { key: '__none__', text: 'Keine Treffer – „Environment fehlt?“ nutzen', itemType: SelectableOptionMenuItemType.Header, hidden: anyVisible },
+      ...list
+    ];
+  }, [baseList, filter]);
 
   const selected = environments.find(e => e.id === selectedId);
 
@@ -54,7 +61,7 @@ export const EnvironmentPicker: React.FC<IEnvironmentPickerProps> = (props) => {
       <VirtualizedComboBox
         componentRef={comboRef}
         label={label}
-        placeholder={`${environments.length} Environments – Name, Typ oder URL eingeben …`}
+        placeholder={`${baseList.length} Environments – Name, Typ oder URL eingeben …`}
         options={options}
         selectedKey={selectedId || null}
         disabled={disabled}

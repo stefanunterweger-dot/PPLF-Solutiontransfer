@@ -1,5 +1,5 @@
 import { AadHttpClient, AadHttpClientFactory } from '@microsoft/sp-http';
-import { IConnectionReference, IEnvironmentVariable, ISolution } from '../models/types';
+import { IAccessCheck, IConnectionReference, IEnvironmentVariable, ISolution, ISolutionContent } from '../models/types';
 import { ApiError, chunk, delay, odataString, requestJson } from './http';
 
 interface IODataList<T> {
@@ -48,6 +48,29 @@ export interface IAsyncResult {
   message: string;
 }
 
+/** Roh-Datensatz aus RetrieveMissingDependencies (Tabelle dependency). */
+export interface IRawDependency {
+  requiredcomponentobjectid: string;
+  requiredcomponenttype: number;
+  requiredcomponentparentid?: string;
+  requiredcomponentbasesolutionid?: string;
+  dependentcomponentobjectid: string;
+  dependentcomponenttype: number;
+  dependentcomponentparentid?: string;
+}
+
+export interface IStageResult {
+  ok: boolean;
+  missing: string[];
+  validationErrors: string[];
+}
+
+export interface IOrganizationInfo {
+  environmentId: string;
+  friendlyName: string;
+  uniqueName: string;
+}
+
 export interface IImportFailure {
   component: string;
   error: string;
@@ -59,6 +82,52 @@ export type ProgressCallback = (text: string, percent?: number) => void;
 const ASYNC_POLL_MS = 5000;
 const ASYNC_TIMEOUT_MS = 90 * 60 * 1000;
 const SYSTEM_SOLUTIONS = ['Default', 'Active', 'Basic', 'Cr', 'System'];
+
+
+/** componenttype → [Mehrzahl, Einzahl] */
+const COMPONENT_TYPES: Record<number, [string, string]> = {
+  1: ['Tabellen', 'Tabelle'],
+  2: ['Spalten', 'Spalte'],
+  3: ['Beziehungen', 'Beziehung'],
+  9: ['Auswahlen (Optionssätze)', 'Auswahl'],
+  10: ['Beziehungen', 'Beziehung'],
+  14: ['Schlüssel', 'Schlüssel'],
+  20: ['Sicherheitsrollen', 'Sicherheitsrolle'],
+  26: ['Ansichten', 'Ansicht'],
+  36: ['E-Mail-Vorlagen', 'E-Mail-Vorlage'],
+  59: ['Diagramme', 'Diagramm'],
+  60: ['Formulare', 'Formular'],
+  61: ['Webressourcen', 'Webressource'],
+  62: ['Siteübersichten', 'Siteübersicht'],
+  66: ['Benutzerdefinierte Steuerelemente', 'Benutzerdefiniertes Steuerelement'],
+  70: ['Feldsicherheitsprofile', 'Feldsicherheitsprofil'],
+  80: ['Model-driven Apps', 'Model-driven App'],
+  90: ['Plug-in-Typen', 'Plug-in-Typ'],
+  91: ['Plug-in-Assemblies', 'Plug-in-Assembly'],
+  92: ['Plug-in-Schritte', 'Plug-in-Schritt'],
+  93: ['Dienstendpunkte', 'Dienstendpunkt'],
+  95: ['Dienstendpunkte', 'Dienstendpunkt'],
+  150: ['Routing-Regeln', 'Routing-Regel'],
+  300: ['Canvas-Apps', 'Canvas-App'],
+  371: ['Connectoren', 'Connector'],
+  372: ['Connectoren', 'Connector'],
+  380: ['Umgebungsvariablen', 'Umgebungsvariable'],
+  381: ['Umgebungsvariablen-Werte', 'Umgebungsvariablen-Wert'],
+  400: ['KI-Projekttypen', 'KI-Projekttyp'],
+  401: ['KI-Projekte', 'KI-Projekt'],
+  402: ['KI-Konfigurationen', 'KI-Konfiguration']
+};
+
+/** workflow.category → Gruppe */
+const WORKFLOW_CATEGORIES: Record<number, { key: string; label: string }> = {
+  0: { key: 'wf0', label: 'Klassische Workflows' },
+  1: { key: 'wf1', label: 'Dialoge' },
+  2: { key: 'wf2', label: 'Geschäftsregeln' },
+  3: { key: 'wf3', label: 'Aktionen' },
+  4: { key: 'wf4', label: 'Geschäftsprozessflüsse' },
+  5: { key: 'flow', label: 'Cloud-Flows' },
+  6: { key: 'desktopflow', label: 'Desktop-Flows' }
+};
 
 /**
  * Dataverse-Web-API eines Environments (im Kontext des angemeldeten Benutzers).
@@ -340,6 +409,286 @@ export class DataverseService {
       onProgress(`${label} läuft … (${elapsed}${percent !== undefined ? `, ${Math.round(percent)} %` : ''})`, percent);
     }
     return { succeeded: false, message: `${label}: Zeitüberschreitung nach ${ASYNC_TIMEOUT_MS / 60000} Minuten. Bitte im Maker-Portal unter "Solutions > Verlauf" prüfen.` };
+  }
+
+
+  // ---------------------------------------------------------------- Rechteprüfung
+
+  private _accessCache = new Map<string, Promise<IAccessCheck>>();
+
+  /**
+   * Prüft, ob der angemeldete Benutzer die angegebenen Privilegien in diesem Environment hat.
+   * 1) WhoAmI (löst bei Entra-Gruppen-Teams die Just-in-time-Anlage des Benutzers aus),
+   * 2) accessmode lesen (≠ 0 = eingeschränkter Zugriff),
+   * 3) RetrieveUserSetOfPrivilegesByNames (zählt auch Rollen aus Teams/Entra-Gruppen-Teams),
+   *    Rückfall: einzelne RetrieveUserPrivilegeByPrivilegeName-Aufrufe.
+   * Ergebnis wird pro Sitzung gecacht.
+   */
+  public checkAccess(privilegeNames: string[]): Promise<IAccessCheck> {
+    const key = privilegeNames.slice().sort().join('|');
+    let p = this._accessCache.get(key);
+    if (!p) {
+      p = this._checkAccess(privilegeNames);
+      this._accessCache.set(key, p);
+      p.then(r => { if (r.status === 'error') { this._accessCache.delete(key); } }, () => this._accessCache.delete(key));
+    }
+    return p;
+  }
+
+  public clearAccessCache(): void {
+    this._accessCache.clear();
+  }
+
+  private async _checkAccess(privilegeNames: string[]): Promise<IAccessCheck> {
+    const unknown: Record<string, boolean | undefined> = {};
+    privilegeNames.forEach(n => { unknown[n] = undefined; });
+    let userId: string;
+    try {
+      const who = await this._get<{ UserId: string }>('WhoAmI');
+      userId = who.UserId;
+    } catch (e) {
+      const err = e as ApiError;
+      if (err.status === 401 || err.status === 403 || (err.code || '').toLowerCase() === '0x80072560') {
+        return {
+          status: 'noAccess',
+          message: 'Du hast in diesem Environment keinen Zugriff (kein Dataverse-Benutzer oder keine Sicherheitsrolle).',
+          privileges: unknown
+        };
+      }
+      return { status: 'error', message: err.message, privileges: unknown };
+    }
+
+    let accessMode: number | undefined;
+    try {
+      const user = await this._get<{ accessmode?: number }>(`systemusers(${userId})?$select=accessmode`);
+      accessMode = user.accessmode;
+    } catch {
+      // nicht kritisch
+    }
+
+    const privileges: Record<string, boolean | undefined> = { ...unknown };
+    try {
+      const alias = encodeURIComponent(JSON.stringify(privilegeNames));
+      const res = await this._get<{ RolePrivileges?: { PrivilegeName?: string }[] }>(
+        `systemusers(${userId})/Microsoft.Dynamics.CRM.RetrieveUserSetOfPrivilegesByNames(PrivilegeNames=@p1)?@p1=${alias}`);
+      const rows = res.RolePrivileges || [];
+      if (rows.length > 0 && rows.some(r => !r.PrivilegeName)) {
+        throw new Error('Antwort ohne PrivilegeName');
+      }
+      const held = new Set(rows.map(r => (r.PrivilegeName || '').toLowerCase()));
+      privilegeNames.forEach(n => { privileges[n] = held.has(n.toLowerCase()); });
+    } catch {
+      // Rückfall: Einzelaufrufe (parallel)
+      await Promise.all(privilegeNames.map(async n => {
+        try {
+          const res = await this._get<{ RolePrivileges?: unknown[] }>(
+            `systemusers(${userId})/Microsoft.Dynamics.CRM.RetrieveUserPrivilegeByPrivilegeName(PrivilegeName=@p1)?@p1=${encodeURIComponent(odataString(n))}`);
+          privileges[n] = (res.RolePrivileges || []).length > 0;
+        } catch {
+          privileges[n] = undefined;
+        }
+      }));
+    }
+    return { status: 'ok', accessMode, privileges };
+  }
+
+  /** Umgebungsinfo (Environment-ID, Name) – für manuell eingegebene Environment-URLs. */
+  public async getOrganizationInfo(): Promise<IOrganizationInfo> {
+    const res = await this._get<{ Detail: { EnvironmentId?: string; FriendlyName?: string; UniqueName?: string; UrlName?: string } }>(
+      `RetrieveCurrentOrganization(AccessType=@p1)?@p1=${encodeURIComponent("Microsoft.Dynamics.CRM.EndpointAccessType'Default'")}`);
+    return {
+      environmentId: res.Detail.EnvironmentId || '',
+      friendlyName: res.Detail.FriendlyName || res.Detail.UrlName || this.instanceUrl,
+      uniqueName: res.Detail.UniqueName || ''
+    };
+  }
+
+  // ---------------------------------------------------------------- Inhalt & Abhängigkeiten
+
+  /** Übersicht über die Root-Komponenten einer Solution (Apps, Flows, Tabellen …). */
+  public async getSolutionContent(solutionId: string): Promise<ISolutionContent> {
+    let rows: { componenttype: number; objectid: string }[];
+    try {
+      rows = await this._getAll<{ componenttype: number; objectid: string }>(
+        `solutioncomponents?$select=componenttype,objectid&$filter=${encodeURIComponent(`_solutionid_value eq ${solutionId} and _rootsolutioncomponentid_value eq null`)}`);
+    } catch {
+      rows = await this._getAll<{ componenttype: number; objectid: string }>(
+        `solutioncomponents?$select=componenttype,objectid&$filter=${encodeURIComponent(`_solutionid_value eq ${solutionId}`)}`);
+    }
+    const connRefType = await this._getConnectionReferenceTypeCode();
+    const groups = new Map<string, { key: string; label: string; count: number; names?: string[] }>();
+    const add = (key: string, label: string, name?: string): void => {
+      const g = groups.get(key) || { key, label, count: 0 };
+      g.count++;
+      if (name) {
+        g.names = g.names || [];
+        g.names.push(name);
+      }
+      groups.set(key, g);
+    };
+
+    const workflowIds: string[] = [];
+    rows.forEach(r => {
+      const type = Number(r.componenttype);
+      if (type === 29) {
+        workflowIds.push(r.objectid);
+      } else if (connRefType !== undefined && type === connRefType) {
+        add('connref', 'Verbindungsreferenzen');
+      } else {
+        const label = DataverseService.componentTypeLabel(type);
+        add(`t${type}`, label);
+      }
+    });
+
+    // Prozesse nach Kategorie unterscheiden (Cloud-Flow, Geschäftsregel, …) inkl. Namen
+    for (const part of chunk(workflowIds, 40)) {
+      try {
+        const filter = part.map(id => `workflowid eq ${id}`).join(' or ');
+        const wfs = await this._getAll<{ workflowid: string; name: string; category: number }>(
+          `workflows?$select=workflowid,name,category&$filter=${encodeURIComponent(filter)}`);
+        wfs.forEach(w => {
+          const cat = WORKFLOW_CATEGORIES[w.category] || { key: 'wf', label: 'Prozesse' };
+          add(cat.key, cat.label, w.name);
+        });
+      } catch {
+        part.forEach(() => add('wf', 'Prozesse'));
+      }
+    }
+
+    const list = Array.from(groups.values()).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'de'));
+    list.forEach(g => { if (g.names) { g.names.sort((a, b) => a.localeCompare(b, 'de')); } });
+    return {
+      groups: list,
+      total: rows.length,
+      hasPlugins: rows.some(r => [90, 91, 92, 93].indexOf(Number(r.componenttype)) >= 0),
+      hasSecurityRoles: rows.some(r => Number(r.componenttype) === 20)
+    };
+  }
+
+  /** Komponenten, die die Solution benötigt, die aber nicht in ihr enthalten sind. */
+  public async getMissingDependencies(uniqueName: string): Promise<IRawDependency[]> {
+    const client = await this._clientPromise;
+    const url = `${this._api}RetrieveMissingDependencies(SolutionUniqueName=@p1)?@p1=${encodeURIComponent(odataString(uniqueName))}`;
+    const res = await requestJson<IODataList<IRawDependency> | undefined>(client, 'GET', url);
+    return res && res.value ? res.value : [];
+  }
+
+  /** Solutions per ID (für die Zuordnung von Abhängigkeiten). */
+  public async getSolutionsByIds(ids: string[]): Promise<Map<string, ISolution>> {
+    const map = new Map<string, ISolution>();
+    for (const part of chunk(ids, 40)) {
+      const filter = part.map(id => `solutionid eq ${id}`).join(' or ');
+      const raw = await this._getAll<IRawSolution>(
+        `solutions?$select=solutionid,uniquename,friendlyname,version,ismanaged&$filter=${encodeURIComponent(filter)}`);
+      raw.forEach(r => map.set(r.solutionid.toLowerCase(), DataverseService._mapSolution(r)));
+    }
+    return map;
+  }
+
+  /** Lesbarer Name einer Komponente (Best effort, sonst Typ + ID). */
+  public async getComponentName(type: number, objectId: string, parentId?: string): Promise<string> {
+    const typeLabel = DataverseService.componentTypeLabel(type, true);
+    try {
+      switch (type) {
+        case 1: {
+          const e = await this._get<{ LogicalName: string; DisplayName?: { UserLocalizedLabel?: { Label?: string } } }>(
+            `EntityDefinitions(${objectId})?$select=LogicalName,DisplayName`);
+          return `Tabelle „${e.DisplayName?.UserLocalizedLabel?.Label || e.LogicalName}“ (${e.LogicalName})`;
+        }
+        case 2: {
+          if (parentId) {
+            const a = await this._get<{ LogicalName: string; DisplayName?: { UserLocalizedLabel?: { Label?: string } } }>(
+              `EntityDefinitions(${parentId})/Attributes(${objectId})?$select=LogicalName,DisplayName`);
+            const t = await this._get<{ LogicalName: string }>(`EntityDefinitions(${parentId})?$select=LogicalName`);
+            return `Spalte „${a.DisplayName?.UserLocalizedLabel?.Label || a.LogicalName}“ (${t.LogicalName}.${a.LogicalName})`;
+          }
+          break;
+        }
+        case 29: {
+          const w = await this._get<{ name: string }>(`workflows(${objectId})?$select=name`);
+          return `Prozess/Flow „${w.name}“`;
+        }
+        case 300: {
+          const c = await this._get<{ displayname?: string; name?: string }>(`canvasapps(${objectId})?$select=displayname,name`);
+          return `Canvas-App „${c.displayname || c.name}“`;
+        }
+        case 61: {
+          const w = await this._get<{ name: string }>(`webresourceset(${objectId})?$select=name`);
+          return `Webressource „${w.name}“`;
+        }
+        case 380: {
+          const v = await this._get<{ schemaname: string; displayname?: string }>(
+            `environmentvariabledefinitions(${objectId})?$select=schemaname,displayname`);
+          return `Umgebungsvariable „${v.displayname || v.schemaname}“`;
+        }
+        case 20: {
+          const r = await this._get<{ name: string }>(`roles(${objectId})?$select=name`);
+          return `Sicherheitsrolle „${r.name}“`;
+        }
+        case 80: {
+          const m = await this._get<{ name: string }>(`appmodules(${objectId})?$select=name`);
+          return `Model-driven App „${m.name}“`;
+        }
+        default: {
+          const connRefType = await this._getConnectionReferenceTypeCode();
+          if (connRefType !== undefined && type === connRefType) {
+            const c = await this._get<{ connectionreferencedisplayname?: string; connectionreferencelogicalname: string }>(
+              `connectionreferences(${objectId})?$select=connectionreferencedisplayname,connectionreferencelogicalname`);
+            return `Verbindungsreferenz „${c.connectionreferencedisplayname || c.connectionreferencelogicalname}“`;
+          }
+        }
+      }
+    } catch {
+      // Name nicht ermittelbar
+    }
+    return `${typeLabel} (${objectId.substring(0, 8)}…)`;
+  }
+
+  /**
+   * Prüft das exportierte Paket im Ziel, ohne es zu importieren (StageSolution).
+   * Liefert fehlende Abhängigkeiten und Validierungsfehler.
+   */
+  public async stageSolution(customizationFile: string): Promise<IStageResult> {
+    interface IMissing { [key: string]: unknown }
+    const res = await this._post<{ StageSolutionResults?: {
+      StageSolutionStatus?: number | string;
+      MissingDependencies?: IMissing[];
+      SolutionValidationResults?: { SolutionValidationResultType?: number | string; Message?: string; ErrorCode?: number }[];
+    } }>('StageSolution', { CustomizationFile: customizationFile });
+    const r = res.StageSolutionResults || {};
+    const missing = (r.MissingDependencies || []).map(m => {
+      const pick = (...keys: string[]): string => {
+        for (const k of keys) {
+          const v = m[k];
+          if (typeof v === 'string' && v) {
+            return v;
+          }
+        }
+        return '';
+      };
+      const required = pick('RequiredComponentDisplayName', 'RequiredComponentSchemaName', 'RequiredComponentName') || 'Komponente';
+      const solution = pick('RequiredSolutionName', 'RequiredComponentSolutionName', 'RequiredSolution');
+      const dependent = pick('DependentComponentDisplayName', 'DependentComponentSchemaName');
+      return `${required}${solution ? ` (aus Solution ${solution})` : ''}${dependent ? ` – benötigt von ${dependent}` : ''}`;
+    });
+    const validationErrors = (r.SolutionValidationResults || [])
+      .filter(v => String(v.SolutionValidationResultType).toLowerCase() === 'error' || v.SolutionValidationResultType === 2)
+      .map(v => v.Message || `Fehler ${v.ErrorCode || ''}`);
+    return { ok: missing.length === 0 && validationErrors.length === 0, missing, validationErrors };
+  }
+
+  /** Veröffentlicht alle Anpassungen (z. B. nach einem nicht verwalteten Import im Ziel). */
+  public async publishAllCustomizations(): Promise<void> {
+    await this._post('PublishAllXml', {});
+  }
+
+  /** Lesbarer Name eines Komponententyps (solutioncomponent.componenttype). */
+  public static componentTypeLabel(type: number, singular: boolean = false): string {
+    const entry = COMPONENT_TYPES[type];
+    if (entry) {
+      return singular ? entry[1] : entry[0];
+    }
+    return singular ? `Komponente (Typ ${type})` : 'Sonstige Komponenten';
   }
 
   // ---------------------------------------------------------------- intern

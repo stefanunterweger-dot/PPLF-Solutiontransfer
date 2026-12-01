@@ -1,0 +1,211 @@
+import * as React from 'react';
+import { Icon, Link, MessageBar, MessageBarType, Spinner, Stack, Text } from '@fluentui/react';
+import { IAccessCheck, IDependencyReport, ISolutionContent } from '../models/types';
+import { IRequirement } from '../services/PreflightService';
+import styles from './SolutionTransfer.module.scss';
+
+// ------------------------------------------------------------------ Rechte
+
+export interface IAccessCheckViewProps {
+  title: string;
+  environmentName?: string;
+  loading: boolean;
+  check?: IAccessCheck;
+  requirements: IRequirement[];
+  helpUrl?: string;
+  onShowHelp: () => void;
+}
+
+function stateOf(check: IAccessCheck | undefined, req: IRequirement): 'ok' | 'missing' | 'unknown' {
+  if (!check || check.status !== 'ok') {
+    return 'unknown';
+  }
+  const v = check.privileges[req.privilege];
+  return v === true ? 'ok' : v === false ? 'missing' : 'unknown';
+}
+
+/** Ampel der eigenen Rechte in einem Environment (nur für den gewählten Ablauf relevante Rechte). */
+export const AccessCheckView: React.FC<IAccessCheckViewProps> = (props) => {
+  const { title, environmentName, loading, check, requirements, helpUrl, onShowHelp } = props;
+  const relevant = requirements.filter(r => r.required);
+  const missing = relevant.filter(r => stateOf(check, r) === 'missing');
+
+  return (
+    <div className={styles.accessBox}>
+      <Text block className={styles.sectionLabel}>{title}{environmentName ? `: ${environmentName}` : ''}</Text>
+      {!environmentName && <Text className={styles.muted} block>Noch nicht gewählt.</Text>}
+      {environmentName && loading && <Spinner label="Rechte werden geprüft …" labelPosition="right" />}
+      {environmentName && !loading && check?.status === 'noAccess' && (
+        <MessageBar messageBarType={MessageBarType.error} isMultiline>
+          {check.message} Bitte beim Environment-Admin die Rolle <strong>System Customizer</strong> anfragen.
+          {helpUrl && <> <Link href={helpUrl} target="_blank" rel="noreferrer" underline>Zugriff anfragen</Link></>}
+        </MessageBar>
+      )}
+      {environmentName && !loading && check?.status === 'error' && (
+        <MessageBar messageBarType={MessageBarType.warning} isMultiline>
+          Rechte konnten nicht geprüft werden ({check.message}). Der Transfer ist trotzdem möglich – fehlende Rechte
+          zeigen sich dann beim Ausführen.
+        </MessageBar>
+      )}
+      {environmentName && !loading && check?.status === 'ok' && (
+        <>
+          <ul className={styles.checkList}>
+            {relevant.map(r => {
+              const st = stateOf(check, r);
+              return (
+                <li key={r.privilege}>
+                  <Icon
+                    iconName={st === 'ok' ? 'CompletedSolid' : st === 'missing' ? 'StatusErrorFull' : 'Unknown'}
+                    className={st === 'ok' ? styles.done : st === 'missing' ? styles.error : styles.info}
+                    ariaLabel={st === 'ok' ? 'vorhanden' : st === 'missing' ? 'fehlt' : 'unbekannt'}
+                  />
+                  <span>
+                    {r.label}
+                    {r.when !== 'immer' && <span className={styles.muted}> · {r.when}</span>}
+                    {st === 'missing' && <strong className={styles.error}> – fehlt</strong>}
+                    {st === 'unknown' && <span className={styles.muted}> · nicht prüfbar</span>}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          {check.accessMode !== undefined && check.accessMode !== 0 && (
+            <MessageBar messageBarType={MessageBarType.warning} isMultiline>
+              Dein Zugriff in diesem Environment ist eingeschränkt (z. B. ohne gültige Lizenz). Rechte können dadurch
+              trotz passender Rolle fehlen.
+            </MessageBar>
+          )}
+          {missing.length > 0 && (
+            <MessageBar messageBarType={MessageBarType.error} isMultiline>
+              Dir fehlt hier: <strong>{missing.map(m => m.label).join(', ')}</strong>. Bitte beim Environment-Admin die Rolle{' '}
+              <strong>{missing.some(m => m.role === 'System Administrator') ? 'System Administrator' : 'System Customizer'}</strong>{' '}
+              anfragen. <Link onClick={onShowHelp} underline>Welche Rechte brauche ich?</Link>
+              {helpUrl && <> · <Link href={helpUrl} target="_blank" rel="noreferrer" underline>Zugriff anfragen</Link></>}
+            </MessageBar>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
+
+// ------------------------------------------------------------------ Inhalt
+
+export interface IContentSummaryProps {
+  loading: boolean;
+  error?: string;
+  content?: ISolutionContent;
+}
+
+/** Was steckt in der Solution? (Root-Komponenten nach Typ, Cloud-Flows mit Namen) */
+export const ContentSummary: React.FC<IContentSummaryProps> = ({ loading, error, content }) => {
+  const [showNames, setShowNames] = React.useState(false);
+  if (loading) {
+    return <Spinner label="Inhalt wird gelesen …" labelPosition="right" />;
+  }
+  if (error) {
+    return <Text className={styles.muted} block>Inhalt konnte nicht gelesen werden: {error}</Text>;
+  }
+  if (!content) {
+    return null;
+  }
+  if (content.total === 0) {
+    return (
+      <MessageBar messageBarType={MessageBarType.warning}>
+        Die Solution ist leer – es würde nichts übertragen.
+      </MessageBar>
+    );
+  }
+  const named = content.groups.filter(g => g.names && g.names.length > 0);
+  return (
+    <Stack tokens={{ childrenGap: 6 }}>
+      <div className={styles.chips}>
+        {content.groups.map(g => (
+          <span key={g.key} className={styles.chip}><strong>{g.count}</strong> {g.label}</span>
+        ))}
+      </div>
+      {named.length > 0 && (
+        <Link onClick={() => setShowNames(v => !v)} underline>
+          {showNames ? 'Namen ausblenden' : 'Flows und Prozesse anzeigen'}
+        </Link>
+      )}
+      {showNames && named.map(g => (
+        <div key={g.key}>
+          <Text variant="small" block><strong>{g.label}:</strong></Text>
+          <Text variant="small" className={styles.muted} block>{(g.names || []).join(' · ')}</Text>
+        </div>
+      ))}
+      <Text variant="small" className={styles.muted} block>
+        Fehlt hier etwas (z. B. eine App, ein Flow oder eine Tabelle)? Dann ist es nicht in der Solution und wird nicht
+        übertragen – im Maker-Portal unter „Vorhandene hinzufügen“ ergänzen.
+      </Text>
+    </Stack>
+  );
+};
+
+// ------------------------------------------------------------------ Vollständigkeit
+
+export interface IDependencyReportViewProps {
+  loading: boolean;
+  error?: string;
+  report?: IDependencyReport;
+  targetName?: string;
+}
+
+/** Fehlende Abhängigkeiten: nicht in der Solution enthalten bzw. benötigte Solutions im Ziel. */
+export const DependencyReportView: React.FC<IDependencyReportViewProps> = ({ loading, error, report, targetName }) => {
+  if (loading) {
+    return <Spinner label="Abhängigkeiten werden geprüft …" labelPosition="right" />;
+  }
+  if (error) {
+    return (
+      <Text className={styles.muted} block>
+        Abhängigkeiten konnten vorab nicht geprüft werden ({error}). Beim Transfer prüft das Ziel das Paket vor dem Import.
+      </Text>
+    );
+  }
+  if (!report) {
+    return null;
+  }
+  const missingSolutions = report.requiredSolutions.filter(s => s.presentInTarget === false);
+  const okSolutions = report.requiredSolutions.filter(s => s.presentInTarget !== false);
+  if (report.notInSolution.length === 0 && missingSolutions.length === 0) {
+    return (
+      <Text block>
+        <Icon iconName="CompletedSolid" className={styles.done} ariaLabel="in Ordnung" /> Keine fehlenden Komponenten gefunden
+        {okSolutions.length > 0 && targetName ? ` – benötigte Solutions (${okSolutions.map(s => s.friendlyName).join(', ')}) sind im Ziel vorhanden.` : '.'}
+      </Text>
+    );
+  }
+  return (
+    <Stack tokens={{ childrenGap: 8 }}>
+      {report.notInSolution.length > 0 && (
+        <MessageBar messageBarType={MessageBarType.warning} isMultiline>
+          <strong>{report.notInSolution.length} Komponente{report.notInSolution.length === 1 ? '' : 'n'} wird von der Solution benötigt, ist aber nicht enthalten.</strong>{' '}
+          Gibt es sie im Ziel nicht schon, scheitert der Import. Am besten im Maker-Portal in die Solution aufnehmen
+          („Vorhandene hinzufügen“) und danach hier „Solutions neu laden“.
+          <ul className={styles.helpList}>
+            {report.notInSolution.slice(0, 15).map((m, i) => (
+              <li key={i}>{m.label}{m.neededBy.length > 0 && <span className={styles.muted}> – benötigt von {m.neededBy.join(', ')}</span>}</li>
+            ))}
+          </ul>
+          {report.notInSolution.length > 15 && <Text variant="small">… und {report.notInSolution.length - 15} weitere.</Text>}
+        </MessageBar>
+      )}
+      {missingSolutions.length > 0 && (
+        <MessageBar messageBarType={MessageBarType.error} isMultiline>
+          <strong>Im Ziel fehlen benötigte Solutions:</strong>
+          <ul className={styles.helpList}>
+            {missingSolutions.map(s => (
+              <li key={s.uniqueName}>
+                {s.friendlyName} ({s.uniqueName}) ab Version {s.version}
+                {s.targetVersion ? ` – im Ziel nur ${s.targetVersion}` : ' – im Ziel nicht installiert'}
+              </li>
+            ))}
+          </ul>
+          Diese Solutions zuerst im Ziel installieren (bzw. übertragen), sonst scheitert der Import.
+        </MessageBar>
+      )}
+    </Stack>
+  );
+};

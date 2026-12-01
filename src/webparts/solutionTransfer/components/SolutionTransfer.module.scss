@@ -280,3 +280,68 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
     white-space: pre-wrap;
   }
 }
+
+// Prüfung: Rechte-Ampel je Environment
+.accessBox {
+  border: 1px solid $oebb-line;
+  padding: 12px 14px;
+  background: $oebb-white;
+  min-width: 0;
+}
+
+.checkList {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 8px 0;
+
+  li {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    padding: 3px 0;
+  }
+}
+
+// Inhalt der Solution als Kacheln
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  display: inline-block;
+  border: 1px solid $oebb-line;
+  background: $oebb-surface;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+.helpList {
+  margin: 4px 0;
+  padding-left: 20px;
+
+  li {
+    padding: 2px 0;
+  }
+}
+
+.subsection {
+  border-top: 1px solid $oebb-line;
+  padding-top: 14px;
+}
+
+.subsectionTitle {
+  font-size: 15px;
+  font-weight: 700;
+  margin: 0 0 8px 0;
+  color: $oebb-text;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.envHelp {
+  margin-top: 4px;
+  font-size: 12px;
+}

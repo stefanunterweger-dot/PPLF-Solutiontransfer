@@ -1,6 +1,6 @@
 import * as React from 'react';
 import {
-  Checkbox, ChoiceGroup, DefaultButton, Dialog, DialogFooter, DialogType, Icon, Link, MessageBar, MessageBarType, Pivot,
+  ActionButton, Checkbox, ChoiceGroup, DefaultButton, Dialog, DialogFooter, DialogType, Icon, Link, MessageBar, MessageBarType, Pivot,
   PivotItem, PrimaryButton, Spinner, Stack, Text, TextField, TooltipHost, IconButton
 } from '@fluentui/react';
 import { ThemeProvider } from '@fluentui/react/lib/Theme';
@@ -8,9 +8,15 @@ import { oebbTheme } from '../oebbTheme';
 import styles from './SolutionTransfer.module.scss';
 import type { ISolutionTransferProps } from './ISolutionTransferProps';
 import {
-  IConnection, IConnectionReference, IEnvironment, IEnvironmentVariable, ILogLine, ISolution, ISolutionFile,
-  ITransferOptions, ITransferStep, StepStatus
+  IAccessCheck, IConnection, IConnectionReference, IDependencyReport, IEnvironment, IEnvironmentVariable, ILogLine, ISolution,
+  ISolutionContent, ISolutionFile, ITransferOptions, ITransferStep, StepStatus
 } from '../models/types';
+import {
+  analyzeDependencies, missingRequired, sourceRequirements, SOURCE_PRIVILEGES, targetRequirements, TARGET_PRIVILEGES
+} from '../services/PreflightService';
+import { RightsHelpPanel } from './RightsHelpPanel';
+import { AddEnvironmentDialog } from './AddEnvironmentDialog';
+import { AccessCheckView, ContentSummary, DependencyReportView } from './PreflightViews';
 import { DataverseService } from '../services/DataverseService';
 import { PowerPlatformService } from '../services/PowerPlatformService';
 import { buildSteps, ITransferPlan, runTransfer } from '../services/TransferService';
@@ -44,7 +50,6 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const [environments, setEnvironments] = React.useState<IEnvironment[]>([]);
   const [envLoading, setEnvLoading] = React.useState(true);
   const [envError, setEnvError] = React.useState<string>();
-  const [adminScope, setAdminScope] = React.useState(true);
   const [source, setSource] = React.useState<IEnvironment>();
   const [target, setTarget] = React.useState<IEnvironment>();
 
@@ -93,6 +98,21 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const [historyToken, setHistoryToken] = React.useState(0);
   const [lastTarget, setLastTarget] = React.useState<IEnvironment>();
   const [tab, setTab] = React.useState<'transfer' | 'history'>('transfer');
+
+  // Prüfung: Rechte, Inhalt, Abhängigkeiten
+  const [sourceAccess, setSourceAccess] = React.useState<IAccessCheck>();
+  const [sourceAccessLoading, setSourceAccessLoading] = React.useState(false);
+  const [targetAccess, setTargetAccess] = React.useState<IAccessCheck>();
+  const [targetAccessLoading, setTargetAccessLoading] = React.useState(false);
+  const [content, setContent] = React.useState<ISolutionContent>();
+  const [contentLoading, setContentLoading] = React.useState(false);
+  const [contentError, setContentError] = React.useState<string>();
+  const [depReport, setDepReport] = React.useState<IDependencyReport>();
+  const [depLoading, setDepLoading] = React.useState(false);
+  const [depError, setDepError] = React.useState<string>();
+  const [rightsHelpOpen, setRightsHelpOpen] = React.useState(false);
+  const [addEnvFor, setAddEnvFor] = React.useState<'source' | 'target'>();
+  const [scopeDetails, setScopeDetails] = React.useState(false);
   const idBase = React.useId();
   const tabIdOf = (key: string): string => `${idBase}-tab-${key}`;
   const panelId = `${idBase}-panel`;
@@ -105,7 +125,6 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     powerPlatform.getEnvironments(force)
       .then(r => {
         setEnvironments(r.environments);
-        setAdminScope(r.adminScope);
       })
       .catch(e => setEnvError(errorMessage(e)))
       .then(() => setEnvLoading(false), () => undefined);
@@ -289,6 +308,71 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
   }, [waitingForConnection, connRefs, connectionSelection]);
 
+  // Rechte im Quell-Environment (einmal je Environment, gecacht)
+  React.useEffect(() => {
+    setSourceAccess(undefined);
+    if (!source) {
+      return;
+    }
+    let cancelled = false;
+    setSourceAccessLoading(true);
+    DataverseService.get(aadHttpClientFactory, source.instanceUrl).checkAccess(SOURCE_PRIVILEGES)
+      .then(r => { if (!cancelled) { setSourceAccess(r); } })
+      .catch(e => { if (!cancelled) { setSourceAccess({ status: 'error', message: errorMessage(e), privileges: {} }); } })
+      .then(() => { if (!cancelled) { setSourceAccessLoading(false); } }, () => undefined);
+    return () => { cancelled = true; };
+  }, [source?.id]);
+
+  // Rechte im Ziel-Environment
+  React.useEffect(() => {
+    setTargetAccess(undefined);
+    if (!target) {
+      return;
+    }
+    let cancelled = false;
+    setTargetAccessLoading(true);
+    DataverseService.get(aadHttpClientFactory, target.instanceUrl).checkAccess(TARGET_PRIVILEGES)
+      .then(r => { if (!cancelled) { setTargetAccess(r); } })
+      .catch(e => { if (!cancelled) { setTargetAccess({ status: 'error', message: errorMessage(e), privileges: {} }); } })
+      .then(() => { if (!cancelled) { setTargetAccessLoading(false); } }, () => undefined);
+    return () => { cancelled = true; };
+  }, [target?.id]);
+
+  // Inhalt der Solution
+  React.useEffect(() => {
+    setContent(undefined);
+    setContentError(undefined);
+    if (!source || !solution) {
+      return;
+    }
+    let cancelled = false;
+    setContentLoading(true);
+    DataverseService.get(aadHttpClientFactory, source.instanceUrl).getSolutionContent(solution.solutionid)
+      .then(r => { if (!cancelled) { setContent(r); } })
+      .catch(e => { if (!cancelled) { setContentError(errorMessage(e)); } })
+      .then(() => { if (!cancelled) { setContentLoading(false); } }, () => undefined);
+    return () => { cancelled = true; };
+  }, [source?.id, solution?.solutionid, analysisReload]);
+
+  // Vollständigkeit: fehlende Abhängigkeiten (Quelle) + benötigte Solutions im Ziel
+  React.useEffect(() => {
+    setDepReport(undefined);
+    setDepError(undefined);
+    if (!source || !solution) {
+      return;
+    }
+    let cancelled = false;
+    setDepLoading(true);
+    analyzeDependencies(
+      DataverseService.get(aadHttpClientFactory, source.instanceUrl),
+      target ? DataverseService.get(aadHttpClientFactory, target.instanceUrl) : undefined,
+      solution.uniquename)
+      .then(r => { if (!cancelled) { setDepReport(r); } })
+      .catch(e => { if (!cancelled) { setDepError(errorMessage(e)); } })
+      .then(() => { if (!cancelled) { setDepLoading(false); } }, () => undefined);
+    return () => { cancelled = true; };
+  }, [source?.id, target?.id, solution?.solutionid, analysisReload]);
+
   // Optionen an Zielzustand anpassen
   React.useEffect(() => {
     setOptions(o => ({
@@ -300,6 +384,18 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   // ------------------------------------------------------------ Prüfungen
 
   const effectiveVersion = bumpVersion && options.newVersion ? options.newVersion : solution?.version || '';
+  const srcReqs = sourceRequirements(bumpVersion);
+  const tgtReqs = targetRequirements({
+    solutionExists: !!targetSolution,
+    upgrade: options.upgrade,
+    backup: options.backupTarget && !!targetSolution && !targetSolution.ismanaged,
+    hasPlugins: !!content?.hasPlugins,
+    hasSecurityRoles: !!content?.hasSecurityRoles
+  });
+  const sourceMissing = missingRequired(sourceAccess, srcReqs);
+  const targetMissing = missingRequired(targetAccess, tgtReqs);
+  const sourceBlocked = sourceAccess?.status === 'noAccess' || sourceMissing.length > 0;
+  const targetBlocked = targetAccess?.status === 'noAccess' || targetMissing.length > 0;
   const isProd = target?.sku === 'Production';
 
   const issues: IIssue[] = React.useMemo(() => {
@@ -337,6 +433,19 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     } else if (targetSolution === null) {
       list.push({ level: 'info', text: `Die Solution ist im Ziel noch nicht vorhanden – Neuinstallation von ${effectiveVersion}.` });
     }
+    if (sourceBlocked) {
+      list.push({ level: 'error', text: `Dir fehlen Rechte in der Quelle (${sourceAccess?.status === 'noAccess' ? 'kein Zugriff' : sourceMissing.map(m => m.label).join(', ')}). Details unter „Prüfung → Deine Rechte“.` });
+    }
+    if (targetBlocked) {
+      list.push({ level: 'error', text: `Dir fehlen Rechte im Ziel (${targetAccess?.status === 'noAccess' ? 'kein Zugriff' : targetMissing.map(m => m.label).join(', ')}). Details unter „Prüfung → Deine Rechte“.` });
+    }
+    if (depReport && depReport.notInSolution.length > 0) {
+      list.push({ level: 'warning', text: `${depReport.notInSolution.length} benötigte Komponente(n) sind nicht in der Solution enthalten. Siehe „Prüfung → Vollständigkeit“.` });
+    }
+    const missingSolutions = depReport ? depReport.requiredSolutions.filter(x => x.presentInTarget === false) : [];
+    if (missingSolutions.length > 0) {
+      list.push({ level: 'warning', text: `Im Ziel fehlen benötigte Solutions: ${missingSolutions.map(x => x.friendlyName).join(', ')}. Der Import wird voraussichtlich scheitern.` });
+    }
     const missingVars = envVars.filter(v => !(envVarValues[v.schemaname.toLowerCase()] || v.targetValue || v.defaultValue));
     if (missingVars.length > 0) {
       list.push({ level: 'warning', text: `${missingVars.length} Umgebungsvariable(n) ohne Wert im Ziel: ${missingVars.map(v => v.displayname).join(', ')}` });
@@ -346,11 +455,12 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       list.push({ level: 'warning', text: `${unbound.length} Verbindungsreferenz(en) ohne Verbindung – betroffene Flows bleiben nach dem Import aus. Siehe „Prüfung → Benötigte Verbindungen“.` });
     }
     return list;
-  }, [solution, target, targetSolution, options, bumpVersion, envVars, envVarValues, connRefs, connectionSelection, effectiveVersion]);
+  }, [solution, target, targetSolution, options, bumpVersion, envVars, envVarValues, connRefs, connectionSelection, effectiveVersion,
+    sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content]);
 
   const hasErrors = issues.some(i => i.level === 'error');
   const canTransfer = !!source && !!target && !!solution && !analyzing && !running && !hasErrors && targetSolution !== undefined && !analysisError;
-  const canExport = !!source && !!solution && !running && !(bumpVersion && !isValidVersion(options.newVersion));
+  const canExport = !!source && !!solution && !running && !sourceBlocked && !(bumpVersion && !isValidVersion(options.newVersion));
 
   // ------------------------------------------------------------ Ausführen
 
@@ -437,7 +547,10 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
             <p className={styles.subtitle}>Power Platform Solutions zwischen Environments übertragen</p>
           </div>
         </div>
-        <Stack horizontal verticalAlign="center" tokens={{ childrenGap: 8 }}>
+        <Stack horizontal wrap verticalAlign="center" tokens={{ childrenGap: 8 }}>
+          <ActionButton iconProps={{ iconName: 'Permissions' }} onClick={() => setRightsHelpOpen(true)}>
+            Welche Rechte brauche ich?
+          </ActionButton>
           {!envLoading && <Text variant="small" className={styles.muted}>{environments.length} Environments mit Dataverse</Text>}
           <TooltipHost content="Environment-Liste neu laden (wird sonst 30 Minuten zwischengespeichert)">
             <IconButton iconProps={{ iconName: 'Refresh' }} onClick={() => loadEnvironments(true)} disabled={envLoading || running} ariaLabel="Environments neu laden" />
@@ -467,11 +580,6 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
               <br />Prüfe, ob die API-Berechtigungen („PowerApps Service“ und „Dynamics CRM“) im SharePoint Admin Center genehmigt sind.
             </MessageBar>
           )}
-          {!adminScope && !envLoading && (
-            <MessageBar messageBarType={MessageBarType.info}>
-              Du bist kein Power Platform Administrator – es werden nur Environments angezeigt, auf die du Zugriff hast.
-            </MessageBar>
-          )}
           {envLoading ? <Spinner label="Environments werden geladen …" styles={{ root: { marginTop: 16 } }} /> : (
             <>
               <Section n={1} title="Quelle">
@@ -490,6 +598,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                   />
                   <div />
                 </div>
+                <div className={styles.envHelp}>
+                  <Link onClick={() => setAddEnvFor('source')} disabled={running} underline>Environment fehlt?</Link>
+                </div>
                 {source && (
                   <div style={{ marginTop: 12 }}>
                     <SolutionPicker
@@ -498,7 +609,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       error={solError}
                       selectedId={solution?.solutionid}
                       onSelect={s => { if (!running) { setSolution(s); } }}
-                      onRefresh={() => setSolReload(x => x + 1)}
+                      onRefresh={() => { setSolReload(x => x + 1); setAnalysisReload(x => x + 1); }}
                     />
                   </div>
                 )}
@@ -522,6 +633,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       </MessageBar>
                     )}
                   </Stack>
+                </div>
+                <div className={styles.envHelp}>
+                  <Link onClick={() => setAddEnvFor('target')} disabled={running} underline>Environment fehlt?</Link>
                 </div>
                 {analysisError && (
                   <MessageBar messageBarType={MessageBarType.error} isMultiline styles={{ root: { marginTop: 8 } }}>
@@ -550,11 +664,58 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     <MessageBar messageBarType={MessageBarType.info} isMultiline>
                       <strong>Übertragen wird nur, was in der Solution enthalten ist – als Kopie.</strong> In der Quelle bleibt alles
                       unverändert. Nicht übertragen werden u. a. Daten (Datensätze), SharePoint-Listen, Verbindungen (nur die
-                      Verweise darauf), Freigaben von Apps und Flows sowie Apps, Flows oder Tabellen, die nicht in die Solution
-                      aufgenommen wurden. Prüfe vor dem Transfer im Maker-Portal, ob alles Benötigte in der Solution ist.
+                      Verweise darauf), Freigaben von Apps und Flows sowie alles, was nicht in der Solution liegt.{' '}
+                      <Link onClick={() => setScopeDetails(v => !v)} underline>{scopeDetails ? 'Weniger' : 'Mehr dazu'}</Link>
+                      {scopeDetails && (
+                        <ul className={styles.helpList}>
+                          <li><strong>Kopieren statt Verschieben:</strong> Willst du verschieben, lösche die Teile in der Quelle erst, wenn im Ziel alles getestet ist – einzeln, denn das Löschen einer nicht verwalteten Solution entfernt nur den „Container“, Apps und Flows bleiben bestehen.</li>
+                          <li><strong>Nicht verwaltet importieren</strong> überschreibt vorhandene Anpassungen im Ziel unwiderruflich.</li>
+                          <li><strong>Im Ziel gehören dir</strong> danach alle importierten Teile. Apps und Flows dort neu freigeben und prüfen, ob die Flows eingeschaltet sind.</li>
+                          <li><strong>Umgebungsvariablen:</strong> Aktuelle Werte reisen mit, wenn sie in der Solution sind – Werte für das Ziel legst du unten fest.</li>
+                          <li><strong>Nicht enthalten:</strong> Flow-Verläufe, ältere App-Versionen, Flows unter „Meine Flows“, Power-BI-Berichte, Dataflow-Daten, Custom Connectors außerhalb der Solution.</li>
+                        </ul>
+                      )}
                     </MessageBar>
+
                     <div>
-                      <h4 className={styles.sectionLabel}>Benötigte Verbindungen</h4>
+                      <h4 className={styles.subsectionTitle}>Inhalt der Solution</h4>
+                      <ContentSummary loading={contentLoading} error={contentError} content={content} />
+                    </div>
+
+                    <div className={styles.subsection}>
+                      <h4 className={styles.subsectionTitle}>Vollständigkeit</h4>
+                      <DependencyReportView loading={depLoading} error={depError} report={depReport} targetName={target?.displayName} />
+                    </div>
+
+                    <div className={styles.subsection}>
+                      <h4 className={styles.subsectionTitle}>
+                        Deine Rechte
+                        <Link onClick={() => setRightsHelpOpen(true)} underline styles={{ root: { fontWeight: 400, fontSize: 13 } }}>Welche Rechte brauche ich?</Link>
+                      </h4>
+                      <div className={styles.columns}>
+                        <AccessCheckView
+                          title="Quelle"
+                          environmentName={source?.displayName}
+                          loading={sourceAccessLoading}
+                          check={sourceAccess}
+                          requirements={srcReqs}
+                          helpUrl={props.helpUrl}
+                          onShowHelp={() => setRightsHelpOpen(true)}
+                        />
+                        <AccessCheckView
+                          title="Ziel"
+                          environmentName={target?.displayName}
+                          loading={targetAccessLoading}
+                          check={targetAccess}
+                          requirements={tgtReqs}
+                          helpUrl={props.helpUrl}
+                          onShowHelp={() => setRightsHelpOpen(true)}
+                        />
+                      </div>
+                    </div>
+
+                    <div className={styles.subsection}>
+                      <h4 className={styles.subsectionTitle}>Benötigte Verbindungen</h4>
                       <ConnectionsCheck
                         loading={analyzing}
                         connRefs={connRefs}
@@ -757,6 +918,29 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
           <DefaultButton text="Abbrechen" onClick={() => { setConfirmOpen(undefined); setProdConfirmed(false); }} />
         </DialogFooter>
       </Dialog>
+
+      <RightsHelpPanel isOpen={rightsHelpOpen} helpUrl={props.helpUrl} onDismiss={() => setRightsHelpOpen(false)} />
+      <AddEnvironmentDialog
+        hidden={!addEnvFor}
+        factory={aadHttpClientFactory}
+        onDismiss={() => setAddEnvFor(undefined)}
+        onAdded={env => {
+          powerPlatform.addManualEnvironment(env);
+          setEnvironments(list => list.some(e => e.id.toLowerCase() === env.id.toLowerCase())
+            ? list
+            : [...list, env].sort((a, b) => a.displayName.localeCompare(b.displayName, 'de')));
+          const existing = environments.find(e => e.id.toLowerCase() === env.id.toLowerCase()) || env;
+          if (addEnvFor === 'source') {
+            setSource(existing);
+            if (target && target.id === existing.id) {
+              setTarget(undefined);
+            }
+          } else if (addEnvFor === 'target' && (!source || source.id !== existing.id)) {
+            setTarget(existing);
+          }
+          setAddEnvFor(undefined);
+        }}
+      />
     </section>
   );
 };

@@ -21,6 +21,7 @@
     "properties": {
       "title": "Solution Transfer",
       "logListId": "",
+      "helpUrl": "",
       "defaultManaged": true,
       "allowProductionTarget": true,
       "allowUnmanagedToProduction": false

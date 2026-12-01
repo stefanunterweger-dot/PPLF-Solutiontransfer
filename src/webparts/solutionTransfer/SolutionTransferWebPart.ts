@@ -20,6 +20,7 @@ import { LogService } from './services/LogService';
 export interface ISolutionTransferWebPartProps {
   title: string;
   logListId: string;
+  helpUrl: string;
   defaultManaged: boolean;
   allowProductionTarget: boolean;
   allowUnmanagedToProduction: boolean;
@@ -42,6 +43,7 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
     const element: React.ReactElement<ISolutionTransferProps> = React.createElement(SolutionTransfer, {
       title: this.properties.title,
       logListId: this.properties.logListId,
+      helpUrl: (this.properties.helpUrl || '').trim() || undefined,
       defaultManaged: this.properties.defaultManaged !== false,
       allowProductionTarget: this.properties.allowProductionTarget !== false,
       allowUnmanagedToProduction: !!this.properties.allowUnmanagedToProduction,
@@ -97,7 +99,13 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
               groupName: strings.GeneralGroupName,
               groupFields: [
                 PropertyPaneTextField('title', { label: strings.TitleFieldLabel }),
-                PropertyPaneToggle('defaultManaged', { label: strings.DefaultManagedLabel, onText: 'Ja', offText: 'Nein' })
+                PropertyPaneToggle('defaultManaged', { label: strings.DefaultManagedLabel, onText: 'Ja', offText: 'Nein' }),
+                PropertyPaneTextField('helpUrl', {
+                  label: strings.HelpUrlLabel,
+                  description: strings.HelpUrlDescription,
+                  placeholder: 'https://…',
+                  onGetErrorMessage: (v: string) => !v || /^https:\/\//i.test(v.trim()) ? '' : strings.HelpUrlInvalid
+                })
               ]
             },
             {

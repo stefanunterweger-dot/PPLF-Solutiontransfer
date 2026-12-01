@@ -24,7 +24,7 @@ const plugin = {
     });
   }
 };
-const r = await esbuild.build({ entryPoints: [resolve(here, 'preview-entry.tsx')], bundle: true, minify: true, write: false, format: 'iife',
+const r = await esbuild.build({ entryPoints: [resolve(here, 'preview-entry.tsx')], bundle: true, minify: process.env.PREVIEW_DEBUG ? false : true, write: false, format: 'iife',
   plugins: [plugin], define: { 'process.env.NODE_ENV': '"production"' }, target: 'es2019', logLevel: 'warning' });
 const js = r.outputFiles[0].text.replace(/<\/script/g, '<\\/script');
 writeFileSync(resolve(here, 'index.html'), `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Solution Transfer – Vorschau</title>

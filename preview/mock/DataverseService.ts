@@ -1,5 +1,5 @@
 /* Vorschau-Mock: simuliert Dataverse mit Testdaten (keine echten Aufrufe). */
-import { IConnectionReference, IEnvironmentVariable, ISolution } from '../../src/webparts/solutionTransfer/models/types';
+import { IAccessCheck, IConnectionReference, IEnvironmentVariable, ISolution, ISolutionContent } from '../../src/webparts/solutionTransfer/models/types';
 
 const wait = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
 
@@ -19,6 +19,10 @@ const SOLUTIONS: ISolution[] = [
 }));
 
 export interface IImportFailure { component: string; error: string; }
+export interface IRawDependency {
+  requiredcomponentobjectid: string; requiredcomponenttype: number; requiredcomponentparentid?: string; requiredcomponentbasesolutionid?: string;
+  dependentcomponentobjectid: string; dependentcomponenttype: number; dependentcomponentparentid?: string;
+}
 export type ProgressCallback = (text: string, percent?: number) => void;
 
 export class DataverseService {
@@ -37,8 +41,73 @@ export class DataverseService {
     if (name === 'PPLF_Urlaubsantrag' && this.isTarget) {
       return { ...SOLUTIONS[1], version: '2.0.1.2', ismanaged: true };
     }
+    if (name === 'CreatorKitCore' && this.instanceUrl.indexOf('prod') >= 0) {
+      return { solutionid: 'ck', uniquename: 'CreatorKitCore', friendlyname: 'Creator Kit', version: '1.0.20240301.1', ismanaged: true };
+    }
     return undefined;
   }
+  /** Testfälle: org0 = kein Zugriff, org1 = Import-Recht fehlt, sonst alles vorhanden */
+  public async checkAccess(names: string[]): Promise<IAccessCheck> {
+    await wait(500);
+    const all: Record<string, boolean | undefined> = {};
+    names.forEach(n => { all[n] = n !== 'prvCreatePluginAssembly' && n !== 'prvCreateRole'; });
+    if (this.instanceUrl.indexOf('//org0.') >= 0) {
+      return { status: 'noAccess', message: 'Du hast in diesem Environment keinen Zugriff (kein Dataverse-Benutzer oder keine Sicherheitsrolle).', privileges: {} };
+    }
+    if (this.instanceUrl.indexOf('//org1.') >= 0) {
+      all.prvImportCustomization = false;
+    }
+    return { status: 'ok', accessMode: 0, privileges: all };
+  }
+  public clearAccessCache(): void { /* */ }
+  public async getOrganizationInfo(): Promise<{ environmentId: string; friendlyName: string; uniqueName: string }> {
+    await wait(500);
+    const host = this.instanceUrl.replace('https://', '').split('.')[0];
+    return { environmentId: `manual-${host}`, friendlyName: `${host} (manuell hinzugefügt)`, uniqueName: host };
+  }
+  public async getSolutionContent(): Promise<ISolutionContent> {
+    await wait(700);
+    return {
+      total: 15, hasPlugins: false, hasSecurityRoles: false,
+      groups: [
+        { key: 'env', label: 'Umgebungsvariablen', count: 4 },
+        { key: 'flow', label: 'Cloud-Flows', count: 3, names: ['Urlaub – Antrag genehmigen', 'Urlaub – Erinnerung', 'Urlaub – Kalender eintragen'] },
+        { key: 'connref', label: 'Verbindungsreferenzen', count: 3 },
+        { key: 't1', label: 'Tabellen', count: 2 },
+        { key: 't300', label: 'Canvas-Apps', count: 1 },
+        { key: 't80', label: 'Model-driven Apps', count: 1 },
+        { key: 'wf2', label: 'Geschäftsregeln', count: 1, names: ['Urlaubstage prüfen'] }
+      ]
+    };
+  }
+  public async getMissingDependencies(name: string): Promise<IRawDependency[]> {
+    await wait(600);
+    if (name !== 'PPLF_Urlaubsantrag') { return []; }
+    return [
+      { requiredcomponentobjectid: 'col1', requiredcomponenttype: 2, requiredcomponentbasesolutionid: 'active', dependentcomponentobjectid: 'form1', dependentcomponenttype: 60 },
+      { requiredcomponentobjectid: 'ck1', requiredcomponenttype: 66, requiredcomponentbasesolutionid: 'ck', dependentcomponentobjectid: 'app1', dependentcomponenttype: 300 },
+      { requiredcomponentobjectid: 'sys1', requiredcomponenttype: 1, requiredcomponentbasesolutionid: 'system', dependentcomponentobjectid: 'app1', dependentcomponenttype: 300 }
+    ];
+  }
+  public async getSolutionsByIds(): Promise<Map<string, ISolution>> {
+    await wait(200);
+    return new Map<string, ISolution>([
+      ['active', { solutionid: 'active', uniquename: 'Active', friendlyname: 'Active', version: '1.0', ismanaged: false }],
+      ['ck', { solutionid: 'ck', uniquename: 'CreatorKitCore', friendlyname: 'Creator Kit', version: '1.0.20240301.1', ismanaged: true }],
+      ['system', { solutionid: 'system', uniquename: 'System', friendlyname: 'System', version: '9.2', ismanaged: true }]
+    ]);
+  }
+  public async getComponentName(type: number, id: string): Promise<string> {
+    const names: Record<string, string> = {
+      col1: 'Spalte „Abteilung“ (pplf_urlaub.pplf_abteilung)', form1: 'Formular „Urlaubsantrag – Hauptformular“',
+      ck1: 'Benutzerdefiniertes Steuerelement „Fluent Details List“', app1: 'Canvas-App „Urlaubsantrag“'
+    };
+    return names[id] || `Komponente (Typ ${type})`;
+  }
+  public async stageSolution(): Promise<{ ok: boolean; missing: string[]; validationErrors: string[] }> {
+    await wait(900); return { ok: true, missing: [], validationErrors: [] };
+  }
+  public async publishAllCustomizations(): Promise<void> { await wait(800); }
   public async setSolutionVersion(): Promise<void> { await wait(500); }
   public async publishAll(): Promise<void> { await wait(1500); }
   public async getSolutionEnvironmentVariables(): Promise<IEnvironmentVariable[]> {

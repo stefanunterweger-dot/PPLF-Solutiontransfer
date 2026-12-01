@@ -10,6 +10,9 @@ declare interface ISolutionTransferWebPartStrings {
   DefaultManagedLabel: string;
   AllowProductionLabel: string;
   AllowUnmanagedToProductionLabel: string;
+  HelpUrlLabel: string;
+  HelpUrlDescription: string;
+  HelpUrlInvalid: string;
 }
 
 declare module 'SolutionTransferWebPartStrings' {

@@ -10,6 +10,9 @@ define([], function () {
     LogListHint: 'Liste mit dem Skript scripts/New-SolutionTransferLogList.ps1 anlegen.',
     DefaultManagedLabel: 'Standardmäßig als verwaltet (managed) exportieren',
     AllowProductionLabel: 'Import in Produktions-Environments erlauben',
-    AllowUnmanagedToProductionLabel: 'Nicht verwaltete Solutions in Produktion erlauben'
+    AllowUnmanagedToProductionLabel: 'Nicht verwaltete Solutions in Produktion erlauben',
+    HelpUrlLabel: 'Link für Rechte-Anfrage (optional)',
+    HelpUrlDescription: 'Wird Benutzern angezeigt, denen Rechte fehlen – z. B. ein Formular, Ticket-Link oder eine Teams-Seite.',
+    HelpUrlInvalid: 'Bitte einen Link beginnend mit https:// eingeben.'
   };
 });

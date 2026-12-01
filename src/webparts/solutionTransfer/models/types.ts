@@ -113,3 +113,45 @@ export interface IHistoryEntry {
   created: string;
   author: string;
 }
+
+/** Ergebnis der Rechteprüfung in einem Environment. */
+export interface IAccessCheck {
+  /** ok = geprüft; noAccess = kein Benutzer/keine Rolle im Environment; error = Prüfung nicht möglich */
+  status: 'ok' | 'noAccess' | 'error';
+  message?: string;
+  /** systemuser.accessmode: 0 = Read-Write; andere Werte = eingeschränkt (Rechte werden gefiltert) */
+  accessMode?: number;
+  /** true = vorhanden, false = fehlt, undefined = unbekannt */
+  privileges: Record<string, boolean | undefined>;
+}
+
+/** Inhalt einer Solution (Root-Komponenten) für die Übersicht. */
+export interface ISolutionContent {
+  groups: { key: string; label: string; count: number; names?: string[] }[];
+  total: number;
+  hasPlugins: boolean;
+  hasSecurityRoles: boolean;
+}
+
+/** Fehlende Abhängigkeit einer Solution (aus RetrieveMissingDependencies). */
+export interface IMissingComponent {
+  label: string;
+  neededBy: string[];
+}
+
+export interface IDependencyReport {
+  /** Komponenten aus dem nicht verwalteten Bereich der Quelle, die nicht in der Solution sind */
+  notInSolution: IMissingComponent[];
+  /** Verwaltete Solutions, die im Ziel vorhanden sein müssen */
+  requiredSolutions: {
+    uniqueName: string;
+    friendlyName: string;
+    version: string;
+    /** true = im Ziel vorhanden (Version ausreichend), false = fehlt/zu alt, undefined = Ziel nicht geprüft */
+    presentInTarget?: boolean;
+    targetVersion?: string;
+    components: string[];
+  }[];
+  /** Anzahl ausgeblendeter Plattform-Abhängigkeiten (System/Basic) */
+  ignored: number;
+}

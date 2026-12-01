@@ -1,11 +1,12 @@
 import { AadHttpClient, AadHttpClientFactory } from '@microsoft/sp-http';
 import { IConnection, IEnvironment } from '../models/types';
-import { ApiError, requestJson } from './http';
+import { requestJson } from './http';
 
 const POWERAPPS_RESOURCE = 'https://service.powerapps.com/';
 const BAP = 'https://api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform';
 const POWERAPPS = 'https://api.powerapps.com/providers/Microsoft.PowerApps';
-const CACHE_KEY = 'pplf-solutiontransfer-environments-v1';
+const CACHE_KEY = 'pplf-solutiontransfer-environments-v2';
+const MANUAL_KEY = 'pplf-solutiontransfer-manual-environments-v1';
 const CACHE_MINUTES = 30;
 
 const CONNECTOR_LABELS: Record<string, string> = {
@@ -83,44 +84,86 @@ export class PowerPlatformService {
     this._clientPromise = factory.getClient(POWERAPPS_RESOURCE);
   }
 
-  public async getEnvironments(forceRefresh: boolean = false): Promise<{ environments: IEnvironment[]; adminScope: boolean }> {
+  /**
+   * Environments mit Dataverse, die der Benutzer verwenden kann.
+   * Es werden IMMER beide Sichten abgefragt und zusammengeführt (je ein gepagter Aufruf, kein Durchlauf pro Environment):
+   *  - Admin-Sicht (scopes/admin): Power-Platform-Admins sehen alle Environments; alle anderen bekommen
+   *    keinen Fehler, sondern nur Environments, in denen sie System Administrator sind.
+   *  - Benutzer-Sicht: Environments, in denen der Benutzer Environment Maker ist (auch über Entra-Gruppen-Teams).
+   * Ein reiner System Customizer (ohne Environment Maker) erscheint in keiner Sicht → "Environment hinzufügen" per URL.
+   */
+  public async getEnvironments(forceRefresh: boolean = false): Promise<{ environments: IEnvironment[]; adminCount: number; userCount: number }> {
     if (!forceRefresh) {
       const cached = this._readCache();
       if (cached) {
-        return cached;
+        return { ...cached, environments: this._withManual(cached.environments) };
       }
     }
     const client = await this._clientPromise;
-    let adminScope = true;
-    let raw: IBapEnvironment[];
-    try {
-      raw = await this._getAll<IBapEnvironment>(client, `${BAP}/scopes/admin/environments?api-version=2021-04-01`);
-    } catch (e) {
-      const err = e as ApiError;
-      if (err.status !== 401 && err.status !== 403) {
-        throw e;
-      }
-      // Kein Power Platform Admin -> nur Environments, auf die der Benutzer Zugriff hat
-      adminScope = false;
-      raw = await this._getAll<IBapEnvironment>(client, `${BAP}/environments?api-version=2021-04-01`);
+    const [adminRes, userRes] = await Promise.all([
+      this._getAll<IBapEnvironment>(client, `${BAP}/scopes/admin/environments?api-version=2021-04-01`)
+        .then(v => ({ ok: true as const, v }), (e: unknown) => ({ ok: false as const, e })),
+      this._getAll<IBapEnvironment>(client, `${BAP}/environments?api-version=2021-04-01`)
+        .then(v => ({ ok: true as const, v }), (e: unknown) => ({ ok: false as const, e }))
+    ]);
+    if (!adminRes.ok && !userRes.ok) {
+      throw adminRes.e;
     }
+    const admin = adminRes.ok ? adminRes.v : [];
+    const user = userRes.ok ? userRes.v : [];
 
-    const environments: IEnvironment[] = raw
+    const byId = new Map<string, IEnvironment>();
+    [...admin, ...user]
       .filter(e => !!e.properties?.linkedEnvironmentMetadata?.instanceUrl)
-      .map(e => ({
-        id: e.name,
-        displayName: e.properties.displayName || e.name,
-        sku: e.properties.environmentSku || (e.properties.isDefault ? 'Default' : 'Unbekannt'),
-        region: e.location,
-        instanceUrl: (e.properties.linkedEnvironmentMetadata?.instanceUrl || '').replace(/\/+$/, ''),
-        isDefault: !!e.properties.isDefault,
-        isManaged: e.properties.governanceConfiguration?.protectionLevel === 'Standard'
-      }))
-      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'de'));
+      .forEach(e => {
+        if (!byId.has(e.name.toLowerCase())) {
+          byId.set(e.name.toLowerCase(), PowerPlatformService._mapEnvironment(e));
+        }
+      });
+    const environments = Array.from(byId.values()).sort((a, b) => a.displayName.localeCompare(b.displayName, 'de'));
 
-    const result = { environments, adminScope };
+    const result = { environments, adminCount: admin.length, userCount: user.length };
     this._writeCache(result);
-    return result;
+    return { ...result, environments: this._withManual(environments) };
+  }
+
+  /** Manuell (per URL) hinzugefügtes Environment für diese Browser-Sitzung merken. */
+  public addManualEnvironment(env: IEnvironment): void {
+    const list = this._readManual().filter(e => e.id.toLowerCase() !== env.id.toLowerCase());
+    list.push(env);
+    try {
+      sessionStorage.setItem(MANUAL_KEY, JSON.stringify(list));
+    } catch {
+      // egal
+    }
+  }
+
+  private _withManual(environments: IEnvironment[]): IEnvironment[] {
+    const ids = new Set(environments.map(e => e.id.toLowerCase()));
+    const extra = this._readManual().filter(e => !ids.has(e.id.toLowerCase()));
+    return extra.length === 0 ? environments
+      : [...environments, ...extra].sort((a, b) => a.displayName.localeCompare(b.displayName, 'de'));
+  }
+
+  private _readManual(): IEnvironment[] {
+    try {
+      const raw = sessionStorage.getItem(MANUAL_KEY);
+      return raw ? JSON.parse(raw) as IEnvironment[] : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private static _mapEnvironment(e: IBapEnvironment): IEnvironment {
+    return {
+      id: e.name,
+      displayName: e.properties.displayName || e.name,
+      sku: e.properties.environmentSku || (e.properties.isDefault ? 'Default' : 'Unbekannt'),
+      region: e.location,
+      instanceUrl: (e.properties.linkedEnvironmentMetadata?.instanceUrl || '').replace(/\/+$/, ''),
+      isDefault: !!e.properties.isDefault,
+      isManaged: e.properties.governanceConfiguration?.protectionLevel === 'Standard'
+    };
   }
 
   /**
@@ -225,23 +268,23 @@ export class PowerPlatformService {
     return all;
   }
 
-  private _readCache(): { environments: IEnvironment[]; adminScope: boolean } | undefined {
+  private _readCache(): { environments: IEnvironment[]; adminCount: number; userCount: number } | undefined {
     try {
       const raw = sessionStorage.getItem(CACHE_KEY);
       if (!raw) {
         return undefined;
       }
-      const parsed = JSON.parse(raw) as { time: number; environments: IEnvironment[]; adminScope: boolean };
+      const parsed = JSON.parse(raw) as { time: number; environments: IEnvironment[]; adminCount: number; userCount: number };
       if (Date.now() - parsed.time > CACHE_MINUTES * 60 * 1000) {
         return undefined;
       }
-      return { environments: parsed.environments, adminScope: parsed.adminScope };
+      return { environments: parsed.environments, adminCount: parsed.adminCount, userCount: parsed.userCount };
     } catch {
       return undefined;
     }
   }
 
-  private _writeCache(data: { environments: IEnvironment[]; adminScope: boolean }): void {
+  private _writeCache(data: { environments: IEnvironment[]; adminCount: number; userCount: number }): void {
     try {
       sessionStorage.setItem(CACHE_KEY, JSON.stringify({ time: Date.now(), ...data }));
     } catch {
