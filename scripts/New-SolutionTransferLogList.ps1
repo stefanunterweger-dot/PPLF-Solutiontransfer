@@ -64,7 +64,8 @@ $fields = @(
     @{ Name = 'PPLFManaged';           Display = 'Verwaltet';             Type = 'Boolean' },
     @{ Name = 'PPLFStatus';            Display = 'Status';                Type = 'Choice'; Choices = @('Erfolgreich', 'Fehlgeschlagen', 'Nur Export') },
     @{ Name = 'PPLFMessage';           Display = 'Meldung';               Type = 'Note' },
-    @{ Name = 'PPLFDurationSec';       Display = 'Dauer (s)';             Type = 'Number' }
+    @{ Name = 'PPLFDurationSec';       Display = 'Dauer (s)';             Type = 'Number' },
+    @{ Name = 'PPLFTransferType';      Display = 'Typ';                   Type = 'Choice'; Choices = @('Solution', 'Flow', 'App', 'Agent') }
 )
 
 foreach ($f in $fields) {
@@ -101,7 +102,7 @@ foreach ($indexField in @('Author', 'Created')) {
 }
 
 # Standardansicht: neueste zuerst
-$viewFields = @('Title', 'PPLFSolutionVersion', 'PPLFSourceEnvironment', 'PPLFTargetEnvironment', 'PPLFManaged', 'PPLFStatus', 'PPLFDurationSec', 'Author', 'Created')
+$viewFields = @('Title', 'PPLFTransferType', 'PPLFSolutionVersion', 'PPLFSourceEnvironment', 'PPLFTargetEnvironment', 'PPLFManaged', 'PPLFStatus', 'PPLFDurationSec', 'Author', 'Created')
 $view = Get-PnPView -List $list | Where-Object { $_.DefaultView } | Select-Object -First 1
 Set-PnPView -List $list -Identity $view.Id -Fields $viewFields -Values @{
     ViewQuery = '<OrderBy><FieldRef Name="Created" Ascending="FALSE" /></OrderBy>'

@@ -13,6 +13,8 @@ declare interface ISolutionTransferWebPartStrings {
   HelpUrlLabel: string;
   HelpUrlDescription: string;
   HelpUrlInvalid: string;
+  DiagnosticsModeLabel: string;
+  DiagnosticsModeHint: string;
 }
 
 declare module 'SolutionTransferWebPartStrings' {

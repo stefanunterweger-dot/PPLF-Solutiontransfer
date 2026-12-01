@@ -1,7 +1,8 @@
 import { AadHttpClientFactory } from '@microsoft/sp-http';
 import {
-  IEnvironment, ILogLine, ISolution, ISolutionFile, ITransferOptions, ITransferStep, StepStatus
+  IEnvironment, ILogLine, INextStep, ISolution, ISolutionFile, ITransferObject, ITransferOptions, ITransferStep, StepStatus, TransferKind
 } from '../models/types';
+import { KIND_LABELS, nextSteps, removeTransferPackage } from './ObjectTransferService';
 import { DataverseService, IStageResult } from './DataverseService';
 import { ILogEntry, LogService } from './LogService';
 import { errorMessage, fileSizeFromBase64, solutionFileName } from './utils';
@@ -17,6 +18,10 @@ export interface ITransferPlan {
   options: ITransferOptions;
   envVarValues: { schemaname: string; value: string }[];
   connectionBindings: { logicalName: string; displayName: string; connectorId: string; connectionId: string }[];
+  /** Was übertragen wird (Standard: Solution) */
+  kind?: TransferKind;
+  /** Bei Flow/App/Agent: das Objekt; plan.solution ist dann das vorübergehende Transfer-Paket */
+  object?: ITransferObject;
 }
 
 export interface ITransferCallbacks {
@@ -29,6 +34,8 @@ export interface ITransferResult {
   succeeded: boolean;
   message: string;
   durationSec: number;
+  /** Checkliste "Jetzt noch erledigen" (nur bei Erfolg) */
+  nextSteps?: INextStep[];
 }
 
 export function buildSteps(plan: ITransferPlan): ITransferStep[] {
@@ -54,6 +61,12 @@ export function buildSteps(plan: ITransferPlan): ITransferStep[] {
     if (!o.managed) {
       steps.push({ key: 'publishTarget', label: 'Alle Anpassungen im Ziel veröffentlichen (auch offene Änderungen anderer)', status: 'pending' });
     }
+    if (plan.object && plan.object.kind === 'agent') {
+      steps.push({ key: 'agent', label: 'Agent im Ziel bereitstellen und veröffentlichen', status: 'pending' });
+    }
+  }
+  if (plan.object) {
+    steps.push({ key: 'cleanup', label: 'Vorübergehendes Transfer-Paket in der Quelle entfernen', status: 'pending' });
   }
   return steps;
 }
@@ -204,10 +217,41 @@ export async function runTransfer(
           step('publishTarget', 'error', 'bitte manuell veröffentlichen');
         }
       }
+      // 9. Agent: Bereitstellung abwarten und veröffentlichen (Fehler nur als Warnung)
+      let agentId: string | undefined;
+      if (plan.object && plan.object.kind === 'agent' && plan.object.schemaName) {
+        step('agent', 'running', 'Agent wird gesucht …');
+        try {
+          const bot = await target.findBot(plan.object.schemaName);
+          if (!bot) {
+            throw new Error('Agent im Ziel nicht gefunden.');
+          }
+          agentId = bot.botid;
+          const status = await target.waitForBotProvisioning(bot.botid, text => step('agent', 'running', text));
+          if (status === 5) {
+            cb.onLog('warning', 'Im Ziel fehlt die Copilot-Studio-Kapazität (Lizenz/Credits). Bitte beim Admin anfragen – danach den Agent in Copilot Studio veröffentlichen.');
+            step('agent', 'error', 'Lizenz/Kapazität fehlt im Ziel');
+          } else if (status === 4) {
+            cb.onLog('warning', 'Die Bereitstellung des Agents im Ziel ist fehlgeschlagen. Bitte in Copilot Studio prüfen.');
+            step('agent', 'error', 'Bereitstellung fehlgeschlagen');
+          } else {
+            step('agent', 'running', 'Agent wird veröffentlicht …');
+            await target.publishBot(bot.botid);
+            cb.onLog('success', 'Agent im Ziel veröffentlicht.');
+            step('agent', 'done');
+          }
+        } catch (e) {
+          cb.onLog('warning', `Agent konnte nicht automatisch veröffentlicht werden: ${errorMessage(e)} – bitte in Copilot Studio „Veröffentlichen“ klicken.`);
+          step('agent', 'error', 'bitte in Copilot Studio veröffentlichen');
+        }
+      }
+
+      const what = plan.object ? `${KIND_LABELS[plan.object.kind].one} „${plan.object.name}“` : `${plan.solution.friendlyname} ${version}`;
       result = {
         succeeded: true,
-        message: `${plan.solution.friendlyname} ${version} erfolgreich nach "${plan.target.displayName}" übertragen.`,
-        durationSec: (Date.now() - startTime) / 1000
+        message: `${what} erfolgreich nach "${plan.target.displayName}" übertragen.`,
+        durationSec: (Date.now() - startTime) / 1000,
+        nextSteps: nextSteps(plan.kind || 'solution', plan.source, plan.target, o.managed, agentId)
       };
     }
   } catch (e) {
@@ -220,9 +264,22 @@ export async function runTransfer(
     result = { succeeded: false, message: msg, durationSec: (Date.now() - startTime) / 1000 };
   }
 
+  // Vorübergehendes Transfer-Paket in der Quelle entfernen (auch nach Fehlern)
+  if (plan.object) {
+    cb.onStep('cleanup', 'running');
+    try {
+      await removeTransferPackage(DataverseService.get(factory, plan.source.instanceUrl), plan.solution.solutionid);
+      cb.onStep('cleanup', 'done');
+    } catch (e) {
+      cb.onLog('warning', `Transfer-Paket „${plan.solution.uniquename}“ konnte in der Quelle nicht entfernt werden: ${errorMessage(e)}. Es kann gefahrlos gelöscht werden.`);
+      cb.onStep('cleanup', 'error', 'bitte manuell löschen');
+    }
+  }
+
   if (log && log.listId) {
     const entry: ILogEntry = {
-      title: plan.solution.friendlyname,
+      kind: plan.kind || 'solution',
+      title: plan.object ? plan.object.name : plan.solution.friendlyname,
       solutionName: plan.solution.uniquename,
       version,
       sourceEnv: plan.source.displayName,

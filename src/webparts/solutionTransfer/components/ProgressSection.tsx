@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { DefaultButton, Icon, Link, MessageBar, MessageBarType, ProgressIndicator, Spinner, SpinnerSize, Stack, Text } from '@fluentui/react';
-import { ILogLine, ISolutionFile, ITransferStep } from '../models/types';
+import { ILogLine, INextStep, ISolutionFile, ITransferStep } from '../models/types';
 import { downloadBase64, fileSizeFromBase64 } from '../services/utils';
 import styles from './SolutionTransfer.module.scss';
 
@@ -12,6 +12,8 @@ export interface IProgressSectionProps {
   exportFile?: ISolutionFile;
   backupFile?: ISolutionFile;
   targetSolutionsUrl?: string;
+  /** Checkliste "Jetzt noch erledigen" nach erfolgreichem Transfer */
+  nextSteps?: INextStep[];
 }
 
 function stepIcon(step: ITransferStep): JSX.Element {
@@ -40,7 +42,7 @@ const LEVEL_LABEL: Record<ILogLine['level'], string> = {
 };
 
 export const ProgressSection: React.FC<IProgressSectionProps> = (props) => {
-  const { steps, log, running, result, exportFile, backupFile, targetSolutionsUrl } = props;
+  const { steps, log, running, result, exportFile, backupFile, targetSolutionsUrl, nextSteps } = props;
   const logRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
@@ -75,12 +77,28 @@ export const ProgressSection: React.FC<IProgressSectionProps> = (props) => {
         </MessageBar>
       )}
 
+      {result && result.succeeded && !running && nextSteps && nextSteps.length > 0 && (
+        <div className={styles.nextSteps}>
+          <Text block className={styles.sectionLabel}>
+            <Icon iconName="CheckList" aria-hidden="true" /> Jetzt noch erledigen
+          </Text>
+          <ol className={styles.helpList}>
+            {nextSteps.map((n, i) => (
+              <li key={i}>
+                {n.text}
+                {n.url && <> <Link href={n.url} target="_blank" rel="noreferrer" underline>{n.linkText || 'Öffnen'}</Link></>}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
       {(exportFile || backupFile) && (
         <Stack horizontal wrap tokens={{ childrenGap: 8 }}>
           {exportFile && (
             <DefaultButton
               iconProps={{ iconName: 'Download' }}
-              text={`Solution herunterladen (${fileSizeFromBase64(exportFile.base64)})`}
+              text={`Exportierte Datei herunterladen (${fileSizeFromBase64(exportFile.base64)})`}
               onClick={() => downloadBase64(exportFile.fileName, exportFile.base64)}
             />
           )}

@@ -13,6 +13,8 @@ define([], function () {
     AllowUnmanagedToProductionLabel: 'Nicht verwaltete Solutions in Produktion erlauben',
     HelpUrlLabel: 'Link für Rechte-Anfrage (optional)',
     HelpUrlDescription: 'Wird Benutzern angezeigt, denen Rechte fehlen – z. B. ein Formular, Ticket-Link oder eine Teams-Seite.',
-    HelpUrlInvalid: 'Bitte einen Link beginnend mit https:// eingeben.'
+    HelpUrlInvalid: 'Bitte einen Link beginnend mit https:// eingeben.',
+    DiagnosticsModeLabel: 'Diagnosemodus (für Admins)',
+    DiagnosticsModeHint: 'Zeigt den Tab „Diagnose“: prüft, welche Microsoft-Schnittstellen im Tenant funktionieren. Nur auf Admin-Seiten einschalten.'
   };
 });

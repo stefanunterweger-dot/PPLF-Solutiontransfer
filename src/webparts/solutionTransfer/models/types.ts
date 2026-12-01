@@ -163,3 +163,36 @@ export interface IDependencyReport {
   /** Anzahl ausgeblendeter Plattform-Abhängigkeiten (System/Basic, im Ziel immer vorhanden) */
   ignored: number;
 }
+
+/** Was übertragen wird (Startseite) */
+export type TransferKind = 'solution' | 'flow' | 'app' | 'agent';
+
+/** Einzelnes Objekt (Flow, App oder Agent), das in Dataverse liegt */
+export interface ITransferObject {
+  kind: 'flow' | 'app' | 'agent';
+  /** Dataverse-ID (workflowid, canvasappid, botid) */
+  id: string;
+  name: string;
+  /** Zusatzinfo für die Liste (z. B. Status, letzte Änderung) */
+  detail?: string;
+  modifiedon?: string;
+  /** Agent: schemaname (für die Suche im Ziel) */
+  schemaName?: string;
+  isMine?: boolean;
+}
+
+/** Ein Punkt der Checkliste "Jetzt noch erledigen" */
+export interface INextStep {
+  text: string;
+  url?: string;
+  linkText?: string;
+}
+
+/** Ergebnis eines Diagnose-Tests */
+export interface IDiagnosticResult {
+  key: string;
+  title: string;
+  status: 'ok' | 'warning' | 'error' | 'info';
+  summary: string;
+  details?: string;
+}

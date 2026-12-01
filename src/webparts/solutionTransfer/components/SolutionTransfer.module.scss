@@ -351,3 +351,125 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
   color: $oebb-error;
   font-weight: 700;
 }
+
+// Startseite: "Was möchtest du übertragen?"
+.startPage {
+  margin-top: 16px;
+  background: $oebb-white;
+  border: 1px solid $oebb-line;
+  padding: 24px;
+
+  @media (max-width: 640px) {
+    padding: 16px;
+  }
+}
+
+.startTitle {
+  font-size: 22px;
+  font-weight: 700;
+  margin: 0 0 6px 0;
+  color: $oebb-text;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+
+  @media (max-width: 1000px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @media (max-width: 520px) {
+    grid-template-columns: 1fr;
+  }
+}
+
+.tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  text-align: left;
+  padding: 20px 18px 18px 18px;
+  min-height: 170px;
+  background: $oebb-white;
+  border: 1px solid $oebb-line;
+  border-top: 4px solid $oebb-navy;
+  cursor: pointer;
+  font-family: inherit;
+  color: $oebb-text;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+
+  &:hover, &:focus-visible {
+    border-color: $oebb-red;
+    border-top-color: $oebb-red;
+    box-shadow: 0 4px 14px rgba(17, 27, 66, 0.12);
+    transform: translateY(-2px);
+  }
+
+  &:focus-visible {
+    outline: 2px solid $oebb-navy;
+    outline-offset: 2px;
+  }
+}
+
+.tileIcon {
+  font-size: 30px;
+  color: $oebb-red;
+  line-height: 1;
+  margin-bottom: 4px;
+}
+
+.tileTitle {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.tileText {
+  font-size: 14px;
+}
+
+.tileHint {
+  font-size: 12px;
+  color: $oebb-text-secondary;
+}
+
+.tileGo {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  color: $oebb-red;
+  font-size: 14px;
+}
+
+.kindBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.kindChip {
+  display: inline-block;
+  background: $oebb-navy;
+  color: $oebb-white;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 10px;
+}
+
+.prepareBox {
+  border-left: 4px solid $oebb-navy;
+  background: $oebb-surface;
+  padding: 12px 14px;
+}
+
+.nextSteps {
+  border: 1px solid $oebb-line;
+  border-left: 4px solid $oebb-success;
+  background: $oebb-white;
+  padding: 12px 14px;
+}

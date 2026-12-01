@@ -13,6 +13,8 @@ define([], function () {
     AllowUnmanagedToProductionLabel: 'Allow unmanaged solutions in production',
     HelpUrlLabel: 'Link for permission requests (optional)',
     HelpUrlDescription: 'Shown to users who lack permissions – e.g. a form, ticket link or Teams page.',
-    HelpUrlInvalid: 'Please enter a link starting with https://.'
+    HelpUrlInvalid: 'Please enter a link starting with https://.',
+    DiagnosticsModeLabel: 'Diagnostics mode (admins)',
+    DiagnosticsModeHint: 'Shows the "Diagnostics" tab to test which Microsoft APIs work in the tenant. Enable on admin pages only.'
   };
 });

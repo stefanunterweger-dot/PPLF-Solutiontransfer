@@ -21,6 +21,7 @@ export interface ISolutionTransferWebPartProps {
   title: string;
   logListId: string;
   helpUrl: string;
+  diagnosticsMode: boolean;
   defaultManaged: boolean;
   allowProductionTarget: boolean;
   allowUnmanagedToProduction: boolean;
@@ -44,6 +45,7 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
       title: this.properties.title,
       logListId: this.properties.logListId,
       helpUrl: (this.properties.helpUrl || '').trim() || undefined,
+      diagnosticsMode: !!this.properties.diagnosticsMode,
       defaultManaged: this.properties.defaultManaged !== false,
       allowProductionTarget: this.properties.allowProductionTarget !== false,
       allowUnmanagedToProduction: !!this.properties.allowUnmanagedToProduction,
@@ -112,7 +114,9 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
               groupName: strings.SafetyGroupName,
               groupFields: [
                 PropertyPaneToggle('allowProductionTarget', { label: strings.AllowProductionLabel, onText: 'Ja', offText: 'Nein' }),
-                PropertyPaneToggle('allowUnmanagedToProduction', { label: strings.AllowUnmanagedToProductionLabel, onText: 'Ja', offText: 'Nein' })
+                PropertyPaneToggle('allowUnmanagedToProduction', { label: strings.AllowUnmanagedToProductionLabel, onText: 'Ja', offText: 'Nein' }),
+                PropertyPaneToggle('diagnosticsMode', { label: strings.DiagnosticsModeLabel, onText: 'An', offText: 'Aus' }),
+                PropertyPaneLabel('diagnosticsHint', { text: strings.DiagnosticsModeHint })
               ]
             },
             {

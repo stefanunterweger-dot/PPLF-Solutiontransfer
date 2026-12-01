@@ -7,6 +7,8 @@ export interface ISolutionTransferProps {
   logListId: string;
   /** Optionaler Link für Rechte-Anfragen (Formular, Ticket, Kontakt) */
   helpUrl?: string;
+  /** Diagnosemodus für Admins (Tab "Diagnose") */
+  diagnosticsMode?: boolean;
   defaultManaged: boolean;
   allowProductionTarget: boolean;
   allowUnmanagedToProduction: boolean;

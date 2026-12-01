@@ -139,6 +139,26 @@ export class PowerPlatformService {
     return { ...result, environments: this._withManual(environments) };
   }
 
+  /**
+   * Diagnose: Request mit dem vorhandenen "PowerApps Service"-Token ausführen und Rohergebnis zurückgeben
+   * (Status, gekürzter Text, Location-Header). Wirft nicht bei HTTP-Fehlern.
+   */
+  public async probe(method: 'GET' | 'POST', url: string, body?: unknown): Promise<{ status: number; text: string; location?: string }> {
+    const client = await this._clientPromise;
+    const response = await client.fetch(url, AadHttpClient.configurations.v1, {
+      method,
+      headers: { 'Accept': 'application/json', 'Content-Type': 'application/json; charset=utf-8' },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    let text = '';
+    try {
+      text = await response.text();
+    } catch {
+      text = '';
+    }
+    return { status: response.status, text, location: response.headers.get('Location') || undefined };
+  }
+
   /** Manuell (per URL) hinzugefügtes Environment für diese Browser-Sitzung merken. */
   public addManualEnvironment(env: IEnvironment): void {
     const list = this._readManual().filter(e => e.id.toLowerCase() !== env.id.toLowerCase());

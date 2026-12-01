@@ -1,19 +1,20 @@
 import * as React from 'react';
 import {
   ActionButton, Checkbox, ChoiceGroup, DefaultButton, Dialog, DialogFooter, DialogType, Icon, Link, MessageBar, MessageBarType, Pivot,
-  PivotItem, PrimaryButton, Spinner, Stack, Text, TextField, TooltipHost, IconButton
+  PivotItem, PrimaryButton, Spinner, SpinnerSize, Stack, Text, TextField, TooltipHost, IconButton
 } from '@fluentui/react';
 import { ThemeProvider } from '@fluentui/react/lib/Theme';
 import { oebbTheme } from '../oebbTheme';
 import styles from './SolutionTransfer.module.scss';
 import type { ISolutionTransferProps } from './ISolutionTransferProps';
 import {
-  IAccessCheck, IConnection, IConnectionReference, IDependencyReport, IEnvironment, IEnvironmentVariable, ILogLine, ISolution,
-  ISolutionContent, ISolutionFile, ITransferOptions, ITransferStep, StepStatus
+  IAccessCheck, IConnection, IConnectionReference, IDependencyReport, IEnvironment, IEnvironmentVariable, ILogLine, INextStep, ISolution,
+  ISolutionContent, ISolutionFile, ITransferObject, ITransferOptions, ITransferStep, StepStatus, TransferKind
 } from '../models/types';
 import {
-  analyzeDependencies, missingRequired, sourceRequirements, SOURCE_PRIVILEGES, targetRequirements, TARGET_PRIVILEGES
+  analyzeDependencies, friendlyErrorHint, missingRequired, sourceRequirements, SOURCE_PRIVILEGES, targetRequirements, TARGET_PRIVILEGES
 } from '../services/PreflightService';
+import { isApiError } from '../services/http';
 import { RightsHelpPanel } from './RightsHelpPanel';
 import { AddEnvironmentDialog } from './AddEnvironmentDialog';
 import { AccessCheckView, ContentSummary, DependencyReportView } from './PreflightViews';
@@ -25,6 +26,10 @@ import { EnvironmentPicker, skuLabel } from './EnvironmentPicker';
 import { SolutionPicker } from './SolutionPicker';
 import { ParametersSection } from './ParametersSection';
 import { ConnectionsCheck } from './ConnectionsCheck';
+import { StartPage } from './StartPage';
+import { ObjectPicker } from './ObjectPicker';
+import { DiagnosticsView } from './DiagnosticsView';
+import { KIND_LABELS, prepareTransferPackage, removeTransferPackage } from '../services/ObjectTransferService';
 import { ProgressSection } from './ProgressSection';
 import { HistoryView } from './HistoryView';
 
@@ -113,12 +118,22 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const [running, setRunning] = React.useState(false);
   const [steps, setSteps] = React.useState<ITransferStep[]>([]);
   const [log, setLog] = React.useState<ILogLine[]>([]);
-  const [result, setResult] = React.useState<{ succeeded: boolean; message: string }>();
+  const [result, setResult] = React.useState<{ succeeded: boolean; message: string; nextSteps?: INextStep[] }>();
   const [exportFile, setExportFile] = React.useState<ISolutionFile>();
   const [backupFile, setBackupFile] = React.useState<ISolutionFile>();
   const [historyToken, setHistoryToken] = React.useState(0);
   const [lastTarget, setLastTarget] = React.useState<IEnvironment>();
-  const [tab, setTab] = React.useState<'transfer' | 'history'>('transfer');
+  const [tab, setTab] = React.useState<'transfer' | 'history' | 'diagnose'>('transfer');
+
+  // Was wird übertragen? (undefined = Startseite)
+  const [kind, setKind] = React.useState<TransferKind>();
+  const [selectedObject, setSelectedObject] = React.useState<ITransferObject>();
+  const [preparing, setPreparing] = React.useState(false);
+  const [prepareError, setPrepareError] = React.useState<string>();
+  const [preparedObjectId, setPreparedObjectId] = React.useState<string>();
+  // Vorbereitetes Transfer-Paket in der Quelle – wird nach dem Transfer bzw. beim Abbrechen wieder entfernt
+  const tempPackageRef = React.useRef<{ instanceUrl: string; solutionId: string } | undefined>();
+  const isObjectMode = !!kind && kind !== 'solution';
 
   // Prüfung: Rechte, Inhalt, Abhängigkeiten
   const [sourceAccess, setSourceAccess] = React.useState<IAccessCheck>();
@@ -193,7 +208,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     setSolutions([]);
     setSolError(undefined);
-    if (!source) {
+    if (!source || kind !== 'solution') {
       return;
     }
     let cancelled = false;
@@ -208,7 +223,70 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       .catch(e => { if (!cancelled) { setSolError(errorMessage(e)); } })
       .then(() => { if (!cancelled) { setSolLoading(false); } }, () => undefined);
     return () => { cancelled = true; };
-  }, [source?.id, solReload]);
+  }, [source?.id, solReload, kind]);
+
+  // ------------------------------------------------------------ Einzelobjekte (Flow, App, Agent)
+
+  /** Vorbereitetes Transfer-Paket verwerfen (in der Quelle löschen – Komponenten bleiben unverändert). */
+  const discardPackage = React.useCallback((): void => {
+    const temp = tempPackageRef.current;
+    tempPackageRef.current = undefined;
+    if (temp) {
+      removeTransferPackage(DataverseService.get(aadHttpClientFactory, temp.instanceUrl), temp.solutionId).catch(() => undefined);
+    }
+    setPreparedObjectId(undefined);
+    setPrepareError(undefined);
+  }, [aadHttpClientFactory]);
+
+  // Beim Schließen der Seite nicht verwendetes Paket aufräumen (Best effort)
+  React.useEffect(() => () => {
+    const temp = tempPackageRef.current;
+    if (temp) {
+      removeTransferPackage(DataverseService.get(aadHttpClientFactory, temp.instanceUrl), temp.solutionId).catch(() => undefined);
+    }
+  }, []);
+
+  const selectKind = (k: TransferKind | undefined): void => {
+    discardPackage();
+    setSelectedObject(undefined);
+    setSolution(undefined);
+    setSteps([]);
+    setResult(undefined);
+    setKind(k);
+    setOptions(o => ({ ...o, managed: k === 'solution' || k === undefined ? props.defaultManaged : false, upgrade: false }));
+    setBumpVersion(false);
+  };
+
+  const selectObject = (o: ITransferObject | undefined): void => {
+    if (running || preparing || (o && selectedObject && o.id === selectedObject.id)) {
+      return;
+    }
+    discardPackage();
+    setSolution(undefined);
+    setSelectedObject(o);
+  };
+
+  /** Objekt in ein vorübergehendes Transfer-Paket packen → danach laufen alle Prüfungen wie bei einer Solution. */
+  const prepare = async (): Promise<void> => {
+    if (!source || !selectedObject) {
+      return;
+    }
+    const obj = selectedObject;
+    setPreparing(true);
+    setPrepareError(undefined);
+    try {
+      const svc = DataverseService.get(aadHttpClientFactory, source.instanceUrl);
+      const pkg = await prepareTransferPackage(svc, obj);
+      tempPackageRef.current = { instanceUrl: source.instanceUrl, solutionId: pkg.solutionid };
+      setPreparedObjectId(obj.id);
+      setSolution(pkg);
+    } catch (e) {
+      const hint = friendlyErrorHint(isApiError(e) ? e.code : undefined, errorMessage(e));
+      setPrepareError(`${errorMessage(e)}${hint ? ` – ${hint}` : ''}`);
+    } finally {
+      setPreparing(false);
+    }
+  };
 
   // Neue Version vorschlagen
   React.useEffect(() => {
@@ -597,8 +675,14 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
           connectorId: r.connectorId,
           connectionId: connectionSelection[r.logicalName.toLowerCase()] || ''
         }))
-        .filter(c => c.connectionId !== '')
+        .filter(c => c.connectionId !== ''),
+      kind: kind || 'solution',
+      object: isObjectMode && selectedObject && preparedObjectId === selectedObject.id ? selectedObject : undefined
     };
+    if (plan.object) {
+      // Das Paket wird vom Transfer selbst wieder entfernt
+      tempPackageRef.current = undefined;
+    }
     setSteps(buildSteps(plan));
     setLog([]);
     setResult(undefined);
@@ -612,8 +696,13 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         onLog: addLog,
         onFile: (kind, file) => kind === 'export' ? setExportFile(file) : setBackupFile(file)
       }, props.logListId ? { service: logService, listId: props.logListId } : undefined);
-      setResult({ succeeded: r.succeeded, message: r.message });
-      if (r.succeeded && plan.options.newVersion) {
+      setResult({ succeeded: r.succeeded, message: r.message, nextSteps: r.nextSteps });
+      if (plan.object) {
+        // Transfer-Paket existiert nicht mehr – für einen weiteren Transfer neu vorbereiten
+        setSolution(undefined);
+        setPreparedObjectId(undefined);
+      }
+      if (r.succeeded && plan.options.newVersion && !plan.object) {
         // Neue Version in der Liste übernehmen
         setSolution(s => s ? { ...s, version: plan.options.newVersion } : s);
         setSolutions(list => list.map(s => s.solutionid === solution.solutionid ? { ...s, version: plan.options.newVersion } : s));
@@ -643,7 +732,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
           <span className={styles.brandMark} aria-hidden="true"><Icon iconName="Switch" /></span>
           <div>
             <h2 className={styles.title}>{props.title || 'Solution Transfer'}</h2>
-            <p className={styles.subtitle}>Power Platform Solutions zwischen Environments übertragen</p>
+            <p className={styles.subtitle}>Solutions, Flows, Apps und Agents zwischen Umgebungen übertragen</p>
           </div>
         </div>
         <Stack horizontal wrap verticalAlign="center" tokens={{ childrenGap: 8 }}>
@@ -662,11 +751,17 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
           headersOnly
           selectedKey={tab}
           getTabId={tabIdOf}
-          onLinkClick={item => setTab(item?.props.itemKey === 'history' ? 'history' : 'transfer')}
+          onLinkClick={item => {
+            const k = item?.props.itemKey;
+            setTab(k === 'history' ? 'history' : k === 'diagnose' ? 'diagnose' : 'transfer');
+          }}
           aria-label="Ansicht wählen"
         >
           <PivotItem headerText="Transfer" itemKey="transfer" itemIcon="Switch" headerButtonProps={{ 'aria-controls': panelId }} />
           <PivotItem headerText="Verlauf" itemKey="history" itemIcon="History" headerButtonProps={{ 'aria-controls': panelId }} />
+          {props.diagnosticsMode && (
+            <PivotItem headerText="Diagnose" itemKey="diagnose" itemIcon="TestBeaker" headerButtonProps={{ 'aria-controls': panelId }} />
+          )}
         </Pivot>
       </div>
 
@@ -679,9 +774,17 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
               <br />Prüfe, ob die API-Berechtigungen („PowerApps Service“ und „Dynamics CRM“) im SharePoint Admin Center genehmigt sind.
             </MessageBar>
           )}
-          {envLoading ? <Spinner label="Environments werden geladen …" styles={{ root: { marginTop: 16 } }} /> : (
+          {envLoading ? <Spinner label="Environments werden geladen …" styles={{ root: { marginTop: 16 } }} /> : !kind ? (
+            <StartPage onSelect={selectKind} />
+          ) : (
             <>
-              <Section n={1} title="Quelle">
+              <div className={styles.kindBar}>
+                <ActionButton iconProps={{ iconName: 'Back' }} disabled={running || preparing} onClick={() => selectKind(undefined)}>
+                  Andere Auswahl
+                </ActionButton>
+                <span className={styles.kindChip}>{KIND_LABELS[kind].one} übertragen</span>
+              </div>
+              <Section n={1} title={kind === 'solution' ? 'Quelle' : `Quelle: ${KIND_LABELS[kind].one} wählen`}>
                 <div className={styles.columns}>
                   <EnvironmentPicker
                     label="Quell-Environment"
@@ -690,6 +793,11 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     noAccessIds={noAccessIds}
                     disabled={running}
                     onChange={env => {
+                      if (isObjectMode && (!env || !source || env.id !== source.id)) {
+                        discardPackage();
+                        setSelectedObject(undefined);
+                        setSolution(undefined);
+                      }
                       setSource(env);
                       if (env && target && env.id === target.id) {
                         setTarget(undefined);
@@ -701,7 +809,47 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                 <div className={styles.envHelp}>
                   <Link onClick={() => setAddEnvFor('source')} disabled={running} underline>Environment fehlt?</Link>
                 </div>
-                {source && (
+                {source && isObjectMode && kind && (
+                  <Stack tokens={{ childrenGap: 10 }} styles={{ root: { marginTop: 12 } }}>
+                    <ObjectPicker
+                      kind={kind}
+                      service={DataverseService.get(aadHttpClientFactory, source.instanceUrl)}
+                      environmentId={source.id}
+                      selectedId={selectedObject?.id}
+                      disabled={running || preparing}
+                      onSelect={selectObject}
+                    />
+                    {selectedObject && preparedObjectId !== selectedObject.id && (
+                      <div className={styles.prepareBox}>
+                        <Text block>
+                          <strong>{KIND_LABELS[kind].one} „{selectedObject.name}“</strong> wird für die Übertragung in ein
+                          vorübergehendes <strong>Transfer-Paket</strong> gepackt – zusammen mit allem, was dazugehört
+                          (z. B. Verbindungen, Umgebungsvariablen{kind === 'agent' ? ', Themen, Wissen und Aktionen' : ''}).
+                          In der Quelle ändert sich dabei nichts; das Paket wird nach dem Transfer wieder entfernt.
+                        </Text>
+                        <PrimaryButton
+                          text={preparing ? 'Wird vorbereitet …' : 'Weiter: vorbereiten und prüfen'}
+                          iconProps={{ iconName: 'Forward' }}
+                          disabled={preparing || running}
+                          onClick={() => { prepare().catch(() => undefined); }}
+                          styles={{ root: { marginTop: 10 } }}
+                        />
+                        {preparing && <Spinner size={SpinnerSize.small} label="Transfer-Paket wird vorbereitet …" labelPosition="right" styles={{ root: { marginTop: 8, justifyContent: 'flex-start' } }} />}
+                        {prepareError && (
+                          <MessageBar messageBarType={MessageBarType.error} isMultiline styles={{ root: { marginTop: 8 } }}>
+                            Vorbereiten nicht möglich: {prepareError}
+                          </MessageBar>
+                        )}
+                      </div>
+                    )}
+                    {selectedObject && preparedObjectId === selectedObject.id && (
+                      <MessageBar messageBarType={MessageBarType.success} isMultiline>
+                        Transfer-Paket für „{selectedObject.name}“ ist vorbereitet. Unter <strong>Prüfung</strong> siehst du, was alles mitkommt.
+                      </MessageBar>
+                    )}
+                  </Stack>
+                )}
+                {source && kind === 'solution' && (
                   <div style={{ marginTop: 12 }}>
                     <SolutionPicker
                       solutions={solutions}
@@ -848,15 +996,19 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                 <div className={styles.columns}>
                   <Stack tokens={{ childrenGap: 10 }}>
                     <ChoiceGroup
-                      label="Exportieren als"
+                      label={isObjectMode ? 'Im Ziel anlegen als' : 'Exportieren als'}
                       selectedKey={options.managed ? 'managed' : 'unmanaged'}
                       disabled={running}
-                      options={[
+                      options={isObjectMode ? [
+                        { key: 'unmanaged', text: 'Bearbeitbare Kopie (nicht verwaltet) – empfohlen', disabled: !unmanagedAllowed },
+                        { key: 'managed', text: 'Fertige, schreibgeschützte Version (verwaltet) – für Produktion' }
+                      ] : [
                         { key: 'managed', text: 'Verwaltet (managed) – empfohlen für Test/Produktion' },
                         { key: 'unmanaged', text: 'Nicht verwaltet (unmanaged) – für Entwicklung', disabled: !unmanagedAllowed }
                       ]}
                       onChange={(_, o) => setOptions({ ...options, managed: o?.key === 'managed' })}
                     />
+                    {!isObjectMode && (<>
                     <Checkbox
                       label="Version in der Quelle vor dem Export erhöhen"
                       checked={bumpVersion}
@@ -879,6 +1031,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       disabled={running}
                       onChange={(_, c) => setOptions({ ...options, publishBeforeExport: !!c })}
                     />
+                    </>)}
                   </Stack>
                   <Stack tokens={{ childrenGap: 10 }}>
                     <Text styles={{ root: { fontWeight: 600 } }}>Import</Text>
@@ -971,6 +1124,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       exportFile={exportFile}
                       backupFile={backupFile}
                       targetSolutionsUrl={lastTarget ? PowerPlatformService.makerSolutionsUrl(lastTarget.id) : undefined}
+                      nextSteps={result?.nextSteps}
                     />
                   </div>
                 )}
@@ -978,6 +1132,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
             </>
           )}
         </div>
+        )}
+        {tab === 'diagnose' && props.diagnosticsMode && (
+          <DiagnosticsView environments={environments} factory={aadHttpClientFactory} powerPlatform={powerPlatform} />
         )}
         {tab === 'history' && (
           <HistoryView logService={logService} listId={props.logListId} refreshToken={historyToken} />
@@ -989,13 +1146,15 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         onDismiss={() => { setConfirmOpen(undefined); setProdConfirmed(false); }}
         dialogContentProps={{
           type: DialogType.normal,
-          title: confirmOpen === 'export' ? 'Solution exportieren?' : 'Transfer starten?'
+          title: confirmOpen === 'export' ? `${kind ? KIND_LABELS[kind].one : 'Solution'} exportieren?` : 'Transfer starten?'
         }}
         minWidth={460}
       >
         {solution && source && (
           <Stack tokens={{ childrenGap: 6 }}>
-            <Text><strong>Solution:</strong> {solution.friendlyname} ({solution.uniquename}) {effectiveVersion}</Text>
+            {isObjectMode && selectedObject && kind
+              ? <Text><strong>{KIND_LABELS[kind].one}:</strong> {selectedObject.name} <span className={styles.muted}>(mit allen benötigten Teilen)</span></Text>
+              : <Text><strong>Solution:</strong> {solution.friendlyname} ({solution.uniquename}) {effectiveVersion}</Text>}
             <Text><strong>Quelle:</strong> {source.displayName} ({skuLabel(source.sku)})</Text>
             {confirmOpen === 'transfer' && target && (
               <>

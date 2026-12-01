@@ -35,6 +35,12 @@ export class PowerPlatformService {
     ];
   }
   public invalidateConnections(): void { /* */ }
+  public async probe(method: string, url: string): Promise<{ status: number; text: string }> {
+    await wait(400);
+    if (url.indexOf('api.flow.microsoft.com') >= 0) { return { status: 401, text: '{"error":{"code":"InvalidAuthenticationAudience"}}' }; }
+    if (url.indexOf('/apps?') >= 0) { return { status: 200, text: JSON.stringify({ value: [{ name: 'a1', properties: { almMode: 'Environment' } }, { name: 'a2', properties: { almMode: 'Solution' } }] }) }; }
+    return { status: 200, text: JSON.stringify({ resources: { a: {}, b: {}, c: {} } }) };
+  }
   public static apiNameFromConnectorId(id: string): string { const p = (id || '').split('/'); return p[p.length - 1]; }
   public static makerConnectionsUrl(id: string): string { return `https://make.powerapps.com/environments/${id}/connections`; }
   public static makerNewConnectionUrl(id: string, api: string): string { return `https://make.powerapps.com/environments/${id}/connections/available/${api}`; }

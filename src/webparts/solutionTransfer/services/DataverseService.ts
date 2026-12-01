@@ -1,5 +1,5 @@
 import { AadHttpClient, AadHttpClientFactory } from '@microsoft/sp-http';
-import { IAccessCheck, IConnectionReference, IEnvironmentVariable, ISolution, ISolutionContent } from '../models/types';
+import { IAccessCheck, IConnectionReference, IEnvironmentVariable, ISolution, ISolutionContent, ITransferObject } from '../models/types';
 import { ApiError, chunk, delay, isApiError, odataString, requestJson } from './http';
 
 interface IODataList<T> {
@@ -734,6 +734,179 @@ export class DataverseService {
       return singular ? entry[1] : entry[0];
     }
     return singular ? `Komponente (Typ ${type})` : 'Sonstige Komponenten';
+  }
+
+
+  // ---------------------------------------------------------------- Einzelobjekte (Flow, App, Agent)
+
+  private _typeCodes = new Map<string, Promise<number | undefined>>();
+  private _userId: Promise<string> | undefined;
+
+  /** ID des angemeldeten Benutzers in diesem Environment (WhoAmI, gecacht). */
+  public getUserId(): Promise<string> {
+    if (!this._userId) {
+      this._userId = this._get<{ UserId: string }>('WhoAmI').then(r => r.UserId);
+      this._userId.catch(() => { this._userId = undefined; });
+    }
+    return this._userId;
+  }
+
+  /** ObjectTypeCode einer Tabelle = solutioncomponent.componenttype für tabellenbasierte Komponenten (z. B. bot). */
+  public getEntityTypeCode(logicalName: string): Promise<number | undefined> {
+    let p = this._typeCodes.get(logicalName);
+    if (!p) {
+      p = this._get<{ ObjectTypeCode: number }>(`EntityDefinitions(LogicalName='${logicalName}')?$select=ObjectTypeCode`)
+        .then(r => r.ObjectTypeCode, () => undefined);
+      this._typeCodes.set(logicalName, p);
+    }
+    return p;
+  }
+
+  /**
+   * Flows, Canvas-Apps oder Agents in diesem Environment (nur was in Dataverse liegt).
+   * Serverseitig gefiltert (Suche, "nur meine") und auf 200 Einträge begrenzt – bei großen Environments suchen.
+   */
+  public async listObjects(kind: 'flow' | 'app' | 'agent', search: string, onlyMine: boolean): Promise<{ items: ITransferObject[]; more: boolean }> {
+    const me = await this.getUserId().then(id => id, () => undefined);
+    const userId = onlyMine ? me : undefined;
+    const term = (search || '').trim().replace(/'/g, "''");
+    const filters: string[] = [];
+    let path: string;
+    if (kind === 'flow') {
+      filters.push('category eq 5', 'type eq 1');
+      if (term) { filters.push(`contains(name,'${term}')`); }
+      if (userId) { filters.push(`_ownerid_value eq ${userId}`); }
+      path = `workflows?$select=workflowid,name,statecode,modifiedon,_ownerid_value&$orderby=name&$top=201&$filter=${encodeURIComponent(filters.join(' and '))}`;
+    } else if (kind === 'app') {
+      if (term) { filters.push(`contains(displayname,'${term}')`); }
+      if (userId) { filters.push(`_ownerid_value eq ${userId}`); }
+      path = `canvasapps?$select=canvasappid,displayname,name,lastpublishtime,_ownerid_value` +
+        (filters.length ? `&$filter=${encodeURIComponent(filters.join(' and '))}` : '');
+    } else {
+      filters.push('statecode eq 0');
+      if (term) { filters.push(`contains(name,'${term}')`); }
+      if (userId) { filters.push(`_ownerid_value eq ${userId}`); }
+      path = `bots?$select=botid,name,schemaname,statuscode,publishedon,modifiedon,_ownerid_value&$orderby=name&$top=201&$filter=${encodeURIComponent(filters.join(' and '))}`;
+    }
+    const res = await this._get<IODataList<Record<string, unknown>>>(path);
+    const rows = res.value || [];
+    const items: ITransferObject[] = rows.map(r => {
+      const owner = (r._ownerid_value as string || '').toLowerCase();
+      const isMine = !!me && owner === me.toLowerCase();
+      if (kind === 'flow') {
+        return {
+          kind, id: r.workflowid as string, name: (r.name as string) || '(ohne Name)', modifiedon: r.modifiedon as string,
+          detail: Number(r.statecode) === 1 ? 'eingeschaltet' : 'ausgeschaltet', isMine
+        };
+      }
+      if (kind === 'app') {
+        return {
+          kind, id: r.canvasappid as string, name: (r.displayname as string) || (r.name as string) || '(ohne Name)',
+          modifiedon: r.lastpublishtime as string, detail: r.lastpublishtime ? 'veröffentlicht' : 'nicht veröffentlicht', isMine
+        };
+      }
+      return {
+        kind, id: r.botid as string, name: (r.name as string) || (r.schemaname as string) || '(ohne Name)', schemaName: r.schemaname as string,
+        modifiedon: (r.publishedon || r.modifiedon) as string,
+        detail: r.publishedon ? 'veröffentlicht' : 'nicht veröffentlicht', isMine
+      };
+    });
+    // canvasapps unterstützt $orderby/$top nicht überall – clientseitig sortieren/begrenzen
+    items.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    return { items: items.slice(0, 200), more: items.length > 200 };
+  }
+
+  /** Herausgeber für Transfer-Pakete: "CDS Default Publisher", sonst Herausgeber der Default-Solution. */
+  private async _getTransferPublisherId(): Promise<string> {
+    const pubs = await this._get<IODataList<{ publisherid: string }>>(
+      `publishers?$select=publisherid&$filter=${encodeURIComponent("friendlyname eq 'CDS Default Publisher'")}`);
+    if (pubs.value.length > 0) {
+      return pubs.value[0].publisherid;
+    }
+    const def = await this._get<IODataList<{ _publisherid_value: string }>>(
+      `solutions?$select=_publisherid_value&$filter=${encodeURIComponent("uniquename eq 'Default'")}`);
+    if (def.value.length === 0) {
+      throw new Error('Kein Herausgeber für das Transfer-Paket gefunden.');
+    }
+    return def.value[0]._publisherid_value;
+  }
+
+  /**
+   * Legt das Transfer-Paket (nicht verwaltete Solution) an bzw. verwendet ein vorhandenes mit gleichem Namen.
+   * Der eindeutige Name ist je Objekt fest – so aktualisiert ein erneuter Transfer das Ziel statt zu duplizieren.
+   */
+  public async ensureTransferSolution(uniqueName: string, friendlyName: string, version: string): Promise<ISolution> {
+    const existing = await this.getSolutionByUniqueName(uniqueName);
+    if (existing) {
+      if (existing.ismanaged) {
+        throw new Error(`Im Quell-Environment gibt es bereits eine verwaltete Solution "${uniqueName}".`);
+      }
+      await this.setSolutionVersion(existing.solutionid, version);
+      return { ...existing, version };
+    }
+    const publisherId = await this._getTransferPublisherId();
+    await requestJson(await this._clientPromise, 'POST', `${this._api}solutions`, {
+      uniquename: uniqueName,
+      friendlyname: friendlyName.substring(0, 255),
+      version,
+      description: 'Vorübergehendes Transfer-Paket des Webparts "Solution Transfer". Kann gelöscht werden – die enthaltenen Komponenten bleiben erhalten.',
+      'publisherid@odata.bind': `/publishers(${publisherId})`
+    });
+    const created = await this.getSolutionByUniqueName(uniqueName);
+    if (!created) {
+      throw new Error('Das Transfer-Paket konnte nicht angelegt werden.');
+    }
+    return created;
+  }
+
+  /** Nimmt eine Komponente (inkl. benötigter Komponenten) in eine Solution auf. */
+  public async addSolutionComponent(solutionUniqueName: string, componentId: string, componentType: number, addRequired: boolean): Promise<void> {
+    await this._post('AddSolutionComponent', {
+      ComponentId: componentId,
+      ComponentType: componentType,
+      SolutionUniqueName: solutionUniqueName,
+      AddRequiredComponents: addRequired,
+      DoNotIncludeSubcomponents: false
+    });
+  }
+
+  /** Löscht eine (nicht verwaltete) Solution. Bei nicht verwalteten Solutions bleiben die Komponenten erhalten. */
+  public async deleteSolution(solutionId: string): Promise<void> {
+    await requestJson(await this._clientPromise, 'DELETE', `${this._api}solutions(${solutionId})`);
+  }
+
+  /** Agent im Ziel per Schemaname finden. */
+  public async findBot(schemaName: string): Promise<{ botid: string; statuscode: number; publishedon?: string } | undefined> {
+    const res = await this._get<IODataList<{ botid: string; statuscode: number; publishedon?: string }>>(
+      `bots?$select=botid,statuscode,publishedon&$filter=${encodeURIComponent(`schemaname eq ${odataString(schemaName)}`)}`);
+    return res.value.length > 0 ? res.value[0] : undefined;
+  }
+
+  /** Wartet, bis der Agent bereitgestellt ist (statuscode 1). 4 = fehlgeschlagen, 5 = Lizenz/Kapazität fehlt. */
+  public async waitForBotProvisioning(botId: string, onProgress: ProgressCallback): Promise<number> {
+    const started = Date.now();
+    while (Date.now() - started < 10 * 60 * 1000) {
+      const b = await this._get<{ statuscode: number }>(`bots(${botId})?$select=statuscode`);
+      const code = Number(b.statuscode);
+      if (code !== 3) {
+        return code;
+      }
+      onProgress('Agent wird im Ziel bereitgestellt …');
+      await delay(5000);
+    }
+    return 3;
+  }
+
+  /** Veröffentlicht einen Copilot-Studio-Agent (wie pac copilot publish). */
+  public async publishBot(botId: string): Promise<void> {
+    await requestJson(await this._clientPromise, 'POST', `${this._api}bots(${botId})/Microsoft.Dynamics.CRM.PvaPublish`, {});
+  }
+
+  /** Umgebungs-Einstellungen, die für Flows/Apps relevant sind (für Diagnose und Hinweise). */
+  public async getOrganizationFlags(): Promise<Record<string, unknown>> {
+    const res = await this._get<IODataList<Record<string, unknown>>>(
+      'organizations?$select=enableflowsinsolutionbydefault,enablecanvasappsinsolutionsbydefault');
+    return res.value.length > 0 ? res.value[0] : {};
   }
 
   // ---------------------------------------------------------------- intern

@@ -22,6 +22,7 @@
       "title": "Solution Transfer",
       "logListId": "",
       "helpUrl": "",
+      "diagnosticsMode": false,
       "defaultManaged": true,
       "allowProductionTarget": true,
       "allowUnmanagedToProduction": false

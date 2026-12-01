@@ -53,9 +53,28 @@ Das Webpart greift **nicht** auf die CoE-Starter-Kit-Tabellen zu. Es verwendet n
 
 Auch bei großen Tenants gibt es keine Schleifen pro Benutzer, Gruppe oder Environment. Pro Transfer laufen nur wenige, gezielt gefilterte Abfragen.
 
-## Ausblick
+## Was kann übertragen werden?
 
-Geplant ist eine Startseite „Was möchtest du übertragen?“ mit **Solution · Cloud-Flow · Canvas-App · Agent**. Dazu kommen ein Abhängigkeits-Check („Was wird zusätzlich gebraucht?“) und eine Überarbeitung für nicht-technische Benutzer. Konzept: [docs/Konzept-Flows-Apps-Agents.md](docs/Konzept-Flows-Apps-Agents.md)
+Die Startseite fragt **„Was möchtest du übertragen?“**:
+
+| Kachel | Stand |
+|---|---|
+| **Solution** | ✔ fertig |
+| **Cloud-Flow** | ✔ Flows, die in Dataverse liegen (Solution-Flows); „Meine Flows“ außerhalb von Dataverse folgt in Etappe 2 |
+| **Canvas-App** | ✔ Apps, die in Dataverse liegen; Apps außerhalb von Dataverse folgen in Etappe 3 |
+| **Agent** | ✔ Copilot-Studio-Agents, werden im Ziel automatisch bereitgestellt und veröffentlicht |
+
+So funktioniert es bei Flow, App und Agent:
+- Das Webpart packt das Objekt in ein **vorübergehendes Transfer-Paket** in der Quelle (`pplf_xfer_<typ>_<id>`). Benötigte Teile wie Verbindungsreferenzen und Umgebungsvariablen nimmt es mit (`AddSolutionComponent` mit `AddRequiredComponents`).
+- Danach laufen alle bekannten Prüfungen und der Solution-Transfer.
+- Am Ende wird das Paket in der Quelle wieder entfernt. Die Komponenten selbst bleiben unverändert.
+- Weil der Paketname je Objekt fest ist, **aktualisiert** ein erneuter Transfer das Ziel, statt ein Duplikat anzulegen.
+
+Nach jedem Transfer zeigt das Webpart eine Checkliste **„Jetzt noch erledigen“** mit Direktlinks, z. B. Flow einschalten oder Quell-Flow ausschalten, App teilen, Anmeldung und Kanäle des Agents einrichten.
+
+**Diagnosemodus (für Admins):** Ist in den Webpart-Einstellungen *Diagnosemodus* aktiv, erscheint der Tab „Diagnose“. Er prüft, welche Microsoft-Schnittstellen in eurem Tenant aus SharePoint funktionieren. Das ist die Grundlage für Etappe 2 und 3. Das Ergebnis lässt sich per „Ergebnis kopieren“ weitergeben.
+
+Konzept und weitere Etappen: [docs/Konzept-Flows-Apps-Agents.md](docs/Konzept-Flows-Apps-Agents.md)
 
 ## Installation
 
@@ -111,6 +130,7 @@ Beim Transfer prüft das Ziel das Paket zusätzlich vorab (`StageSolution`). Feh
 | Nicht verwaltete Solutions in Produktion erlauben | Nein |
 | Protokoll-Liste | Auswahl aus den Listen der Site |
 | Link für Rechte-Anfrage | leer (optional, z. B. Formular oder Ticket-Link) |
+| Diagnosemodus (für Admins) | Aus |
 
 ## Hinweise und Grenzen
 

@@ -1,4 +1,4 @@
-import { SPHttpClient } from '@microsoft/sp-http';
+import { SPHttpClient, SPHttpClientResponse } from '@microsoft/sp-http';
 import { IHistoryEntry } from '../models/types';
 import { toApiError } from './http';
 
@@ -11,10 +11,15 @@ export const LOG_FIELDS = {
   managed: 'PPLFManaged',
   status: 'PPLFStatus',
   message: 'PPLFMessage',
-  duration: 'PPLFDurationSec'
+  duration: 'PPLFDurationSec',
+  kind: 'PPLFTransferType'
 };
 
+const KIND_TEXT: Record<string, string> = { solution: 'Solution', flow: 'Flow', app: 'App', agent: 'Agent' };
+
 export interface ILogEntry {
+  /** solution | flow | app | agent */
+  kind?: string;
   title: string;
   solutionName: string;
   version: string;
@@ -53,13 +58,22 @@ export class LogService {
       [LOG_FIELDS.message]: entry.message.substring(0, 60000),
       [LOG_FIELDS.duration]: entry.durationSec
     };
-    const response = await this._spHttp.post(
+    if (entry.kind) {
+      body[LOG_FIELDS.kind] = KIND_TEXT[entry.kind] || entry.kind;
+    }
+    const post = (b: Record<string, unknown>): Promise<SPHttpClientResponse> => this._spHttp.post(
       `${this._webUrl}/_api/web/lists(guid'${listId}')/items`,
       SPHttpClient.configurations.v1,
       {
         headers: { 'Accept': NOMETA, 'Content-Type': NOMETA },
-        body: JSON.stringify(body)
+        body: JSON.stringify(b)
       });
+    let response = await post(body);
+    if (!response.ok && response.status === 400 && body[LOG_FIELDS.kind] !== undefined) {
+      // Ältere Liste ohne Spalte "Typ" – ohne diese Spalte erneut schreiben
+      delete body[LOG_FIELDS.kind];
+      response = await post(body);
+    }
     if (!response.ok) {
       throw await toApiError(response);
     }

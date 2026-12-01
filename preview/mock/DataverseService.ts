@@ -1,5 +1,5 @@
 /* Vorschau-Mock: simuliert Dataverse mit Testdaten (keine echten Aufrufe). */
-import { IAccessCheck, IConnectionReference, IEnvironmentVariable, ISolution, ISolutionContent } from '../../src/webparts/solutionTransfer/models/types';
+import { IAccessCheck, IConnectionReference, IEnvironmentVariable, ISolution, ISolutionContent, ITransferObject } from '../../src/webparts/solutionTransfer/models/types';
 
 const wait = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
 
@@ -108,6 +108,31 @@ export class DataverseService {
     await wait(900); return { ok: true, missing: [], validationErrors: [] };
   }
   public async publishAllCustomizations(): Promise<void> { await wait(800); }
+  public async publishAll(): Promise<void> { await wait(800); }
+  public async getUserId(): Promise<string> { return 'me'; }
+  public async getEntityTypeCode(): Promise<number> { return 10074; }
+  public async listObjects(kind: 'flow' | 'app' | 'agent', search: string): Promise<{ items: ITransferObject[]; more: boolean }> {
+    await wait(500);
+    const data: Record<string, [string, string][]> = {
+      flow: [['Urlaub – Antrag genehmigen', 'eingeschaltet'], ['Urlaub – Erinnerung', 'eingeschaltet'], ['Rechnungseingang verarbeiten', 'ausgeschaltet'], ['Teams-Benachrichtigung Störung', 'eingeschaltet']],
+      app: [['Urlaubsantrag', 'veröffentlicht'], ['Fahrzeugbuchung', 'veröffentlicht'], ['Schulungskatalog', 'nicht veröffentlicht']],
+      agent: [['IT-Helpdesk-Agent', 'veröffentlicht'], ['HR-Fragen', 'veröffentlicht'], ['Reiseassistent', 'nicht veröffentlicht']]
+    };
+    const items = data[kind]
+      .filter(d => !search || d[0].toLowerCase().indexOf(search.toLowerCase()) >= 0)
+      .map((d, i) => ({ kind, id: `${kind}-${i}-0000-0000-0000-000000000000`, name: d[0], detail: d[1], isMine: i !== 1,
+        modifiedon: new Date(Date.now() - i * 86400000 * 2).toISOString(), schemaName: kind === 'agent' ? `cr_${d[0].replace(/\W/g, '')}` : undefined }));
+    return { items, more: false };
+  }
+  public async ensureTransferSolution(uniqueName: string, friendlyName: string, version: string): Promise<ISolution> {
+    await wait(700); return { solutionid: `tmp-${uniqueName}`, uniquename: uniqueName, friendlyname: friendlyName, version, ismanaged: false };
+  }
+  public async addSolutionComponent(): Promise<void> { await wait(600); }
+  public async deleteSolution(): Promise<void> { await wait(300); }
+  public async findBot(): Promise<{ botid: string; statuscode: number }> { await wait(300); return { botid: 'bot-1', statuscode: 3 }; }
+  public async waitForBotProvisioning(_id: string, p: (t: string) => void): Promise<number> { p('Agent wird im Ziel bereitgestellt …'); await wait(1500); return 1; }
+  public async publishBot(): Promise<void> { await wait(1000); }
+  public async getOrganizationFlags(): Promise<Record<string, unknown>> { await wait(200); return { enableflowsinsolutionbydefault: true, enablecanvasappsinsolutionsbydefault: false }; }
   public async setSolutionVersion(): Promise<void> { await wait(500); }
   public async publishAll(): Promise<void> { await wait(1500); }
   public async getSolutionEnvironmentVariables(): Promise<IEnvironmentVariable[]> {
