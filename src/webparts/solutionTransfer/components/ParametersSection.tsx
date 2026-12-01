@@ -51,7 +51,7 @@ export const ParametersSection: React.FC<IParametersSectionProps> = (props) => {
     <Stack tokens={{ childrenGap: 16 }}>
       {envVars.length > 0 && (
         <div>
-          <Text variant="mediumPlus" block styles={{ root: { fontWeight: 600, marginBottom: 4 } }}>
+          <Text block className={styles.sectionLabel}>
             Umgebungsvariablen ({envVars.length})
           </Text>
           <Text variant="small" className={styles.muted} block>
@@ -126,17 +126,17 @@ export const ParametersSection: React.FC<IParametersSectionProps> = (props) => {
 
       {connRefs.length > 0 && (
         <div>
-          <Stack horizontal horizontalAlign="space-between" verticalAlign="center">
-            <Text variant="mediumPlus" styles={{ root: { fontWeight: 600 } }}>
+          <div className={styles.paramHeader}>
+            <Text className={styles.sectionLabel}>
               Verbindungsreferenzen ({connRefs.length})
             </Text>
-            <Stack horizontal tokens={{ childrenGap: 12 }}>
-              <Link onClick={onReloadConnections} disabled={disabled}>Verbindungen neu laden</Link>
-              <Link href={PowerPlatformService.makerConnectionsUrl(targetEnvironmentId)} target="_blank">
+            <div className={styles.paramLinks}>
+              <Link onClick={onReloadConnections} disabled={disabled} underline>Verbindungen neu laden</Link>
+              <a className={styles.link} href={PowerPlatformService.makerConnectionsUrl(targetEnvironmentId)} target="_blank" rel="noreferrer">
                 Verbindung im Ziel anlegen
-              </Link>
-            </Stack>
-          </Stack>
+              </a>
+            </div>
+          </div>
           {connectionsError && (
             <MessageBar messageBarType={MessageBarType.warning}>
               Verbindungen im Ziel konnten nicht geladen werden: {connectionsError}

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { IComboBox, IComboBoxOption, VirtualizedComboBox, Stack, Text } from '@fluentui/react';
 import { IEnvironment } from '../models/types';
+import styles from './SolutionTransfer.module.scss';
 
 export interface IEnvironmentPickerProps {
   label: string;
@@ -80,7 +81,7 @@ export const EnvironmentPicker: React.FC<IEnvironmentPickerProps> = (props) => {
           return (
             <Stack styles={{ root: { padding: '4px 0' } }}>
               <Text>{env.displayName}</Text>
-              <Text variant="small" styles={{ root: { color: '#605e5c' } }}>
+              <Text variant="small" className={styles.muted}>
                 {skuLabel(env.sku)} · {env.region} · {env.instanceUrl.replace('https://', '')}
               </Text>
             </Stack>
@@ -89,7 +90,7 @@ export const EnvironmentPicker: React.FC<IEnvironmentPickerProps> = (props) => {
         calloutProps={{ calloutMaxHeight: 400 }}
       />
       {selected && (
-        <Text variant="small" styles={{ root: { color: '#605e5c' } }}>
+        <Text variant="small" className={styles.muted}>
           {skuLabel(selected.sku)} · {selected.region} · {selected.instanceUrl}
           {selected.isManaged ? ' · Managed Environment' : ''}
         </Text>

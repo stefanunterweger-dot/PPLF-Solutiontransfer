@@ -62,7 +62,7 @@ export const ProgressSection: React.FC<IProgressSectionProps> = (props) => {
         <MessageBar messageBarType={result.succeeded ? MessageBarType.success : MessageBarType.error} isMultiline>
           {result.message}
           {result.succeeded && targetSolutionsUrl && (
-            <> <a href={targetSolutionsUrl} target="_blank" rel="noreferrer">Im Ziel-Environment öffnen</a></>
+            <> <a className={styles.link} href={targetSolutionsUrl} target="_blank" rel="noreferrer">Im Ziel-Environment öffnen</a></>
           )}
         </MessageBar>
       )}

@@ -1,8 +1,10 @@
 import * as React from 'react';
 import {
-  Checkbox, ChoiceGroup, DefaultButton, Dialog, DialogFooter, DialogType, Link, MessageBar, MessageBarType, Pivot,
+  Checkbox, ChoiceGroup, DefaultButton, Dialog, DialogFooter, DialogType, Icon, MessageBar, MessageBarType, Pivot,
   PivotItem, PrimaryButton, Spinner, Stack, Text, TextField, TooltipHost, IconButton
 } from '@fluentui/react';
+import { ThemeProvider } from '@fluentui/react/lib/Theme';
+import { oebbTheme } from '../oebbTheme';
 import styles from './SolutionTransfer.module.scss';
 import type { ISolutionTransferProps } from './ISolutionTransferProps';
 import {
@@ -34,7 +36,7 @@ const Section: React.FC<{ n: number; title: string; extra?: React.ReactNode; chi
   </div>
 );
 
-const SolutionTransfer: React.FC<ISolutionTransferProps> = (props) => {
+const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const { powerPlatform, aadHttpClientFactory, logService } = props;
 
   // Environments
@@ -87,6 +89,7 @@ const SolutionTransfer: React.FC<ISolutionTransferProps> = (props) => {
   const [backupFile, setBackupFile] = React.useState<ISolutionFile>();
   const [historyToken, setHistoryToken] = React.useState(0);
   const [lastTarget, setLastTarget] = React.useState<IEnvironment>();
+  const [tab, setTab] = React.useState<'transfer' | 'history'>('transfer');
 
   // ------------------------------------------------------------ Laden
 
@@ -345,7 +348,13 @@ const SolutionTransfer: React.FC<ISolutionTransferProps> = (props) => {
   return (
     <section className={styles.solutionTransfer}>
       <div className={styles.header}>
-        <h2 className={styles.title}>{props.title || 'Solution Transfer'}</h2>
+        <div className={styles.brand}>
+          <span className={styles.brandMark} aria-hidden="true"><Icon iconName="Switch" /></span>
+          <div>
+            <h2 className={styles.title}>{props.title || 'Solution Transfer'}</h2>
+            <p className={styles.subtitle}>Power Platform Solutions zwischen Environments übertragen</p>
+          </div>
+        </div>
         <Stack horizontal verticalAlign="center" tokens={{ childrenGap: 8 }}>
           {!envLoading && <Text variant="small" className={styles.muted}>{environments.length} Environments mit Dataverse</Text>}
           <TooltipHost content="Environment-Liste neu laden (wird sonst 30 Minuten zwischengespeichert)">
@@ -354,8 +363,21 @@ const SolutionTransfer: React.FC<ISolutionTransferProps> = (props) => {
         </Stack>
       </div>
 
-      <Pivot>
-        <PivotItem headerText="Transfer" itemIcon="Switch">
+      <div className={styles.tabs}>
+        <Pivot
+          headersOnly
+          selectedKey={tab}
+          onLinkClick={item => setTab(item?.props.itemKey === 'history' ? 'history' : 'transfer')}
+          aria-label="Ansicht wählen"
+        >
+          <PivotItem headerText="Transfer" itemKey="transfer" itemIcon="Switch" />
+          <PivotItem headerText="Verlauf" itemKey="history" itemIcon="History" />
+        </Pivot>
+      </div>
+
+      <div className={styles.body}>
+        {tab === 'transfer' && (
+        <div>
           {envError && (
             <MessageBar messageBarType={MessageBarType.error} isMultiline>
               Environments konnten nicht geladen werden: {envError}
@@ -553,9 +575,9 @@ const SolutionTransfer: React.FC<ISolutionTransferProps> = (props) => {
                     onClick={() => setConfirmOpen('export')}
                   />
                   {target && (
-                    <Link href={PowerPlatformService.makerSolutionsUrl(target.id)} target="_blank" styles={{ root: { alignSelf: 'center' } }}>
+                    <a className={styles.link} href={PowerPlatformService.makerSolutionsUrl(target.id)} target="_blank" rel="noreferrer" style={{ alignSelf: 'center' }}>
                       Solutions im Ziel öffnen
-                    </Link>
+                    </a>
                   )}
                 </Stack>
                 {steps.length > 0 && (
@@ -574,11 +596,12 @@ const SolutionTransfer: React.FC<ISolutionTransferProps> = (props) => {
               </Section>
             </>
           )}
-        </PivotItem>
-        <PivotItem headerText="Verlauf" itemIcon="History">
+        </div>
+        )}
+        {tab === 'history' && (
           <HistoryView logService={logService} listId={props.logListId} refreshToken={historyToken} />
-        </PivotItem>
-      </Pivot>
+        )}
+      </div>
 
       <Dialog
         hidden={!confirmOpen}
@@ -626,5 +649,12 @@ const SolutionTransfer: React.FC<ISolutionTransferProps> = (props) => {
     </section>
   );
 };
+
+/** Wurzel mit ÖBB-Theme – gilt nur für dieses Webpart (auch für Dialoge/Callouts), nicht für die Seite. */
+const SolutionTransfer: React.FC<ISolutionTransferProps> = (props) => (
+  <ThemeProvider theme={oebbTheme} applyTo="none" className={styles.root}>
+    <SolutionTransferApp {...props} />
+  </ThemeProvider>
+);
 
 export default SolutionTransfer;

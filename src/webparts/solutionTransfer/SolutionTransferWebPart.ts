@@ -61,16 +61,8 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
   }
 
   protected onThemeChanged(currentTheme: IReadonlyTheme | undefined): void {
-    if (!currentTheme) {
-      return;
-    }
-    this._isDarkTheme = !!currentTheme.isInverted;
-    const { semanticColors } = currentTheme;
-    if (semanticColors) {
-      this.domElement.style.setProperty('--bodyText', semanticColors.bodyText || null);
-      this.domElement.style.setProperty('--link', semanticColors.link || null);
-      this.domElement.style.setProperty('--linkHovered', semanticColors.linkHovered || null);
-    }
+    // Das Webpart verwendet bewusst das feste ÖBB-Design (oebbTheme.ts) statt des SharePoint-Seitenthemes.
+    this._isDarkTheme = !!currentTheme?.isInverted;
   }
 
   protected onPropertyPaneConfigurationStart(): void {
