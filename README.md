@@ -3,7 +3,7 @@
 Mit diesem SPFx-Webpart (React, Fluent UI) überträgst du eine **Power Platform Solution von einem Environment in ein anderes**.
 Es läuft direkt auf einer SharePoint-Seite und arbeitet immer **im Kontext des angemeldeten Benutzers**: kein Client Secret, keine eigene App-Registrierung.
 
-![Auswahl](preview/screenshots/01-auswahl.png)
+![Startseite](preview/screenshots/20-startseite.png)
 
 ## Funktionen
 
@@ -37,7 +37,7 @@ Das Webpart verwendet ein festes ÖBB-Design, unabhängig vom SharePoint-Seitent
 
 Technisch: `src/webparts/solutionTransfer/oebbTheme.ts` (Fluent-UI-Theme über `ThemeProvider`, kein globales `loadTheme`) und die SCSS-Variablen in `components/SolutionTransfer.module.scss`. Bei Farbänderungen müssen beide angepasst werden.
 
-![Ergebnis](preview/screenshots/03-ergebnis.png)
+![Ergebnis mit Checkliste](preview/screenshots/24-flow-ergebnis.png)
 
 ### Verwendete Schnittstellen
 
@@ -118,7 +118,7 @@ Nach Auswahl der Solution zeigt der Abschnitt „Prüfung“:
 
 Beim Transfer prüft das Ziel das Paket zusätzlich vorab (`StageSolution`). Fehlen dort Abhängigkeiten, startet der Import gar nicht erst, und das Protokoll listet auf, was fehlt.
 
-![Prüfung](preview/screenshots/06-pruefung-verbindungen.png)
+![Prüfung](preview/screenshots/25-solution-pruefung.png)
 
 ## Webpart-Einstellungen
 
