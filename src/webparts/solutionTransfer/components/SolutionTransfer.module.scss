@@ -1,128 +1,522 @@
-// ÖBB-Corporate-Design – feste Markenwerte (bewusst KEINE SharePoint-Theme-Tokens,
-// damit das Webpart unabhängig vom Seitentheme immer im ÖBB-Design erscheint).
-// Muss zu OEBB und OEBB_FONT_FAMILY in src/webparts/solutionTransfer/oebbTheme.ts passen.
-// SCSS-Variablen (statt CSS-Custom-Properties), weil sie auch in Dialog-/Callout-Portalen wirken.
-$oebb-red: #e2002a;
-$oebb-navy: #111b42;
-$oebb-text: #222222;
-$oebb-text-strong: #464646;
-$oebb-text-secondary: #666666;
-$oebb-surface: #f5f5f5;
-$oebb-line: #e4e4e4;
-$oebb-white: #ffffff;
-$oebb-error: #a4262c;
-$oebb-success: #247d24;
-$oebb-warning: #8a4b00;
-$oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger Next LT W06", "FrutigerNextRegular",
-  "Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, Arial, Helvetica, sans-serif;
+// Design-Tokens: alle Farben/Maße kommen als CSS-Variablen (--pplf-…) aus den Webpart-Einstellungen
+// (design/designSettings.ts → resolveDesign). Die Variablen hängen an der Klasse .pplf-scope-<Instanz>, die das
+// Webpart-Element UND seine Dialoge/Panels tragen (design/DesignScope.tsx). Fallbacks = ÖBB-Standard.
+$primary: var(--pplf-primary, #e2002a);
+$primary-hover: var(--pplf-primary-hover, #cb0026);
+$on-primary: var(--pplf-on-primary, #ffffff);
+$primary-text: var(--pplf-primary-text, #e2002a);
+$primary-soft: var(--pplf-primary-soft, #fdebee);
+$primary-tint: var(--pplf-primary-tint, #f9ccd4);
+$accent: var(--pplf-accent, #111b42);
+$accent-hover: var(--pplf-accent-hover, #0e1738);
+$on-accent: var(--pplf-on-accent, #ffffff);
+$accent-text: var(--pplf-accent-text, #111b42);
+$accent-soft: var(--pplf-accent-soft, #eef0f4);
+$accent-tint: var(--pplf-accent-tint, #cfd2db);
+$page-bg: var(--pplf-page-bg, #f3f4f6);
+$on-page: var(--pplf-on-page, #1f1f1f);
+$on-page-muted: var(--pplf-on-page-muted, #5c5c5c);
+$header-bg: var(--pplf-header-bg, #111b42);
+$on-header: var(--pplf-on-header, #ffffff);
+$on-header-muted: var(--pplf-on-header-muted, rgba(255, 255, 255, 0.82));
+$card-bg: var(--pplf-card-bg, #ffffff);
+$card-border: var(--pplf-card-border, rgba(17, 27, 66, 0.06));
+$card-shadow: var(--pplf-card-shadow, 0 1px 2px rgba(17, 27, 66, 0.06), 0 6px 20px rgba(17, 27, 66, 0.08));
+$card-shadow-hover: var(--pplf-card-shadow-hover, 0 2px 4px rgba(17, 27, 66, 0.08), 0 12px 32px rgba(17, 27, 66, 0.14));
+$radius: var(--pplf-radius, 4px);
+$radius-sm: var(--pplf-radius-sm, 4px);
+$radius-lg: var(--pplf-radius-lg, 8px);
+$pill: var(--pplf-pill, 999px);
+$gap: var(--pplf-gap, 24px);
+$pad: var(--pplf-pad, 28px);
+$font: var(--pplf-font, "Frutiger Next", "Segoe UI", Arial, sans-serif);
+$text: var(--pplf-text, #1f1f1f);
+$text-muted: var(--pplf-text-muted, #5c5c5c);
+$line: var(--pplf-line, #e3e6ec);
+$surface: var(--pplf-surface, #f6f7f9);
+$success: var(--pplf-success, #107c10);
+$success-soft: var(--pplf-success-soft, #e7f4e4);
+$warning: var(--pplf-warning, #8a4b00);
+$warning-soft: var(--pplf-warning-soft, #fff4ce);
+$error: var(--pplf-error, #a4262c);
+$error-soft: var(--pplf-error-soft, #fde7e9);
+$focus: var(--pplf-focus, #111b42);
+
+// Alte Namen (Übergang) → Tokens
+$oebb-red: $primary;
+$oebb-navy: $accent;
+$oebb-text: $text;
+$oebb-text-strong: #3a3a3a;
+$oebb-text-secondary: $text-muted;
+$oebb-surface: $surface;
+$oebb-line: $line;
+$oebb-white: $card-bg;
+$oebb-error: $error;
+$oebb-success: $success;
+$oebb-warning: $warning;
+$oebb-font: $font;
 
 .root {
-  background: $oebb-surface;
-  color: $oebb-text;
-  font-family: $oebb-font;
+  position: relative;
+  isolation: isolate;
+  background: $page-bg;
+  color: $text;
+  font-family: $font;
   font-size: 14px; // ThemeProvider mit applyTo="none" setzt keine Grundgröße
+  overflow: hidden;
+}
+
+// Hintergrundbild/-motiv der Seite (Einstellung "Hintergrundbild der Seite")
+.pageArt {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
 }
 
 .solutionTransfer {
-  color: $oebb-text;
-  font-family: $oebb-font;
-  padding: 0 0 16px 0;
+  position: relative;
+  z-index: 1;
+  color: $text;
+  font-family: $font;
+  padding: 0 0 32px 0;
 }
 
-// Kopfbereich: weißer Balken, ÖBB-Rot nur als Akzent (wie oebb.at)
-.header {
+// ---------------------------------------------------------------- Kopfbereich
+// Stil "bild"/"farbe": Fläche in Zweitfarbe + Motiv/Foto, unten eine Linie in Hauptfarbe ("Gleis").
+// Stil "hell": weiße Leiste mit Akzentlinie oben.
+.appHeader {
+  position: relative;
+  overflow: hidden;
+  background: $header-bg;
+  color: $on-header;
+  padding: 28px 32px 0 32px;
+  border-bottom: 4px solid $primary;
+
+  @media (max-width: 640px) {
+    padding: 18px 16px 0 16px;
+  }
+}
+
+.appHeaderLight {
+  background: $card-bg;
+  color: $text;
+  border-bottom: 1px solid $line;
+  box-shadow: inset 0 4px 0 $primary;
+}
+
+.appHeaderDark {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.appHeaderLarge {
+  padding-top: 52px;
+
+  .headerTitle {
+    font-size: 36px;
+
+    @media (max-width: 640px) {
+      font-size: 26px;
+    }
+  }
+
+  .headerSubtitle {
+    font-size: 16px;
+  }
+
+  .headerInner {
+    padding-bottom: 40px;
+  }
+}
+
+.appHeaderCompact {
+  padding-top: 14px;
+
+  .headerTitle {
+    font-size: 20px;
+  }
+
+  .headerSubtitle {
+    font-size: 13px;
+  }
+
+  .headerInner {
+    padding-bottom: 10px;
+  }
+}
+
+.headerArt,
+.headerShade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.headerArt {
+  z-index: 0;
+}
+
+// Eingebaute Motive links ausblenden, damit Titel und Logo frei stehen
+.headerArtMotif {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.25) 32%, #000 68%);
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.25) 32%, #000 68%);
+
+  @media (max-width: 640px) {
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.35) 60%, #000 100%);
+    mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.35) 60%, #000 100%);
+  }
+}
+
+.headerShade {
+  z-index: 1;
+}
+
+.headerInner {
+  position: relative;
+  z-index: 2;
   display: flex;
-  align-items: center;
   justify-content: space-between;
+  align-items: flex-start;
   flex-wrap: wrap;
-  gap: 8px;
-  background: $oebb-white;
-  border-bottom: 1px solid $oebb-line;
-  padding: 16px 20px;
+  gap: 12px 24px;
+  padding-bottom: 24px;
 }
 
-.brand {
+.headerBrand {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 18px;
+  min-width: 0;
+
+  @media (max-width: 640px) {
+    gap: 12px;
+  }
+}
+
+.headerLogo {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.headerDivider {
+  align-self: stretch;
+  width: 1px;
+  min-height: 34px;
+  background: currentColor;
+  opacity: 0.35;
+}
+
+.headerText {
   min-width: 0;
 }
 
-.brandMark {
+.headerGreeting {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 6px 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: inherit;
+}
+
+.greetDash {
+  display: inline-block;
+  width: 26px;
+  height: 3px;
+  border-radius: 2px;
+  background: $primary;
+}
+
+.headerTitle {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: inherit;
+
+  @media (max-width: 640px) {
+    font-size: 22px;
+  }
+}
+
+.headerSubtitle {
+  margin: 6px 0 0 0;
+  max-width: 680px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: $on-header-muted;
+
+  .appHeaderLight & {
+    color: $text-muted;
+  }
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-left: auto;
+}
+
+// Aktionen im Kopfbereich übernehmen die Kopf-Textfarbe (weiß auf dunkel, dunkel auf hell)
+.headerAction {
+  color: inherit !important;
+  border-radius: $radius-sm;
+
+  :global(.ms-Button-icon),
+  :global(.ms-Button-label) {
+    color: inherit !important;
+  }
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.14) !important;
+
+    .appHeaderLight & {
+      background: $accent-soft !important;
+    }
+  }
+
+  &:focus-visible,
+  &:global(.is-focusVisible) {
+    outline: 2px solid currentColor;
+    outline-offset: 1px;
+  }
+}
+
+.headerCount {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  background: $oebb-red;
-  color: $oebb-white;
-  font-size: 18px;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: $pill;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.14);
+
+  .appHeaderLight & {
+    background: $accent-soft;
+    color: $accent-text;
+  }
 }
 
-.title {
-  font-size: 24px;
-  font-weight: 700;
-  line-height: 1.2;
-  margin: 0;
-  color: $oebb-text;
+// Reiter unten im Kopfbereich – auf dunklem Kopf als "Karteireiter", der in die Seite übergeht
+.appHeaderWithTabs:not(.appHeaderLight) {
+  border-bottom: 0;
 }
 
-.subtitle {
-  font-size: 13px;
-  color: $oebb-text-secondary;
-  margin: 2px 0 0 0;
+.headerTabs {
+  position: relative;
+  z-index: 2;
+  margin: 0 -4px;
+
+  :global(.ms-Pivot) {
+    background: transparent;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  :global(.ms-Pivot-link) {
+    margin: 0;
+    padding: 0 18px;
+    height: 48px;
+    font-size: 15px;
+    color: $on-header-muted;
+    background: transparent;
+    border-radius: $radius-lg $radius-lg 0 0;
+
+    &:hover {
+      color: $on-header;
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    // Markierung oben am aktiven Reiter
+    &::before {
+      top: 0;
+      bottom: auto;
+      left: 0;
+      right: 0;
+      height: 3px;
+      transition: none;
+    }
+
+    &:global(.is-selected) {
+      color: $on-page;
+      font-weight: 700;
+      background: $page-bg;
+      text-shadow: none;
+
+      &::before {
+        background-color: $primary;
+        border-radius: $radius-lg $radius-lg 0 0;
+      }
+    }
+
+    @media (max-width: 640px) {
+      padding: 0 12px;
+      font-size: 14px;
+    }
+  }
+
+  :global(.ms-Pivot-icon) {
+    color: inherit;
+  }
+
+  // Heller Kopf: klassische Unterstreichung
+  .appHeaderLight & {
+    :global(.ms-Pivot-link) {
+      color: $text-muted;
+      border-radius: 0;
+
+      &:hover {
+        color: $text;
+        background: $accent-soft;
+      }
+
+      &::before {
+        top: auto;
+        bottom: 0;
+      }
+
+      &:global(.is-selected) {
+        color: $text;
+        background: transparent;
+
+        &::before {
+          background-color: $primary;
+          border-radius: 0;
+        }
+      }
+    }
+  }
 }
 
 .body {
-  padding: 0 20px;
+  padding: 0 32px;
 
   @media (max-width: 640px) {
     padding: 0 12px;
   }
 }
 
-.tabs {
-  background: $oebb-white;
-  border-bottom: 1px solid $oebb-line;
-  padding: 0 12px;
-  margin-bottom: 4px;
-}
-
-// Karten: weiß auf hellgrauem Grund, eckig, feine Linie
+// ---------------------------------------------------------------- Karten / Abschnitte
 .card {
-  border: 1px solid $oebb-line;
-  padding: 20px;
-  margin-top: 16px;
-  background: $oebb-white;
+  background: $card-bg;
+  border: 1px solid $card-border;
+  border-radius: $radius-lg;
+  box-shadow: $card-shadow;
+  padding: $pad;
+  margin-top: $gap;
+  scroll-margin-top: 16px;
 
   @media (max-width: 640px) {
-    padding: 14px;
+    padding: 18px 14px;
   }
 }
 
-.cardTitle {
-  font-size: 18px;
-  font-weight: 700;
-  margin: 0 0 16px 0;
+.cardHead {
   display: flex;
   align-items: center;
-  gap: 10px;
-  color: $oebb-text;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 20px;
 }
 
-// Schrittnummer: Navy-Quadrat (Rot bleibt CTA, Links und Auswahl vorbehalten)
+.cardHeadRight {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cardTitle {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: $text;
+
+  &:focus {
+    outline: none;
+  }
+
+  @media (max-width: 640px) {
+    font-size: 17px;
+  }
+}
+
+// Schrittnummer in Zweitfarbe (Hauptfarbe bleibt Aktionen und Markierungen vorbehalten)
 .stepNumber {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  background: $oebb-navy;
-  color: $oebb-white;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  border-radius: $radius-sm;
+  background: $accent;
+  color: $on-accent;
   font-size: 15px;
   font-weight: 700;
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: $pill;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.pillOk {
+  background: $success-soft;
+  color: $success;
+}
+
+.pillWarning {
+  background: $warning-soft;
+  color: $warning;
+}
+
+.pillError {
+  background: $error-soft;
+  color: $error;
+}
+
+.pillNeutral {
+  background: $accent-soft;
+  color: $accent-text;
+}
+
+// Verlauf
+.historyWhat {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.historyKind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  border-radius: $radius-sm;
+  background: $primary-soft;
+  color: $primary-text;
+  font-size: 15px;
 }
 
 .columns {
@@ -139,12 +533,14 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
   max-height: 420px;
   overflow-y: auto;
   position: relative;
-  border: 1px solid $oebb-line;
+  border: 1px solid $line;
+  border-radius: $radius;
 }
 
 // Rahmen für Tabellen ohne Höhenbegrenzung (Verlauf)
 .tableFrame {
-  border: 1px solid $oebb-line;
+  border: 1px solid $line;
+  border-radius: $radius;
   overflow-x: auto;
 }
 
@@ -236,28 +632,42 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
   color: $oebb-text-strong;
 }
 
+// Ablauf als Zeitleiste
 .steps {
   list-style: none;
   padding: 0;
   margin: 0;
 
   li {
+    position: relative;
     display: flex;
-    gap: 10px;
+    gap: 12px;
     align-items: flex-start;
-    padding: 8px 0;
-    border-bottom: 1px solid $oebb-line;
+    padding: 8px 0 12px 0;
 
-    &:last-child {
-      border-bottom: none;
+    // Verbindungslinie zur nächsten Station
+    &:not(:last-child)::after {
+      content: "";
+      position: absolute;
+      left: 10px;
+      top: 32px;
+      bottom: -4px;
+      width: 2px;
+      background: $line;
     }
   }
 }
 
 .stepIcon {
-  width: 20px;
-  min-width: 20px;
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  justify-content: center;
+  width: 22px;
+  min-width: 22px;
   padding-top: 2px;
+  font-size: 18px;
+  background: $card-bg;
 }
 
 .done { color: $oebb-success; }
@@ -270,9 +680,10 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
   font-size: 12px;
   max-height: 260px;
   overflow-y: auto;
-  background: $oebb-surface;
-  border-left: 4px solid $oebb-line;
-  padding: 8px 12px;
+  background: $surface;
+  border-radius: $radius;
+  border: 1px solid $line;
+  padding: 10px 14px;
   margin-top: 8px;
 
   div {
@@ -281,11 +692,16 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
   }
 }
 
-// Prüfung: Rechte-Ampel je Environment
+.logToggle {
+  margin-top: 4px;
+}
+
+// Prüfung: Rechte je Umgebung
 .accessBox {
-  border: 1px solid $oebb-line;
-  padding: 12px 14px;
-  background: $oebb-white;
+  border: 1px solid $line;
+  border-radius: $radius;
+  padding: 14px 16px;
+  background: $card-bg;
   min-width: 0;
 }
 
@@ -303,18 +719,27 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
 }
 
 // Inhalt der Solution als Kacheln
+// Inhalt als Kacheln
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .chip {
-  display: inline-block;
-  border: 1px solid $oebb-line;
-  background: $oebb-surface;
-  padding: 4px 10px;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  border: 1px solid $line;
+  border-radius: $radius-sm;
+  background: $surface;
+  padding: 6px 12px;
   font-size: 13px;
+
+  strong {
+    font-size: 16px;
+    color: $accent-text;
+  }
 }
 
 .helpList {
@@ -352,124 +777,1030 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
   font-weight: 700;
 }
 
-// Startseite: "Was möchtest du übertragen?"
+// ---------------------------------------------------------------- Startseite
 .startPage {
-  margin-top: 16px;
-  background: $oebb-white;
-  border: 1px solid $oebb-line;
-  padding: 24px;
+  margin-top: $gap;
+}
+
+.startIntro {
+  margin: 8px 0 22px 0;
+}
+
+.startTitle {
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  margin: 0 0 8px 0;
+  color: $on-page;
+
+  @media (max-width: 640px) {
+    font-size: 24px;
+  }
+}
+
+.startText {
+  margin: 0;
+  max-width: 760px;
+  font-size: 15px;
+  line-height: 1.55;
+  color: $on-page-muted;
+}
+
+.tiles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+
+  > li {
+    display: flex;
+  }
+
+  @media (max-width: 1100px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @media (max-width: 560px) {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+}
+
+.tile {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 236px;
+  padding: 24px 22px 18px 22px;
+  text-align: left;
+  font-family: inherit;
+  color: $text;
+  background: $card-bg;
+  border: 1px solid $card-border;
+  border-bottom: 4px solid transparent;
+  border-radius: $radius-lg;
+  box-shadow: $card-shadow;
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+
+  &:hover,
+  &:focus-visible {
+    transform: translateY(-3px);
+    box-shadow: $card-shadow-hover;
+    border-bottom-color: $primary;
+
+    .tileIcon {
+      background: $primary;
+      color: $on-primary;
+    }
+  }
+
+  &:focus-visible {
+    outline: 3px solid $focus;
+    outline-offset: 3px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+
+    &:hover,
+    &:focus-visible {
+      transform: none;
+    }
+  }
+
+  @media (max-width: 560px) {
+    min-height: 0;
+  }
+}
+
+// Großes, blasses Symbol als Wasserzeichen oben rechts
+.tileWatermark {
+  position: absolute;
+  top: -10px;
+  right: -12px;
+  font-size: 104px;
+  line-height: 1;
+  color: $primary;
+  opacity: 0.07;
+  pointer-events: none;
+}
+
+.tileIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 8px;
+  border-radius: $radius;
+  background: $primary-soft;
+  color: $primary-text;
+  font-size: 24px;
+  transition: background 0.18s ease, color 0.18s ease;
+}
+
+.tileTitle {
+  font-size: 19px;
+  font-weight: 700;
+}
+
+.tileText {
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.tileHint {
+  font-size: 13px;
+  line-height: 1.45;
+  color: $text-muted;
+}
+
+.tileGo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid $line;
+  font-size: 14px;
+  font-weight: 700;
+  color: $primary-text;
+}
+
+// "So läuft ein Transfer ab" – Stationen auf einem Gleis
+.howTo {
+  display: grid;
+  grid-template-columns: minmax(180px, 260px) 1fr;
+  align-items: center;
+  gap: 20px 32px;
+  margin-top: $gap;
+  padding: 22px $pad;
+  background: $card-bg;
+  border: 1px solid $card-border;
+  border-radius: $radius-lg;
+  box-shadow: $card-shadow;
+
+  @media (max-width: 800px) {
+    grid-template-columns: 1fr;
+  }
+}
+
+.howToLabel {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.howToSub {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: $text-muted;
+}
+
+.howToList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+
+  > li {
+    position: relative;
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 0 6px;
+    text-align: center;
+    font-size: 14px;
+
+    // Gleis zwischen den Stationen
+    &:not(:first-child)::before {
+      content: "";
+      position: absolute;
+      top: 21px;
+      left: calc(-50% + 26px);
+      right: calc(50% + 26px);
+      height: 6px;
+      border-top: 2px solid $accent-tint;
+      border-bottom: 2px solid $accent-tint;
+      background: repeating-linear-gradient(90deg, transparent 0, transparent 6px, $accent-tint 6px, $accent-tint 8px);
+    }
+
+    &:last-child .howToIcon {
+      background: $primary;
+      border-color: $primary;
+      color: $on-primary;
+    }
+  }
+
+  @media (max-width: 560px) {
+    flex-direction: column;
+    gap: 14px;
+
+    > li {
+      flex-direction: row;
+      text-align: left;
+      align-items: flex-start;
+
+      &:not(:first-child)::before {
+        display: none;
+      }
+    }
+  }
+}
+
+.howToIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  border-radius: 50%;
+  border: 2px solid $accent-tint;
+  background: $card-bg;
+  color: $accent-text;
+  font-size: 18px;
+}
+
+.howToText {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: $text-muted;
+}
+
+// ---------------------------------------------------------------- Transfer-Kopf (Route + Gleis)
+.journey {
+  margin-top: $gap;
+  padding: 18px $pad 20px $pad;
+  background: $card-bg;
+  border: 1px solid $card-border;
+  border-radius: $radius-lg;
+  box-shadow: $card-shadow;
+
+  @media (max-width: 640px) {
+    padding: 14px;
+  }
+}
+
+.journeyTop {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.backButton {
+  margin-left: -8px;
+}
+
+.kindChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: $pill;
+  background: $accent;
+  color: $on-accent;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.journeyObject {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(90px, 220px) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px 20px;
+  margin-top: 14px;
+  padding: 14px 18px;
+  border-radius: $radius;
+  background: $surface;
+
+  @media (max-width: 640px) {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+}
+
+.routeStop {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+
+  &:last-child {
+    text-align: right;
+    align-items: flex-end;
+
+    @media (max-width: 640px) {
+      text-align: left;
+      align-items: flex-start;
+    }
+  }
+}
+
+.routeRole {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: $text-muted;
+}
+
+.routeName {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 16px;
+  font-weight: 700;
+  word-break: break-word;
+}
+
+.routeEmpty {
+  font-size: 14px;
+  font-style: italic;
+  color: $text-muted;
+}
+
+.skuBadge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: $pill;
+  background: $accent-soft;
+  color: $accent-text;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.skuProd {
+  background: $primary-soft;
+  color: $primary-text;
+}
+
+.routeTrack {
+  position: relative;
+  height: 32px;
+
+  @media (max-width: 640px) {
+    height: 24px;
+    width: 120px;
+  }
+}
+
+.routeLine {
+  position: absolute;
+  left: 0;
+  right: 8px;
+  top: 50%;
+  height: 6px;
+  margin-top: -3px;
+  border-top: 2px solid $accent-tint;
+  border-bottom: 2px solid $accent-tint;
+  background: repeating-linear-gradient(90deg, transparent 0, transparent 6px, $accent-tint 6px, $accent-tint 8px);
+}
+
+.routeTrain {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 32px;
+  height: 32px;
+  margin: -16px 0 0 -16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: $primary;
+  color: $on-primary;
+  font-size: 15px;
+  box-shadow: 0 0 0 4px $surface;
+
+  @media (max-width: 640px) {
+    width: 24px;
+    height: 24px;
+    margin: -12px 0 0 -12px;
+    font-size: 12px;
+  }
+}
+
+.routeArrow {
+  position: absolute;
+  right: -6px;
+  top: 50%;
+  margin-top: -9px;
+  font-size: 18px;
+  line-height: 1;
+  color: $primary-text;
+}
+
+// Fortschritt als Gleis mit Stationen
+.track {
+  margin-top: 18px;
+}
+
+.trackList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+}
+
+.station {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+
+  &:not(:first-child)::before {
+    content: "";
+    position: absolute;
+    top: 15px;
+    left: calc(-50% + 20px);
+    right: calc(50% + 20px);
+    height: 3px;
+    border-radius: 2px;
+    background: $line;
+  }
+}
+
+.stationButton {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0 4px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font-family: inherit;
+  color: $text;
+
+  &:focus-visible {
+    outline: 2px solid $focus;
+    outline-offset: 2px;
+    border-radius: $radius-sm;
+  }
+}
+
+.stationDot {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 2px solid $line;
+  background: $card-bg;
+  color: $text-muted;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.stationLabel {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  overflow-wrap: anywhere;
+
+  @media (max-width: 520px) {
+    font-size: 11px;
+  }
+}
+
+.stationNote {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: $text-muted;
+}
+
+.stationDone {
+  &::before {
+    background: $accent !important;
+  }
+
+  .stationDot {
+    background: $accent;
+    border-color: $accent;
+    color: $on-accent;
+  }
+}
+
+.stationWarning {
+  &::before {
+    background: $accent !important;
+  }
+
+  .stationDot {
+    background: $warning-soft;
+    border-color: $warning;
+    color: $warning;
+  }
+}
+
+.stationError {
+  &::before {
+    background: $accent !important;
+  }
+
+  .stationDot {
+    background: $error;
+    border-color: $error;
+    color: #ffffff;
+  }
+}
+
+.stationTodo {
+  .stationDot {
+    border-style: dashed;
+  }
+}
+
+.stationCurrent {
+  .stationDot {
+    border-color: $primary;
+    background: $primary-soft;
+    color: $primary-text;
+    box-shadow: 0 0 0 4px $primary-soft;
+  }
+
+  .stationLabel {
+    font-weight: 700;
+  }
+}
+
+// ---------------------------------------------------------------- Prüfung: Übersicht
+.checkGrid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+
+  > li {
+    display: flex;
+  }
+
+  @media (max-width: 1000px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @media (max-width: 480px) {
+    grid-template-columns: 1fr;
+  }
+}
+
+.checkTile {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "icon body" "state state";
+  align-items: center;
+  gap: 10px 12px;
+  width: 100%;
+  padding: 14px 16px;
+  text-align: left;
+  font-family: inherit;
+  color: $text;
+  background: $card-bg;
+  border: 1px solid $line;
+  border-top: 4px solid $line;
+  border-radius: $radius;
+  cursor: pointer;
+  transition: box-shadow 0.15s ease;
+
+  &:hover {
+    box-shadow: $card-shadow-hover;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $focus;
+    outline-offset: 2px;
+  }
+}
+
+.checkTileIcon {
+  grid-area: icon;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: $radius-sm;
+  background: $surface;
+  color: $accent-text;
+  font-size: 18px;
+}
+
+.checkTileBody {
+  grid-area: body;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.checkTileLabel {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: $text-muted;
+}
+
+.checkTileValue {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.checkTileState {
+  grid-area: state;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.checkOk {
+  border-top-color: $success;
+
+  .checkTileState { color: $success; }
+}
+
+.checkWarning {
+  border-top-color: #c67a00;
+
+  .checkTileState { color: $warning; }
+}
+
+.checkError {
+  border-top-color: $error;
+
+  .checkTileState { color: $error; }
+}
+
+.checkPending {
+  border-top-color: $accent-tint;
+
+  .checkTileState { color: $text-muted; }
+}
+
+.checkIdle {
+  .checkTileState { color: $text-muted; }
+}
+
+// ---------------------------------------------------------------- Ausführen: "Bereit"-Tafel
+.readyPanel {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px 24px;
+  border-radius: $radius;
+  background: $header-bg;
+  color: $on-header;
 
   @media (max-width: 640px) {
     padding: 16px;
   }
 }
 
-.startTitle {
-  font-size: 22px;
-  font-weight: 700;
-  margin: 0 0 6px 0;
-  color: $oebb-text;
+.readyArt {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.7;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.3) 40%, #000 80%);
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.3) 40%, #000 80%);
 }
 
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
+.readyHead {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
 
-  @media (max-width: 1000px) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+.readyIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  border-radius: 50%;
+  font-size: 18px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.readyIconOk {
+  background: $success;
+  color: #ffffff;
+}
+
+.readyIconWarn {
+  background: #f2c94c;
+  color: #3d2b00;
+}
+
+.readyTitle {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+}
+
+.readyText {
+  margin: 4px 0 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: $on-header-muted;
+}
+
+.readyActions {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+
+  a,
+  :global(.ms-Link) {
+    color: $on-header !important;
   }
+}
+
+.readyLight {
+  background: $surface;
+  color: $text;
+
+  .readyText {
+    color: $text-muted;
+  }
+
+  .readyActions a,
+  .readyActions :global(.ms-Link) {
+    color: $primary-text !important;
+  }
+}
+
+// Zweitknopf auf dunkler Tafel: transparent mit hellem Rahmen
+.ghostButton {
+  background: transparent !important;
+  color: inherit !important;
+  border-color: currentColor !important;
+
+  :global(.ms-Button-icon) {
+    color: inherit !important;
+  }
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.12) !important;
+  }
+
+  &:global(.is-disabled) {
+    opacity: 0.55;
+  }
+}
+
+.prepareBox {
+  border-left: 4px solid $accent;
+  border-radius: $radius-sm;
+  background: $surface;
+  padding: 14px 16px;
+}
+
+.nextSteps {
+  border: 1px solid $line;
+  border-left: 4px solid $success;
+  border-radius: $radius;
+  background: $card-bg;
+  padding: 16px 18px;
+  box-shadow: $card-shadow;
+}
+
+.nextStepsHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.nextStepsIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: $success-soft;
+  color: $success;
+  font-size: 14px;
+}
+
+.nextStepsList {
+  list-style: none;
+  counter-reset: nxt;
+  margin: 0;
+  padding: 0;
+
+  li {
+    counter-increment: nxt;
+    position: relative;
+    padding: 8px 0 8px 36px;
+    border-top: 1px solid $line;
+    line-height: 1.45;
+
+    &:first-child {
+      border-top: 0;
+    }
+
+    &::before {
+      content: counter(nxt);
+      position: absolute;
+      left: 0;
+      top: 7px;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: $accent-soft;
+      color: $accent-text;
+      font-size: 12px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Optionen als Karten
+.optionGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.optionGroupLabel {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.optionCards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 
   @media (max-width: 520px) {
     grid-template-columns: 1fr;
   }
 }
 
-.tile {
+.optionCard {
   position: relative;
   display: flex;
-  flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
-  text-align: left;
-  padding: 20px 18px 18px 18px;
-  min-height: 170px;
-  background: $oebb-white;
-  border: 1px solid $oebb-line;
-  border-top: 4px solid $oebb-navy;
+  gap: 12px;
+  padding: 14px 14px 14px 44px;
+  border: 1px solid $line;
+  border-radius: $radius;
+  background: $card-bg;
   cursor: pointer;
-  font-family: inherit;
-  color: $oebb-text;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 
-  &:hover, &:focus-visible {
-    border-color: $oebb-red;
-    border-top-color: $oebb-red;
-    box-shadow: 0 4px 14px rgba(17, 27, 66, 0.12);
-    transform: translateY(-2px);
+  &:hover {
+    border-color: $accent-tint;
   }
 
-  &:focus-visible {
-    outline: 2px solid $oebb-navy;
+  // Fokus der (unsichtbar gestalteten) Radio-Taste an der Karte zeigen
+  &:focus-within {
+    outline: 2px solid $focus;
     outline-offset: 2px;
   }
 }
 
-.tileIcon {
-  font-size: 30px;
-  color: $oebb-red;
-  line-height: 1;
-  margin-bottom: 4px;
-}
-
-.tileTitle {
-  font-size: 18px;
-  font-weight: 700;
-}
-
-.tileText {
-  font-size: 14px;
-}
-
-.tileHint {
-  font-size: 12px;
-  color: $oebb-text-secondary;
-}
-
-.tileGo {
+.optionRadio {
   position: absolute;
-  right: 14px;
-  bottom: 14px;
-  color: $oebb-red;
-  font-size: 14px;
+  left: 14px;
+  top: 16px;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--pplf-primary, #e2002a);
+  cursor: inherit;
 }
 
-.kindBar {
+.optionSelected {
+  border: 2px solid $primary;
+  padding: 13px 13px 13px 43px;
+  background: $primary-soft;
+
+  .optionRadio {
+    left: 13px;
+    top: 15px;
+  }
+
+  .optionIcon {
+    background: $primary;
+    color: $on-primary;
+  }
+}
+
+.optionDisabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.optionIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  border-radius: $radius-sm;
+  background: $surface;
+  color: $accent-text;
+  font-size: 15px;
+}
+
+.optionBody {
   display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.optionTitle {
+  display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.kindChip {
-  display: inline-block;
-  background: $oebb-navy;
-  color: $oebb-white;
-  font-size: 13px;
+  gap: 6px;
   font-weight: 700;
-  padding: 4px 10px;
 }
 
-.prepareBox {
-  border-left: 4px solid $oebb-navy;
-  background: $oebb-surface;
-  padding: 12px 14px;
+.optionBadge {
+  padding: 1px 8px;
+  border-radius: $pill;
+  background: $success-soft;
+  color: $success;
+  font-size: 11px;
+  font-weight: 700;
 }
 
-.nextSteps {
-  border: 1px solid $oebb-line;
-  border-left: 4px solid $oebb-success;
-  background: $oebb-white;
-  padding: 12px 14px;
+.optionText {
+  font-size: 13px;
+  line-height: 1.4;
+  color: $text-muted;
+}
+
+// Verbindungen: Connector mit Erkennungsfarbe
+.connName {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.connAvatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  border-radius: $radius-sm;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
 }

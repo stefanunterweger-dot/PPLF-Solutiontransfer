@@ -16,8 +16,11 @@ import SolutionTransfer from './components/SolutionTransfer';
 import { ISolutionTransferProps } from './components/ISolutionTransferProps';
 import { PowerPlatformService } from './services/PowerPlatformService';
 import { LogService } from './services/LogService';
+import { AssetService } from './services/AssetService';
+import { applyDesignChange, buildDesignPage } from './propertyPane/designPage';
+import type { IDesignSettings } from './design/designSettings';
 
-export interface ISolutionTransferWebPartProps {
+export interface ISolutionTransferWebPartProps extends IDesignSettings {
   title: string;
   logListId: string;
   helpUrl: string;
@@ -31,6 +34,8 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
   private _root: Root | undefined;
   private _powerPlatform!: PowerPlatformService;
   private _logService!: LogService;
+  private _assets!: AssetService;
+  private _firstName: string | undefined;
   private _listOptions: IPropertyPaneDropdownOption[] = [];
   private _listsLoading: boolean = false;
 
@@ -38,6 +43,10 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
     await super.onInit();
     this._powerPlatform = new PowerPlatformService(this.context.aadHttpClientFactory);
     this._logService = new LogService(this.context.spHttpClient, this.context.pageContext.web.absoluteUrl);
+    this._assets = new AssetService(this.context.spHttpClient, this.context.pageContext.web.absoluteUrl);
+    // Vorname für die Begrüßung aus dem Benutzerprofil (blockiert den Start nicht)
+    this._assets.getMyFirstName(this.context.pageContext.user.displayName)
+      .then(name => { if (name) { this._firstName = name; this.render(); } }, () => undefined);
   }
 
   public render(): void {
@@ -52,7 +61,10 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
       userDisplayName: this.context.pageContext.user.displayName,
       aadHttpClientFactory: this.context.aadHttpClientFactory,
       powerPlatform: this._powerPlatform,
-      logService: this._logService
+      logService: this._logService,
+      design: this._designSettings(),
+      firstName: this._firstName,
+      instanceId: this.instanceId
     });
 
     if (!this._root) {
@@ -80,6 +92,30 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
         this._listsLoading = false;
         this.context.propertyPane.refresh();
       }, () => undefined);
+  }
+
+  /** Nur die Design-Eigenschaften (für die Komponente) */
+  private _designSettings(): IDesignSettings {
+    const p = this.properties;
+    return {
+      designPreset: p.designPreset, primaryColor: p.primaryColor, accentColor: p.accentColor, pageColor: p.pageColor,
+      pageImage: p.pageImage, headerStyle: p.headerStyle, headerImage: p.headerImage, headerShade: p.headerShade,
+      headerSize: p.headerSize, logoMode: p.logoMode, logoUrl: p.logoUrl, subtitle: p.subtitle, greeting: p.greeting, welcomeTitle: p.welcomeTitle,
+      welcomeText: p.welcomeText, cornerRadius: p.cornerRadius, cardStyle: p.cardStyle, density: p.density,
+      fontFamily: p.fontFamily, showStepper: p.showStepper
+    };
+  }
+
+  /**
+   * Design-Vorlage gewählt → zugehörige Werte setzen. Wird eine Vorlagen-Eigenschaft einzeln geändert,
+   * steht die Vorlage danach auf "Eigenes Design".
+   */
+  protected onPropertyPaneFieldChanged(propertyPath: string, oldValue: unknown, newValue: unknown): void {
+    super.onPropertyPaneFieldChanged(propertyPath, oldValue, newValue);
+    if (applyDesignChange(this.properties, propertyPath, oldValue, newValue)) {
+      this.context.propertyPane.refresh();
+      this.render();
+    }
   }
 
   protected onDispose(): void {
@@ -131,7 +167,10 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
               ]
             }
           ]
-        }
+        },
+        buildDesignPage(this.properties, {
+          upload: (file: File, purpose: string) => this._assets.uploadImage(file, purpose)
+        })
       ]
     };
   }

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Link, Panel, PanelType, Stack, Text } from '@fluentui/react';
 import styles from './SolutionTransfer.module.scss';
+import { useLayerProps } from '../design/DesignScope';
 
 export interface IRightsHelpPanelProps {
   isOpen: boolean;
@@ -9,9 +10,12 @@ export interface IRightsHelpPanelProps {
 }
 
 /** Erklärt Endbenutzern, welche Rollen sie in Quelle und Ziel brauchen. */
-export const RightsHelpPanel: React.FC<IRightsHelpPanelProps> = ({ isOpen, helpUrl, onDismiss }) => (
+export const RightsHelpPanel: React.FC<IRightsHelpPanelProps> = ({ isOpen, helpUrl, onDismiss }) => {
+  const layerProps = useLayerProps();
+  return (
   <Panel
     isOpen={isOpen}
+    layerProps={layerProps}
     onDismiss={onDismiss}
     type={PanelType.medium}
     headerText="Welche Rechte brauche ich?"
@@ -79,3 +83,4 @@ export const RightsHelpPanel: React.FC<IRightsHelpPanelProps> = ({ isOpen, helpU
     </Stack>
   </Panel>
 );
+};

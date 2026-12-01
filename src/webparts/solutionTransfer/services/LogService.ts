@@ -17,6 +17,11 @@ export const LOG_FIELDS = {
 
 const KIND_TEXT: Record<string, string> = { solution: 'Solution', flow: 'Flow', app: 'App', agent: 'Agent' };
 
+function kindFromText(text: string | undefined): 'solution' | 'flow' | 'app' | 'agent' | undefined {
+  const t = (text || '').toLowerCase();
+  return t === 'flow' ? 'flow' : t === 'app' ? 'app' : t === 'agent' ? 'agent' : t === 'solution' ? 'solution' : undefined;
+}
+
 export interface ILogEntry {
   /** solution | flow | app | agent */
   kind?: string;
@@ -81,10 +86,15 @@ export class LogService {
 
   public async getHistory(listId: string, top: number = 100): Promise<IHistoryEntry[]> {
     const f = LOG_FIELDS;
-    const select = ['Id', 'Title', 'Created', 'Author/Title', f.solutionName, f.version, f.sourceEnv, f.targetEnv,
-      f.managed, f.status, f.message, f.duration].join(',');
-    const url = `${this._webUrl}/_api/web/lists(guid'${listId}')/items?$select=${select}&$expand=Author&$orderby=Id desc&$top=${top}`;
-    const response = await this._spHttp.get(url, SPHttpClient.configurations.v1, { headers: { Accept: NOMETA } });
+    const base = ['Id', 'Title', 'Created', 'Author/Title', f.solutionName, f.version, f.sourceEnv, f.targetEnv,
+      f.managed, f.status, f.message, f.duration];
+    const url = (fields: string[]): string =>
+      `${this._webUrl}/_api/web/lists(guid'${listId}')/items?$select=${fields.join(',')}&$expand=Author&$orderby=Id desc&$top=${top}`;
+    let response = await this._spHttp.get(url([...base, f.kind]), SPHttpClient.configurations.v1, { headers: { Accept: NOMETA } });
+    if (!response.ok && response.status === 400) {
+      // Ältere Protokoll-Listen ohne Spalte "Typ"
+      response = await this._spHttp.get(url(base), SPHttpClient.configurations.v1, { headers: { Accept: NOMETA } });
+    }
     if (!response.ok) {
       throw await toApiError(response);
     }
@@ -101,7 +111,8 @@ export class LogService {
       message: (i[f.message] as string) || '',
       durationSec: (i[f.duration] as number) || 0,
       created: i.Created as string,
-      author: ((i.Author as { Title?: string }) || {}).Title || ''
+      author: ((i.Author as { Title?: string }) || {}).Title || '',
+      kind: kindFromText(i[f.kind] as string | undefined)
     }));
   }
 }

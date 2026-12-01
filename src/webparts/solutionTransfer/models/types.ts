@@ -112,6 +112,8 @@ export interface IHistoryEntry {
   durationSec: number;
   created: string;
   author: string;
+  /** Art des Transfers (Spalte "Typ"; fehlt bei älteren Einträgen → Solution) */
+  kind?: TransferKind;
 }
 
 /** Ergebnis der Rechteprüfung in einem Environment. */

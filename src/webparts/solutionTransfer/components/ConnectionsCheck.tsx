@@ -59,6 +59,28 @@ export function buildConnectorGroups(
   return groups.sort((a, b) => a.label.localeCompare(b.label, 'de'));
 }
 
+/** Erkennungsfarbe je Connector (angelehnt an die Produktfarben), sonst neutral */
+const CONNECTOR_COLORS: Record<string, string> = {
+  shared_teams: '#5B5FC7',
+  shared_office365: '#0F6CBD',
+  shared_office365users: '#0F6CBD',
+  shared_outlook: '#0F6CBD',
+  shared_sharepointonline: '#038387',
+  shared_onedriveforbusiness: '#0364B8',
+  shared_commondataserviceforapps: '#6B2C91',
+  shared_sql: '#B4009E',
+  shared_excelonlinebusiness: '#107C41',
+  shared_approvals: '#0F6CBD',
+  shared_planner: '#31752F',
+  shared_azureblob: '#0078D4'
+};
+
+export function connectorAvatar(apiName: string, label: string): { letter: string; color: string } {
+  const color = CONNECTOR_COLORS[apiName.toLowerCase()] || '#4F5666';
+  const clean = label.replace(/^(Microsoft|Office 365)\s+/i, '');
+  return { letter: (clean.charAt(0) || '?').toUpperCase(), color };
+}
+
 const STATUS_ICON: Record<GroupStatus, { icon: string; className: string; label: string }> = {
   ok: { icon: 'CompletedSolid', className: styles.done, label: 'in Ordnung' },
   assign: { icon: 'WarningSolid', className: styles.warning, label: 'zuordnen' },
@@ -124,10 +146,17 @@ export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
             return (
               <tr key={g.apiName}>
                 <td>
-                  <Text block><strong>{g.label}</strong></Text>
-                  <Text variant="small" className={styles.muted} block>
-                    {g.refs.map(r => r.displayName).join(', ')}
-                  </Text>
+                  <div className={styles.connName}>
+                    <span className={styles.connAvatar} style={{ background: connectorAvatar(g.apiName, g.label).color }} aria-hidden="true">
+                      {connectorAvatar(g.apiName, g.label).letter}
+                    </span>
+                    <span>
+                      <Text block><strong>{g.label}</strong></Text>
+                      <Text variant="small" className={styles.muted} block>
+                        {g.refs.map(r => r.displayName).join(', ')}
+                      </Text>
+                    </span>
+                  </div>
                 </td>
                 <td data-label="Status im Ziel">
                   <Text block>

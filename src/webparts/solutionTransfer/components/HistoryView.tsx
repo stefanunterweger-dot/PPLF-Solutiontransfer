@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
   DetailsList, DetailsListLayoutMode, IColumn, Icon, MessageBar, MessageBarType, SearchBox, SelectionMode, Spinner,
-  Stack, Text, TooltipHost, IconButton
+  Stack, Text, IconButton
 } from '@fluentui/react';
 import { IHistoryEntry } from '../models/types';
 import { LogService } from '../services/LogService';
@@ -14,32 +14,51 @@ export interface IHistoryViewProps {
   refreshToken: number;
 }
 
+const KIND_META: Record<string, { icon: string; label: string }> = {
+  solution: { icon: 'Package', label: 'Solution' },
+  flow: { icon: 'Flow', label: 'Cloud-Flow' },
+  app: { icon: 'AppIconDefault', label: 'Canvas-App' },
+  agent: { icon: 'Robot', label: 'Agent' }
+};
+
+function statusClass(status: string): string {
+  return status === 'Fehlgeschlagen' ? styles.pillError : status === 'Nur Export' ? styles.pillNeutral : styles.pillOk;
+}
+
 const columns: IColumn[] = [
   {
-    key: 'status', name: 'Status', isIconOnly: true, minWidth: 20, maxWidth: 20,
+    key: 'status', name: 'Status', minWidth: 118, maxWidth: 130,
     onRender: (e: IHistoryEntry) => (
-      <TooltipHost content={e.status} setAriaDescribedBy={false}>
+      <span className={`${styles.statusPill} ${statusClass(e.status)}`}>
         <Icon
           iconName={e.status === 'Fehlgeschlagen' ? 'StatusErrorFull' : e.status === 'Nur Export' ? 'Download' : 'CompletedSolid'}
-          ariaLabel={e.status || 'Status unbekannt'}
-          className={e.status === 'Fehlgeschlagen' ? styles.error : styles.done}
+          aria-hidden="true"
         />
-      </TooltipHost>
+        {e.status || 'unbekannt'}
+      </span>
     )
   },
   { key: 'created', name: 'Zeitpunkt', minWidth: 110, maxWidth: 130, onRender: (e: IHistoryEntry) => formatDate(e.created) },
   {
-    key: 'solution', name: 'Solution', minWidth: 150, maxWidth: 260, isResizable: true,
-    onRender: (e: IHistoryEntry) => (
-      <Stack>
-        <Text>{e.title}</Text>
-        <Text variant="small" className={styles.muted}>{e.solutionName} · {e.version}{e.managed ? ' · verwaltet' : ''}</Text>
-      </Stack>
-    )
+    key: 'what', name: 'Was', minWidth: 190, maxWidth: 300, isResizable: true,
+    onRender: (e: IHistoryEntry) => {
+      const k = KIND_META[e.kind || 'solution'];
+      return (
+        <div className={styles.historyWhat}>
+          <span className={styles.historyKind} aria-hidden="true"><Icon iconName={k.icon} /></span>
+          <Stack>
+            <Text>{e.title}</Text>
+            <Text variant="small" className={styles.muted}>
+              {k.label}{e.kind && e.kind !== 'solution' ? '' : ` · ${e.solutionName}`} · {e.version}{e.managed ? ' · verwaltet' : ''}
+            </Text>
+          </Stack>
+        </div>
+      );
+    }
   },
   {
-    key: 'route', name: 'Quelle → Ziel', minWidth: 180, maxWidth: 320, isResizable: true,
-    onRender: (e: IHistoryEntry) => <Text>{e.sourceEnv} → {e.targetEnv}</Text>
+    key: 'route', name: 'Von → Nach', minWidth: 180, maxWidth: 320, isResizable: true,
+    onRender: (e: IHistoryEntry) => <Text>{e.sourceEnv} <span className={styles.muted}>→</span> {e.targetEnv}</Text>
   },
   { key: 'author', name: 'Ausgeführt von', fieldName: 'author', minWidth: 110, maxWidth: 180, isResizable: true },
   { key: 'duration', name: 'Dauer', minWidth: 60, maxWidth: 80, onRender: (e: IHistoryEntry) => formatDuration(e.durationSec) },
@@ -84,7 +103,7 @@ export const HistoryView: React.FC<IHistoryViewProps> = ({ logService, listId, r
 
   const f = search.trim().toLowerCase();
   const filtered = !f ? items : items.filter(i =>
-    `${i.title} ${i.solutionName} ${i.sourceEnv} ${i.targetEnv} ${i.author} ${i.status}`.toLowerCase().indexOf(f) >= 0);
+    `${i.title} ${i.solutionName} ${i.sourceEnv} ${i.targetEnv} ${i.author} ${i.status} ${KIND_META[i.kind || 'solution'].label}`.toLowerCase().indexOf(f) >= 0);
 
   return (
     <div className={styles.card}>

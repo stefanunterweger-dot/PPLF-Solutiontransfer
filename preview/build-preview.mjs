@@ -10,6 +10,7 @@ const plugin = {
   name: 'spfx-preview',
   setup(build) {
     build.onResolve({ filter: /^@microsoft\/sp-http$/ }, () => ({ path: resolve(here, 'mock/sp-http.ts') }));
+    build.onResolve({ filter: /^@microsoft\/sp-property-pane$/ }, () => ({ path: resolve(here, 'mock/sp-property-pane.ts') }));
     build.onResolve({ filter: /(^|\/)(DataverseService|PowerPlatformService|LogService)$/ }, a => {
       const name = a.path.split('/').pop();
       return { path: resolve(here, 'mock', mocks[name]) };

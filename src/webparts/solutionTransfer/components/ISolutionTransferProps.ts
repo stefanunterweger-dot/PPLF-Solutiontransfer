@@ -1,3 +1,4 @@
+import type { IDesignSettings } from '../design/designSettings';
 import { AadHttpClientFactory } from '@microsoft/sp-http';
 import { PowerPlatformService } from '../services/PowerPlatformService';
 import { LogService } from '../services/LogService';
@@ -16,4 +17,10 @@ export interface ISolutionTransferProps {
   aadHttpClientFactory: AadHttpClientFactory;
   powerPlatform: PowerPlatformService;
   logService: LogService;
+  /** Design aus den Webpart-Einstellungen (Seite "Design"); fehlt → ÖBB-Standard */
+  design?: IDesignSettings;
+  /** Vorname für die Begrüßung (aus dem SharePoint-Benutzerprofil) */
+  firstName?: string;
+  /** Eindeutige Webpart-Instanz (für CSS-Variablen in Dialogen/Panels) */
+  instanceId?: string;
 }

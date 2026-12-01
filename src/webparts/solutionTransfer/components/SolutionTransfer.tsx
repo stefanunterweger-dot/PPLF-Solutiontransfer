@@ -1,10 +1,12 @@
 import * as React from 'react';
 import {
-  ActionButton, Checkbox, ChoiceGroup, DefaultButton, Dialog, DialogFooter, DialogType, Icon, Link, MessageBar, MessageBarType, Pivot,
-  PivotItem, PrimaryButton, Spinner, SpinnerSize, Stack, Text, TextField, TooltipHost, IconButton
+  Checkbox, DefaultButton, Dialog, DialogFooter, DialogType, Icon, Link, MessageBar, MessageBarType, Pivot,
+  PivotItem, PrimaryButton, Spinner, SpinnerSize, Stack, Text, TextField
 } from '@fluentui/react';
 import { ThemeProvider } from '@fluentui/react/lib/Theme';
-import { oebbTheme } from '../oebbTheme';
+import { resolveDesign } from '../design/designSettings';
+import { backgroundStyle, isCustomImage, motifOf, presetValue } from '../design/backgrounds';
+import { DesignContext, DesignStyle, scopeClassFor, useDesign, useLayerProps } from '../design/DesignScope';
 import styles from './SolutionTransfer.module.scss';
 import type { ISolutionTransferProps } from './ISolutionTransferProps';
 import {
@@ -32,6 +34,10 @@ import { DiagnosticsView } from './DiagnosticsView';
 import { KIND_LABELS, prepareTransferPackage, removeTransferPackage } from '../services/ObjectTransferService';
 import { ProgressSection } from './ProgressSection';
 import { HistoryView } from './HistoryView';
+import { AppHeader } from './AppHeader';
+import { IStation, JourneyBar, StationStatus } from './JourneyBar';
+import { CheckOverview, CheckState, ICheckTile } from './CheckOverview';
+import { OptionCards } from './OptionCards';
 
 interface IIssue {
   level: 'error' | 'warning' | 'info';
@@ -70,18 +76,41 @@ function writeNoAccess(ids: Set<string>): void {
   }
 }
 
-const Section: React.FC<{ n: number; title: string; extra?: React.ReactNode; children?: React.ReactNode }> = ({ n, title, extra, children }) => (
-  <div className={styles.card}>
-    <Stack horizontal horizontalAlign="space-between" verticalAlign="start">
-      <h3 className={styles.cardTitle}><span className={styles.stepNumber}>{n}</span>{title}</h3>
-      {extra}
-    </Stack>
+const KIND_ICONS: Record<TransferKind, string> = { solution: 'Package', flow: 'Flow', app: 'AppIconDefault', agent: 'Robot' };
+
+type SectionStatus = 'done' | 'warning' | 'error' | undefined;
+
+const SECTION_STATUS: Record<Exclude<SectionStatus, undefined>, { icon: string; text: string }> = {
+  done: { icon: 'CheckMark', text: 'Erledigt' },
+  warning: { icon: 'Warning', text: 'Bitte ansehen' },
+  error: { icon: 'Cancel', text: 'Bitte lösen' }
+};
+
+const Section: React.FC<{ n: number; title: string; id?: string; status?: SectionStatus; extra?: React.ReactNode; children?: React.ReactNode }> =
+  ({ n, title, id, status, extra, children }) => (
+  <section id={id} className={styles.card} aria-labelledby={id ? `${id}-t` : undefined}>
+    <div className={styles.cardHead}>
+      <h3 className={styles.cardTitle} id={id ? `${id}-t` : undefined}>
+        <span className={styles.stepNumber} aria-hidden="true">{n}</span>
+        <span>{title}</span>
+      </h3>
+      <div className={styles.cardHeadRight}>
+        {extra}
+        {status && (
+          <span className={`${styles.statusPill} ${status === 'done' ? styles.pillOk : status === 'warning' ? styles.pillWarning : styles.pillError}`}>
+            <Icon iconName={SECTION_STATUS[status].icon} aria-hidden="true" /> {SECTION_STATUS[status].text}
+          </span>
+        )}
+      </div>
+    </div>
     {children}
-  </div>
+  </section>
 );
 
 const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const { powerPlatform, aadHttpClientFactory, logService } = props;
+  const layerProps = useLayerProps();
+  const designCtx = useDesign();
 
   // Environments
   const [environments, setEnvironments] = React.useState<IEnvironment[]>([]);
@@ -706,6 +735,122 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const canExport = !!source && !!solution && objectReady && !sourceAccessLoading && !running && !preparing && !sourceBlocked &&
     !(bumpVersion && !isValidVersion(options.newVersion));
 
+  // ------------------------------------------------------------ Fortschritt (Gleis) und Prüf-Übersicht
+
+  const secId = (n: number): string => `${idBase}-sec${n}`;
+  const quelleDone = !!source && !!solution && objectReady;
+  const pruefungActive = !!solution && !!target;
+  const pruefungPending = checksPending || analyzing;
+  const hasWarnings = issues.some(i => i.level === 'warning');
+  const pruefungStatus: SectionStatus = pruefungActive && !pruefungPending
+    ? (hasErrors ? 'error' : hasWarnings ? 'warning' : 'done')
+    : undefined;
+  const stationOf = (done: boolean, error?: boolean, warning?: boolean): StationStatus =>
+    error ? 'error' : done ? (warning ? 'warning' : 'done') : 'todo';
+  const stations: IStation[] = [
+    { key: 'quelle', label: 'Quelle', status: stationOf(quelleDone, sourceBlocked), targetId: secId(1) },
+    { key: 'ziel', label: 'Ziel', status: stationOf(!!target, !!target && isProd && !props.allowProductionTarget), targetId: secId(2) },
+    {
+      key: 'pruefung', label: 'Prüfung', targetId: secId(3),
+      status: pruefungActive && !pruefungPending ? stationOf(true, hasErrors, hasWarnings) : 'todo',
+      note: pruefungActive && pruefungPending ? 'läuft …' : undefined
+    },
+    { key: 'optionen', label: 'Optionen', status: pruefungActive && !pruefungPending ? 'done' : 'todo', targetId: secId(4) },
+    {
+      key: 'ausfuehren', label: 'Ausführen', targetId: secId(6),
+      status: result && !running ? stationOf(result.succeeded, !result.succeeded, !!result.warning) : 'todo',
+      note: running ? 'läuft …' : undefined
+    }
+  ];
+  if (result && result.succeeded && !running) {
+    // Der Transfer selbst belegt, dass die Schritte davor erledigt waren
+    for (let i = 0; i < stations.length - 1; i++) {
+      stations[i] = { ...stations[i], status: 'done', note: undefined };
+    }
+  }
+  for (let i = 0; i < stations.length; i++) {
+    if (stations[i].status === 'todo') {
+      stations[i] = { ...stations[i], status: 'current' };
+      break;
+    }
+  }
+
+  const unboundRefs = connRefs.filter(r => !connectionSelection[r.logicalName.toLowerCase()] && !r.targetConnectionId).length;
+  const missingTargetSolutions = depReport ? depReport.requiredSolutions.filter(x => x.presentInTarget === false).length : 0;
+  const checkTiles: ICheckTile[] = [
+    {
+      key: 'inhalt', icon: isObjectMode ? 'Package' : 'Package', label: isObjectMode ? 'Das kommt mit' : 'Inhalt', targetId: secId(31),
+      state: (contentLoading ? 'pending' : contentError ? 'warning' : content ? (content.total === 0 ? 'error' : 'ok') : 'idle') as CheckState,
+      value: contentLoading ? 'wird gelesen …' : contentError ? 'nicht lesbar' : content ? (content.total === 0 ? 'leer' : `${content.total} Teil${content.total === 1 ? '' : 'e'}`) : '–'
+    },
+    {
+      key: 'vollstaendig', icon: 'BulletedTreeList', label: 'Vollständigkeit', targetId: secId(32),
+      state: (depLoading ? 'pending' : depError ? 'warning' : !depReport ? 'idle'
+        : missingTargetSolutions > 0 ? 'error' : depReport.notInSolution.length > 0 ? 'warning' : 'ok') as CheckState,
+      value: depLoading ? 'wird geprüft …' : depError ? 'nicht prüfbar' : !depReport ? '–'
+        : missingTargetSolutions > 0 ? `${missingTargetSolutions} Solution${missingTargetSolutions === 1 ? '' : 's'} fehlt im Ziel`
+          : depReport.notInSolution.length > 0 ? `${depReport.notInSolution.length} Teil${depReport.notInSolution.length === 1 ? '' : 'e'} nicht dabei` : 'alles dabei'
+    },
+    {
+      key: 'rechte', icon: 'Permissions', label: 'Deine Rechte', targetId: secId(33),
+      state: (sourceAccessLoading || targetAccessLoading ? 'pending' : !target ? 'idle'
+        : sourceBlocked || targetBlocked ? 'error'
+          : sourceAccess?.status === 'error' || targetAccess?.status === 'error' ? 'warning' : 'ok') as CheckState,
+      value: sourceAccessLoading || targetAccessLoading ? 'wird geprüft …' : !target ? 'Ziel wählen'
+        : sourceBlocked || targetBlocked ? `fehlen ${sourceBlocked && targetBlocked ? 'in Quelle und Ziel' : sourceBlocked ? 'in der Quelle' : 'im Ziel'}`
+          : sourceAccess?.status === 'error' || targetAccess?.status === 'error' ? 'nicht prüfbar' : 'Quelle und Ziel ok'
+    },
+    {
+      key: 'verbindungen', icon: 'PlugConnected', label: 'Verbindungen', targetId: secId(34),
+      state: (analyzing ? 'pending' : connRefs.length === 0 ? 'ok' : !target ? 'idle' : unboundRefs > 0 ? 'warning' : 'ok') as CheckState,
+      value: analyzing ? 'wird geprüft …' : connRefs.length === 0 ? 'keine nötig' : !target ? `${connRefs.length} benötigt`
+        : unboundRefs > 0 ? `${unboundRefs} noch offen` : 'alle zugeordnet'
+    }
+  ];
+
+  // "Bereit"-Tafel im Abschnitt Ausführen
+  const errorIssues = issues.filter(i => i.level === 'error');
+  const warningIssues = issues.filter(i => i.level === 'warning');
+  let readyTitle: string;
+  let readyText = '';
+  let readyState: 'ok' | 'warn' | 'wait' = 'wait';
+  if (running) {
+    readyTitle = 'Transfer läuft …';
+    readyText = 'Bitte das Fenster offen lassen. Den Fortschritt siehst du unten.';
+  } else if (result) {
+    readyTitle = result.succeeded ? 'Transfer abgeschlossen' : 'Transfer fehlgeschlagen';
+    readyText = result.succeeded ? 'Das Ergebnis und was du jetzt noch tun solltest, steht unten.' : 'Die Details stehen unten im Protokoll.';
+    readyState = result.succeeded ? (result.warning ? 'warn' : 'ok') : 'wait';
+  } else if (!source || !solution || !objectReady) {
+    readyTitle = 'Noch nicht bereit';
+    readyText = isObjectMode ? 'Wähle zuerst Quelle und Objekt und tippe auf „Weiter: vorbereiten und prüfen“.' : 'Wähle zuerst die Quell-Umgebung und eine Solution.';
+  } else if (!target) {
+    readyTitle = 'Noch nicht bereit';
+    readyText = 'Wähle eine Ziel-Umgebung – danach prüft das Webpart alles automatisch.';
+  } else if (pruefungPending) {
+    readyTitle = 'Prüfung läuft …';
+    readyText = 'Rechte, Inhalt und Verbindungen werden geprüft.';
+  } else if (errorIssues.length > 0) {
+    readyTitle = `Noch nicht bereit – ${errorIssues.length === 1 ? 'ein Punkt muss' : `${errorIssues.length} Punkte müssen`} gelöst werden`;
+    readyText = errorIssues[0].text;
+  } else if (canTransfer) {
+    readyState = warningIssues.length > 0 ? 'warn' : 'ok';
+    readyTitle = warningIssues.length > 0
+      ? `Bereit zum Transfer – mit ${warningIssues.length === 1 ? 'einem Hinweis' : `${warningIssues.length} Hinweisen`}`
+      : 'Bereit zum Transfer';
+    readyText = warningIssues.length > 0
+      ? warningIssues[0].text
+      : `Von „${source.displayName}“ nach „${target.displayName}“ – alle Prüfungen sind in Ordnung.`;
+  } else {
+    readyTitle = 'Noch nicht bereit';
+    readyText = 'Bitte die Hinweise oben ansehen.';
+  }
+  const readyDark = readyState !== 'wait' || running;
+  const readyArt = designCtx ? backgroundStyle(
+    motifOf(designCtx.design.settings.headerImage) ? designCtx.design.settings.headerImage : presetValue('gleise'),
+    { base: designCtx.design.headerBase, line: '#FFFFFF', accent: designCtx.design.settings.primaryColor }
+  ) : undefined;
+
   // Objektmodus: In Produktion ist nur die schreibgeschützte Version erlaubt → automatisch umstellen
   const [autoManagedHint, setAutoManagedHint] = React.useState(false);
   React.useEffect(() => {
@@ -814,26 +959,14 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
 
   return (
     <section className={styles.solutionTransfer}>
-      <div className={styles.header}>
-        <div className={styles.brand}>
-          <span className={styles.brandMark} aria-hidden="true"><Icon iconName="Switch" /></span>
-          <div>
-            <h2 className={styles.title}>{props.title || 'Solution Transfer'}</h2>
-            <p className={styles.subtitle}>Solutions, Flows, Apps und Agents zwischen Umgebungen übertragen</p>
-          </div>
-        </div>
-        <Stack horizontal wrap verticalAlign="center" tokens={{ childrenGap: 8 }}>
-          <ActionButton iconProps={{ iconName: 'Permissions' }} onClick={() => setRightsHelpOpen(true)}>
-            Welche Rechte brauche ich?
-          </ActionButton>
-          {!envLoading && <Text variant="small" className={styles.muted}>{environments.length} Umgebungen</Text>}
-          <TooltipHost content="Liste der Umgebungen neu laden (wird sonst 30 Minuten zwischengespeichert)">
-            <IconButton iconProps={{ iconName: 'Refresh' }} onClick={() => loadEnvironments(true)} disabled={envLoading || running} ariaLabel="Umgebungen neu laden" />
-          </TooltipHost>
-        </Stack>
-      </div>
-
-      <div className={styles.tabs}>
+      <AppHeader
+        title={props.title}
+        firstName={props.firstName}
+        environmentCount={envLoading ? undefined : environments.length}
+        refreshDisabled={envLoading || running}
+        onShowRights={() => setRightsHelpOpen(true)}
+        onRefresh={() => loadEnvironments(true)}
+      >
         <Pivot
           headersOnly
           selectedKey={tab}
@@ -850,7 +983,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
             <PivotItem headerText="Diagnose" itemKey="diagnose" itemIcon="TestBeaker" headerButtonProps={{ 'aria-controls': panelId }} />
           )}
         </Pivot>
-      </div>
+      </AppHeader>
 
       <div className={styles.body} role="tabpanel" id={panelId} aria-labelledby={tabIdOf(tab)}>
         {tab === 'transfer' && (
@@ -862,16 +995,26 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
             </MessageBar>
           )}
           {envLoading ? <Spinner label="Umgebungen werden geladen …" styles={{ root: { marginTop: 16 } }} /> : !kind ? (
-            <StartPage onSelect={selectKind} />
+            <StartPage
+              onSelect={selectKind}
+              title={designCtx ? designCtx.design.settings.welcomeTitle : 'Was möchtest du übertragen?'}
+              intro={designCtx ? designCtx.design.settings.welcomeText : ''}
+            />
           ) : (
             <>
-              <div className={styles.kindBar}>
-                <ActionButton iconProps={{ iconName: 'Back' }} disabled={running || preparing} onClick={() => selectKind(undefined)}>
-                  Andere Auswahl
-                </ActionButton>
-                <span className={styles.kindChip}>{KIND_LABELS[kind].one} übertragen</span>
-              </div>
-              <Section n={1} title={kind === 'solution' ? 'Quelle' : `Quelle: ${KIND_LABELS[kind].one} wählen`}>
+              <JourneyBar
+                kindLabel={KIND_LABELS[kind].one}
+                kindIcon={KIND_ICONS[kind]}
+                backDisabled={running || preparing}
+                onBack={() => selectKind(undefined)}
+                source={source}
+                target={target}
+                objectName={isObjectMode ? selectedObject?.name : solution?.friendlyname}
+                stations={stations}
+                showStepper={!!designCtx && designCtx.design.settings.showStepper}
+              />
+              <Section n={1} id={secId(1)} status={sourceBlocked ? 'error' : quelleDone ? 'done' : undefined}
+                title={kind === 'solution' ? 'Quelle: Umgebung und Solution wählen' : `Quelle: ${KIND_LABELS[kind].one} wählen`}>
                 <div className={styles.columns}>
                   <EnvironmentPicker
                     label="Quell-Umgebung"
@@ -951,7 +1094,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                 )}
               </Section>
 
-              <Section n={2} title="Ziel">
+              <Section n={2} id={secId(2)} title="Ziel: Wohin soll kopiert werden?"
+                status={isProd && !props.allowProductionTarget && !!target ? 'error' : target ? 'done' : undefined}>
                 <div className={styles.columns}>
                   <EnvironmentPicker
                     label="Ziel-Umgebung"
@@ -998,8 +1142,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
               </Section>
 
               {solution && (
-                <Section n={3} title="Prüfung">
+                <Section n={3} id={secId(3)} title="Prüfung: Passt alles?" status={pruefungStatus}>
                   <Stack tokens={{ childrenGap: 16 }}>
+                    <CheckOverview tiles={checkTiles} />
                     <MessageBar messageBarType={MessageBarType.info} isMultiline>
                       <strong>Übertragen wird nur, was in der Solution enthalten ist – als Kopie.</strong> In der Quelle bleibt alles
                       unverändert (außer der Versionsnummer, wenn du sie erhöhst). Nicht übertragen werden u. a. Daten (Datensätze), SharePoint-Listen, Verbindungen (nur die
@@ -1019,17 +1164,17 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       )}
                     </MessageBar>
 
-                    <div>
+                    <div id={secId(31)}>
                       <h4 className={styles.subsectionTitle}>{isObjectMode ? 'Das kommt mit' : 'Inhalt der Solution'}</h4>
                       <ContentSummary loading={contentLoading} error={contentError} content={content} objectMode={isObjectMode} />
                     </div>
 
-                    <div className={styles.subsection}>
+                    <div className={styles.subsection} id={secId(32)}>
                       <h4 className={styles.subsectionTitle}>Vollständigkeit</h4>
                       <DependencyReportView loading={depLoading} error={depError} report={depReport} targetName={target?.displayName} objectMode={isObjectMode} />
                     </div>
 
-                    <div className={styles.subsection}>
+                    <div className={styles.subsection} id={secId(33)}>
                       <Stack horizontal wrap verticalAlign="baseline" tokens={{ childrenGap: 12 }}>
                         <h4 className={styles.subsectionTitle}>Deine Rechte</h4>
                         <Link onClick={() => setRightsHelpOpen(true)} underline>Welche Rechte brauche ich?</Link>
@@ -1059,7 +1204,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       </div>
                     </div>
 
-                    <div className={styles.subsection}>
+                    <div className={styles.subsection} id={secId(34)}>
                       <h4 className={styles.subsectionTitle}>Benötigte Verbindungen</h4>
                       <ConnectionsCheck
                         loading={analyzing}
@@ -1080,21 +1225,24 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                 </Section>
               )}
 
-              <Section n={4} title="Optionen">
+              <Section n={4} id={secId(4)} title="Optionen">
                 <div className={styles.columns}>
                   <Stack tokens={{ childrenGap: 10 }}>
-                    <ChoiceGroup
+                    <OptionCards
                       label={isObjectMode ? 'Im Ziel anlegen als' : 'Exportieren als'}
                       selectedKey={options.managed ? 'managed' : 'unmanaged'}
                       disabled={running}
                       options={isObjectMode ? [
-                        { key: 'unmanaged', text: 'Bearbeitbare Kopie (nicht verwaltet) – empfohlen', disabled: !unmanagedAllowed },
-                        { key: 'managed', text: 'Fertige, schreibgeschützte Version (verwaltet) – für Produktion' }
+                        { key: 'unmanaged', icon: 'Edit', title: 'Bearbeitbare Kopie', badge: unmanagedAllowed ? 'Empfohlen' : undefined,
+                          text: unmanagedAllowed ? 'Nicht verwaltet – du kannst im Ziel weiterarbeiten. Ideal für Test.' : 'In Produktion nicht erlaubt.',
+                          disabled: !unmanagedAllowed },
+                        { key: 'managed', icon: 'Lock', title: 'Fertige Version', text: 'Verwaltet und schreibgeschützt – für Produktion.' }
                       ] : [
-                        { key: 'managed', text: 'Verwaltet (managed) – empfohlen für Test/Produktion' },
-                        { key: 'unmanaged', text: 'Nicht verwaltet (unmanaged) – für Entwicklung', disabled: !unmanagedAllowed }
+                        { key: 'managed', icon: 'Lock', title: 'Verwaltet', badge: 'Empfohlen', text: 'Schreibgeschützt im Ziel – für Test und Produktion.' },
+                        { key: 'unmanaged', icon: 'Edit', title: 'Nicht verwaltet',
+                          text: unmanagedAllowed ? 'Im Ziel bearbeitbar – nur für Entwicklung.' : 'In Produktion nicht erlaubt.', disabled: !unmanagedAllowed }
                       ]}
-                      onChange={(_, o) => setOptions({ ...options, managed: o?.key === 'managed' })}
+                      onChange={k => setOptions({ ...options, managed: k === 'managed' })}
                     />
                     {!isObjectMode && (<>
                     <Checkbox
@@ -1167,7 +1315,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
               </Section>
 
               {solution && (
-                <Section n={5} title="Werte für das Ziel: Umgebungsvariablen & Verbindungen">
+                <Section n={5} id={secId(5)} title="Werte für das Ziel: Umgebungsvariablen & Verbindungen">
                   {!target ? (
                     <Text className={styles.muted}>Wähle eine Ziel-Umgebung, um die Werte festzulegen.</Text>
                   ) : (
@@ -1191,26 +1339,51 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                 </Section>
               )}
 
-              <Section n={6} title="Ausführen">
-                <Stack horizontal wrap tokens={{ childrenGap: 8 }}>
-                  <PrimaryButton
-                    iconProps={{ iconName: 'Switch' }}
-                    text="Transfer starten"
-                    disabled={!canTransfer}
-                    onClick={() => setConfirmOpen('transfer')}
-                  />
-                  <DefaultButton
-                    iconProps={{ iconName: 'Download' }}
-                    text="Nur exportieren"
-                    disabled={!canExport}
-                    onClick={() => setConfirmOpen('export')}
-                  />
-                  {target && (
-                    <Link href={targetListUrl(kind, target.id)} target="_blank" rel="noreferrer" underline styles={{ root: { alignSelf: 'center' } }}>
-                      {kind === 'flow' ? 'Flows im Ziel öffnen' : kind === 'app' ? 'Apps im Ziel öffnen' : kind === 'agent' ? 'Agents im Ziel öffnen' : 'Lösungen im Ziel öffnen'}
-                    </Link>
-                  )}
-                </Stack>
+              <Section n={6} id={secId(6)} title="Ausführen">
+                <div className={readyDark ? styles.readyPanel : `${styles.readyPanel} ${styles.readyLight}`}>
+                  {readyDark && readyArt && <div className={styles.readyArt} style={readyArt} aria-hidden="true" />}
+                  <div className={styles.readyHead}>
+                    <span className={[styles.readyIcon, readyState === 'ok' ? styles.readyIconOk : readyState === 'warn' ? styles.readyIconWarn : ''].join(' ')} aria-hidden="true">
+                      <Icon iconName={readyState === 'ok' ? 'CheckMark' : readyState === 'warn' ? 'Warning' : running ? 'Sync' : 'Clock'} />
+                    </span>
+                    <div role="status">
+                      <p className={styles.readyTitle}>{readyTitle}</p>
+                      {readyText && <p className={styles.readyText}>{readyText}</p>}
+                    </div>
+                  </div>
+                  <div className={styles.readyActions}>
+                    {result && !running ? (
+                      <>
+                        <PrimaryButton iconProps={{ iconName: 'Home' }} text="Neuen Transfer beginnen" onClick={() => selectKind(undefined)} />
+                        {!isObjectMode && canTransfer && (
+                          <DefaultButton className={readyDark ? styles.ghostButton : undefined} iconProps={{ iconName: 'Switch' }}
+                            text="Noch einmal übertragen" onClick={() => setConfirmOpen('transfer')} />
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <PrimaryButton
+                          iconProps={{ iconName: 'Switch' }}
+                          text="Transfer starten"
+                          disabled={!canTransfer}
+                          onClick={() => setConfirmOpen('transfer')}
+                        />
+                        <DefaultButton
+                          className={readyDark ? styles.ghostButton : undefined}
+                          iconProps={{ iconName: 'Download' }}
+                          text="Nur exportieren"
+                          disabled={!canExport}
+                          onClick={() => setConfirmOpen('export')}
+                        />
+                      </>
+                    )}
+                    {(target || lastTarget) && (
+                      <Link href={targetListUrl(kind, (lastTarget && result ? lastTarget : target as IEnvironment).id)} target="_blank" rel="noreferrer" underline>
+                        {kind === 'flow' ? 'Flows im Ziel öffnen' : kind === 'app' ? 'Apps im Ziel öffnen' : kind === 'agent' ? 'Agents im Ziel öffnen' : 'Lösungen im Ziel öffnen'}
+                      </Link>
+                    )}
+                  </div>
+                </div>
                 {steps.length > 0 && (
                   <div style={{ marginTop: 16 }}>
                     <ProgressSection
@@ -1223,14 +1396,6 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       targetSolutionsUrl={lastTarget ? targetListUrl(kind, lastTarget.id) : undefined}
                       nextSteps={result?.nextSteps}
                     />
-                    {result && !running && (
-                      <DefaultButton
-                        iconProps={{ iconName: 'Home' }}
-                        text="Neuen Transfer beginnen"
-                        onClick={() => selectKind(undefined)}
-                        styles={{ root: { marginTop: 12 } }}
-                      />
-                    )}
                   </div>
                 )}
               </Section>
@@ -1254,6 +1419,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
           title: confirmOpen === 'export' ? `${kind ? KIND_LABELS[kind].one : 'Solution'} exportieren?` : 'Transfer starten?'
         }}
         minWidth={460}
+        modalProps={{ layerProps }}
       >
         {solution && source && (
           <Stack tokens={{ childrenGap: 6 }}>
@@ -1334,11 +1500,30 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   );
 };
 
-/** Wurzel mit ÖBB-Theme – gilt nur für dieses Webpart (auch für Dialoge/Callouts), nicht für die Seite. */
-const SolutionTransfer: React.FC<ISolutionTransferProps> = (props) => (
-  <ThemeProvider theme={oebbTheme} applyTo="none" className={styles.root}>
-    <SolutionTransferApp {...props} />
-  </ThemeProvider>
-);
+/**
+ * Wurzel mit dem Design aus den Webpart-Einstellungen. Theme und CSS-Variablen gelten nur für dieses Webpart
+ * (auch für seine Dialoge/Panels), nicht für die restliche SharePoint-Seite.
+ */
+const SolutionTransfer: React.FC<ISolutionTransferProps> = (props) => {
+  const designKey = JSON.stringify(props.design || {});
+  const design = React.useMemo(() => resolveDesign(JSON.parse(designKey)), [designKey]);
+  const scopeClass = scopeClassFor(props.instanceId);
+  const ctx = React.useMemo(() => ({ design, scopeClass }), [design, scopeClass]);
+  const pageArt = React.useMemo(() => {
+    const st = design.settings;
+    const art = backgroundStyle(st.pageImage, { base: st.pageColor, line: design.darkPage ? '#FFFFFF' : st.accentColor, accent: st.primaryColor });
+    // Eigene Fotos fest stehen lassen (wirkt wie eine Bühne hinter den Karten)
+    return art && isCustomImage(st.pageImage) ? { ...art, backgroundAttachment: 'fixed' } : art;
+  }, [design]);
+  return (
+    <DesignContext.Provider value={ctx}>
+      <ThemeProvider theme={design.theme} applyTo="none" className={`${styles.root} ${scopeClass}`}>
+        <DesignStyle scopeClass={scopeClass} vars={design.vars} />
+        {pageArt && <div className={styles.pageArt} style={pageArt} aria-hidden="true" />}
+        <SolutionTransferApp {...props} />
+      </ThemeProvider>
+    </DesignContext.Provider>
+  );
+};
 
 export default SolutionTransfer;

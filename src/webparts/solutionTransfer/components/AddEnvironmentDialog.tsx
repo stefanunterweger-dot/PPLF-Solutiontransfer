@@ -6,6 +6,7 @@ import { AadHttpClientFactory } from '@microsoft/sp-http';
 import { IEnvironment } from '../models/types';
 import { DataverseService } from '../services/DataverseService';
 import { errorMessage } from '../services/utils';
+import { useLayerProps } from '../design/DesignScope';
 
 export interface IAddEnvironmentDialogProps {
   hidden: boolean;
@@ -44,6 +45,7 @@ export const AddEnvironmentDialog: React.FC<IAddEnvironmentDialogProps> = ({ hid
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string>();
   const [touched, setTouched] = React.useState(false);
+  const layerProps = useLayerProps();
   const runRef = React.useRef(0);
 
   React.useEffect(() => {
@@ -99,6 +101,7 @@ export const AddEnvironmentDialog: React.FC<IAddEnvironmentDialogProps> = ({ hid
       hidden={hidden}
       onDismiss={onDismiss}
       dialogContentProps={{ type: DialogType.normal, title: 'Umgebung fehlt?' }}
+      modalProps={{ layerProps }}
       minWidth={480}
     >
       <Stack tokens={{ childrenGap: 10 }}>

@@ -44,6 +44,11 @@ const LEVEL_LABEL: Record<ILogLine['level'], string> = {
 export const ProgressSection: React.FC<IProgressSectionProps> = (props) => {
   const { steps, log, running, result, exportFile, backupFile, targetSolutionsUrl, nextSteps } = props;
   const logRef = React.useRef<HTMLDivElement>(null);
+  const [showLog, setShowLog] = React.useState(true);
+  const logId = React.useId();
+
+  // Während des Transfers sichtbar; nach Abschluss eingeklappt (die Checkliste ist wichtiger)
+  React.useEffect(() => { setShowLog(running); }, [running]);
 
   React.useEffect(() => {
     if (logRef.current) {
@@ -79,10 +84,11 @@ export const ProgressSection: React.FC<IProgressSectionProps> = (props) => {
 
       {result && result.succeeded && !running && nextSteps && nextSteps.length > 0 && (
         <div className={styles.nextSteps}>
-          <Text block className={styles.sectionLabel}>
-            <Icon iconName="CheckList" aria-hidden="true" /> Jetzt noch erledigen
-          </Text>
-          <ol className={styles.helpList}>
+          <h4 className={styles.nextStepsHead}>
+            <span className={styles.nextStepsIcon} aria-hidden="true"><Icon iconName="CheckList" /></span>
+            Jetzt noch erledigen
+          </h4>
+          <ol className={styles.nextStepsList}>
             {nextSteps.map((n, i) => (
               <li key={i}>
                 {n.text}
@@ -112,8 +118,13 @@ export const ProgressSection: React.FC<IProgressSectionProps> = (props) => {
         </Stack>
       )}
 
-      {log.length > 0 && (
-        <div className={styles.log} ref={logRef}>
+      {log.length > 0 && !running && (
+        <Link className={styles.logToggle} onClick={() => setShowLog(v => !v)} aria-expanded={showLog} aria-controls={showLog ? logId : undefined}>
+          {showLog ? 'Protokoll ausblenden' : `Technisches Protokoll anzeigen (${log.length} Einträge)`}
+        </Link>
+      )}
+      {log.length > 0 && showLog && (
+        <div className={styles.log} ref={logRef} id={logId}>
           {log.map((l, i) => (
             <div key={i} className={LEVEL_CLASS[l.level]}>
               {l.time.toLocaleTimeString('de-AT')} {LEVEL_LABEL[l.level] && <strong>{LEVEL_LABEL[l.level]}</strong>}{l.text}

@@ -1,9 +1,11 @@
 import * as React from 'react';
-import { Icon, Text } from '@fluentui/react';
+import { Icon } from '@fluentui/react';
 import { TransferKind } from '../models/types';
 import styles from './SolutionTransfer.module.scss';
 
 export interface IStartPageProps {
+  title: string;
+  intro: string;
   onSelect: (kind: TransferKind) => void;
 }
 
@@ -30,24 +32,51 @@ const TILES: { kind: TransferKind; icon: string; title: string; text: string; hi
   }
 ];
 
-/** Startseite: "Was möchtest du übertragen?" */
-export const StartPage: React.FC<IStartPageProps> = ({ onSelect }) => (
+const HOW: { icon: string; title: string; text: string }[] = [
+  { icon: 'TouchPointer', title: 'Auswählen', text: 'Quelle, Inhalt und Ziel-Umgebung wählen.' },
+  { icon: 'ProcessMetaTask', title: 'Prüfen lassen', text: 'Rechte, Verbindungen und fehlende Teile werden automatisch geprüft.' },
+  { icon: 'Train', title: 'Übertragen', text: 'Mit einem Klick kopieren – danach zeigt dir eine Checkliste, was noch zu tun ist.' }
+];
+
+/** Startseite: "Was möchtest du übertragen?" – Texte aus den Design-Einstellungen */
+export const StartPage: React.FC<IStartPageProps> = ({ title, intro, onSelect }) => (
   <div className={styles.startPage}>
-    <h3 className={styles.startTitle}>Was möchtest du übertragen?</h3>
-    <Text block className={styles.muted} styles={{ root: { fontSize: 14, marginBottom: 16 } }}>
-      Wähle aus, was du von einer Umgebung in eine andere kopieren möchtest. Das Webpart führt dich danach Schritt für
-      Schritt durch – und prüft vorher, ob alles Nötige vorhanden ist.
-    </Text>
-    <div className={styles.tiles}>
+    <div className={styles.startIntro}>
+      <h3 className={styles.startTitle}>{title}</h3>
+      {intro && <p className={styles.startText}>{intro}</p>}
+    </div>
+    <ul className={styles.tiles}>
       {TILES.map(t => (
-        <button key={t.kind} type="button" className={styles.tile} onClick={() => onSelect(t.kind)}>
-          <span className={styles.tileIcon} aria-hidden="true"><Icon iconName={t.icon} /></span>
-          <span className={styles.tileTitle}>{t.title}</span>
-          <span className={styles.tileText}>{t.text}</span>
-          <span className={styles.tileHint}>{t.hint}</span>
-          <span className={styles.tileGo} aria-hidden="true"><Icon iconName="ChevronRight" /></span>
-        </button>
+        <li key={t.kind}>
+          <button type="button" className={styles.tile} onClick={() => onSelect(t.kind)}>
+            <span className={styles.tileWatermark} aria-hidden="true"><Icon iconName={t.icon} /></span>
+            <span className={styles.tileIcon} aria-hidden="true"><Icon iconName={t.icon} /></span>
+            <span className={styles.tileTitle}>{t.title}</span>
+            <span className={styles.tileText}>{t.text}</span>
+            <span className={styles.tileHint}>{t.hint}</span>
+            <span className={styles.tileGo} aria-hidden="true">
+              {t.title} übertragen <Icon iconName="Forward" />
+            </span>
+          </button>
+        </li>
       ))}
+    </ul>
+    <div className={styles.howTo}>
+      <span className={styles.howToLabel}>
+        So läuft ein Transfer ab
+        <span className={styles.howToSub}>Rechte, Verbindungen und Vollständigkeit prüft das Webpart automatisch, bevor etwas passiert.</span>
+      </span>
+      <ol className={styles.howToList}>
+        {HOW.map((h, i) => (
+          <li key={h.title}>
+            <span className={styles.howToIcon} aria-hidden="true"><Icon iconName={h.icon} /></span>
+            <span>
+              <strong>{i + 1}. {h.title}</strong>
+              <span className={styles.howToText}>{h.text}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
     </div>
   </div>
 );
