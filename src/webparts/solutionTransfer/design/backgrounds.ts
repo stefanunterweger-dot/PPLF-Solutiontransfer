@@ -28,36 +28,50 @@ export function presetValue(name: MotifName): string {
   return PRESET_PREFIX + name;
 }
 
-export function motifOf(value: string | undefined): MotifName | undefined {
-  if (!value || value.indexOf(PRESET_PREFIX) !== 0) {
+export function motifOf(value: unknown): MotifName | undefined {
+  if (typeof value !== 'string' || value.indexOf(PRESET_PREFIX) !== 0) {
     return undefined;
   }
   const name = value.substr(PRESET_PREFIX.length) as MotifName;
   return MOTIFS.some(m => m.name === name) ? name : undefined;
 }
 
-export function isCustomImage(value: string | undefined): boolean {
-  return !!value && value.indexOf(PRESET_PREFIX) !== 0;
-}
-
-/** Erlaubte Bild-Server: SharePoint Online (*.sharepoint.com) und der Server der aktuellen Seite */
-function isAllowedHost(host: string): boolean {
-  const h = host.toLowerCase();
-  let current = '';
-  try {
-    current = window.location.host.toLowerCase();
-  } catch {
-    current = '';
-  }
-  return (!!current && h === current) || /(^|\.)sharepoint\.com$/.test(h);
+export function isCustomImage(value: unknown): boolean {
+  return typeof value === 'string' && !!value && value.indexOf(PRESET_PREFIX) !== 0;
 }
 
 /**
- * Nur serverrelative Adressen (/sites/…) oder https://-Adressen aus SharePoint. Fremde Server sind gesperrt:
- * Sie würden bei jedem Seitenaufruf die IP-Adresse jedes Lesers sehen (Datenschutz) und werden oft vom Proxy blockiert.
+ * Erlaubte Bild-Server: nur der eigene SharePoint-Mandant (Server der aktuellen Seite und dessen OneDrive-Server
+ * <mandant>-my.sharepoint.com) – nicht beliebige andere Mandanten oder fremde Server.
  */
-export function isSafeImageUrl(value: string | undefined): boolean {
-  const v = (value || '').trim();
+function isAllowedHost(host: string, currentHost: string): boolean {
+  const h = host.toLowerCase();
+  const cur = currentHost.toLowerCase();
+  if (!cur) {
+    return false;
+  }
+  if (h === cur) {
+    return true;
+  }
+  const tenant = /^([a-z0-9-]+?)(-my)?\.sharepoint\.(com|de|us|cn)$/.exec(cur);
+  return !!tenant && (h === `${tenant[1]}.sharepoint.${tenant[3]}` || h === `${tenant[1]}-my.sharepoint.${tenant[3]}`);
+}
+
+function pageHost(): string {
+  try {
+    return window.location.host;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Nur Bilddateien aus dem eigenen SharePoint: serverrelativ (/sites/…/bild.jpg) oder https://<eigener Mandant>/….
+ * Fremde Server sind gesperrt (sie würden bei jedem Seitenaufruf die IP-Adresse jedes Lesers sehen), ebenso
+ * SharePoint-Seiten und -Schnittstellen (/_layouts/, /_api/, .aspx …), damit jeder Leser nur Bilder abruft.
+ */
+export function isSafeImageUrl(value: unknown, currentHost: string = pageHost()): boolean {
+  const v = typeof value === 'string' ? value.trim() : '';
   if (!v || v.length > 2000 || /[<>\\]/.test(v)) {
     return false;
   }
@@ -66,14 +80,21 @@ export function isSafeImageUrl(value: string | undefined): boolean {
       return false; // keine Steuerzeichen (Zeilenumbrüche usw.)
     }
   }
+  let path: string;
   if (/^\/[^/]/.test(v)) {
-    return true;
+    path = v;
+  } else {
+    const m = /^https:\/\/([^/?#]+)([^?#]*)/i.exec(v);
+    if (!m || m[1].indexOf('@') >= 0 || !isAllowedHost(m[1].replace(/:\d+$/, ''), currentHost)) {
+      return false;
+    }
+    path = m[2] || '/';
   }
-  const m = /^https:\/\/([^/?#]+)(?:[/?#]|$)/i.exec(v);
-  if (!m || m[1].indexOf('@') >= 0) {
+  const p = path.split(/[?#]/)[0].toLowerCase();
+  if (/\/_(layouts|api|vti_bin|vti_pvt|forms)\//.test(p) || /\.aspx$/.test(p)) {
     return false;
   }
-  return isAllowedHost(m[1].replace(/:\d+$/, ''));
+  return /\.(png|jpe?g|gif|webp)$/.test(p);
 }
 
 /** Maskiert eine (geprüfte) Adresse für CSS url("…") */

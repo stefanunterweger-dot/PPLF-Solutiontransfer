@@ -9,8 +9,8 @@ export interface IRgb { r: number; g: number; b: number }
 const HEX_RE = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 /** "#e2002a", "E2002A", "#e02" → IRgb; sonst undefined */
-export function parseHex(value: string | undefined): IRgb | undefined {
-  const m = HEX_RE.exec((value || '').trim());
+export function parseHex(value: unknown): IRgb | undefined {
+  const m = HEX_RE.exec(typeof value === 'string' ? value.trim() : '');
   if (!m) {
     return undefined;
   }
@@ -31,12 +31,12 @@ export function toHex(c: IRgb): string {
 }
 
 /** Gültige Farbe normalisiert (#RRGGBB) oder der Fallback */
-export function normalizeHex(value: string | undefined, fallback: string): string {
+export function normalizeHex(value: unknown, fallback: string): string {
   const c = parseHex(value);
   return c ? toHex(c) : fallback;
 }
 
-export function isValidHex(value: string | undefined): boolean {
+export function isValidHex(value: unknown): boolean {
   return !!parseHex(value);
 }
 

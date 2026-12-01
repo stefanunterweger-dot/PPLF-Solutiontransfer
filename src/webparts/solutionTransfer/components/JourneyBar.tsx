@@ -76,11 +76,16 @@ const EnvStop: React.FC<{ role: string; env?: IEnvironment }> = ({ role, env }) 
 export const JourneyBar: React.FC<IJourneyBarProps> = (props) => {
   const { kindLabel, kindIcon, backDisabled, onBack, source, target, objectName, stations, showStepper } = props;
 
+  // Aktueller Schritt: zuerst eine Station mit Problem, sonst die als "current" markierte
   let currentIndex = -1;
-  for (let i = 0; i < stations.length; i++) {
+  for (let i = 0; i < stations.length && currentIndex < 0; i++) {
+    if (stations[i].status === 'error') {
+      currentIndex = i;
+    }
+  }
+  for (let i = 0; i < stations.length && currentIndex < 0; i++) {
     if (stations[i].status === 'current') {
       currentIndex = i;
-      break;
     }
   }
 
@@ -121,7 +126,7 @@ export const JourneyBar: React.FC<IJourneyBarProps> = (props) => {
                   type="button"
                   className={styles.stationButton}
                   onClick={() => jump(s.targetId)}
-                  aria-current={s.status === 'current' ? 'step' : undefined}
+                  aria-current={i === currentIndex ? 'step' : undefined}
                   aria-label={`Schritt ${i + 1}: ${s.label} – ${STATUS_TEXT[s.status]}${s.note ? `, ${s.note}` : ''}`}
                 >
                   <span className={styles.stationDot} aria-hidden="true">

@@ -47,14 +47,15 @@ export const ProgressSection: React.FC<IProgressSectionProps> = (props) => {
   const [showLog, setShowLog] = React.useState(true);
   const logId = React.useId();
 
-  // Während des Transfers sichtbar; nach Abschluss eingeklappt (die Checkliste ist wichtiger)
-  React.useEffect(() => { setShowLog(running); }, [running]);
+  // Während des Transfers und nach einem Fehlschlag sichtbar; nach Erfolg eingeklappt (die Checkliste ist wichtiger)
+  const failed = !!result && !result.succeeded;
+  React.useEffect(() => { setShowLog(running || failed); }, [running, failed]);
 
   React.useEffect(() => {
     if (logRef.current) {
       logRef.current.scrollTop = logRef.current.scrollHeight;
     }
-  }, [log.length]);
+  }, [log.length, showLog]);
 
   return (
     <Stack tokens={{ childrenGap: 8 }}>

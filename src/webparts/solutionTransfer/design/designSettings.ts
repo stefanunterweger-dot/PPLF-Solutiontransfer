@@ -110,14 +110,19 @@ const GENERIC_FONTS = ['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy',
  * Schriftliste aus den Einstellungen (landet in CSS): je Name nur Buchstaben, Ziffern, Leerzeichen und Bindestrich,
  * höchstens 5 Namen; Namen werden in doppelte Anführungszeichen gesetzt (außer generische wie sans-serif).
  */
-export function cleanFontList(value: string | undefined): string {
-  return (value || '')
+export function cleanFontList(value: unknown): string {
+  return (typeof value === 'string' ? value : '')
     .split(',')
     .map(n => n.replace(/[^\w\s\-äöüÄÖÜß]/g, '').replace(/\s+/g, ' ').trim().substr(0, 60))
     .filter(n => !!n)
     .slice(0, 5)
     .map(n => GENERIC_FONTS.indexOf(n.toLowerCase()) >= 0 ? n.toLowerCase() : `"${n}"`)
     .join(', ');
+}
+
+/** Eigenschaften können per Seiten-JSON beliebige Typen enthalten → nur echte Zeichenketten übernehmen */
+function str(value: unknown, fallback: string): string {
+  return typeof value === 'string' ? value : fallback;
 }
 
 function pick<T extends string>(value: string | undefined, allowed: T[], fallback: T): T {
@@ -138,17 +143,17 @@ export function normalizeDesign(s: IDesignSettings | undefined): Required<IDesig
     primaryColor: normalizeHex(v.primaryColor, d.primaryColor),
     accentColor: normalizeHex(v.accentColor, d.accentColor),
     pageColor: normalizeHex(v.pageColor, d.pageColor),
-    pageImage: typeof v.pageImage === 'string' ? v.pageImage : d.pageImage,
+    pageImage: str(v.pageImage, d.pageImage),
     headerStyle: pick(v.headerStyle, ['bild', 'farbe', 'hell'], d.headerStyle),
-    headerImage: typeof v.headerImage === 'string' ? v.headerImage : d.headerImage,
+    headerImage: str(v.headerImage, d.headerImage),
     headerShade: num(v.headerShade, 0, 90, d.headerShade),
     headerSize: pick(v.headerSize, ['kompakt', 'normal', 'gross'], d.headerSize),
     logoMode: pick(v.logoMode, ['oebb', 'eigenes', 'aus'], d.logoMode),
-    logoUrl: typeof v.logoUrl === 'string' ? v.logoUrl : '',
-    subtitle: typeof v.subtitle === 'string' ? v.subtitle : d.subtitle,
-    greeting: typeof v.greeting === 'string' ? v.greeting : d.greeting,
-    welcomeTitle: (v.welcomeTitle || '').trim() || d.welcomeTitle,
-    welcomeText: typeof v.welcomeText === 'string' ? v.welcomeText : d.welcomeText,
+    logoUrl: str(v.logoUrl, ''),
+    subtitle: str(v.subtitle, d.subtitle),
+    greeting: str(v.greeting, d.greeting),
+    welcomeTitle: str(v.welcomeTitle, '').trim() || d.welcomeTitle,
+    welcomeText: str(v.welcomeText, d.welcomeText),
     tileStyle: pick(v.tileStyle, ['bild', 'symbol'], d.tileStyle),
     cornerRadius: num(v.cornerRadius, 0, 16, d.cornerRadius),
     cardStyle: pick(v.cardStyle, ['schatten', 'rahmen', 'flach'], d.cardStyle),
@@ -156,6 +161,15 @@ export function normalizeDesign(s: IDesignSettings | undefined): Required<IDesig
     fontFamily: cleanFontList(v.fontFamily),
     showStepper: v.showStepper !== false
   };
+}
+
+/** Wie resolveDesign, fällt bei unerwarteten Werten aber auf das Standard-Design zurück (Webpart bleibt bedienbar). */
+export function resolveDesignSafe(input: IDesignSettings | undefined): IResolvedDesign {
+  try {
+    return resolveDesign(input);
+  } catch {
+    return resolveDesign(undefined);
+  }
 }
 
 export interface IResolvedDesign {

@@ -25,20 +25,33 @@ describe('Farben', () => {
 });
 
 describe('Bild-Adressen (landen in CSS)', () => {
-  it('erlaubt nur https:// und serverrelative Adressen', () => {
-    expect(isSafeImageUrl('https://contoso.sharepoint.com/sites/a/SiteAssets/bild.jpg')).toBe(true);
-    expect(isSafeImageUrl('/sites/a/SiteAssets/bild.jpg')).toBe(true);
-    expect(isSafeImageUrl('http://example.com/a.png')).toBe(false);
-    // fremde Server (Datenschutz): nur SharePoint
-    expect(isSafeImageUrl('https://evil.example/a.png')).toBe(false);
-    expect(isSafeImageUrl('https://contoso.sharepoint.com@evil.example/a.png')).toBe(false);
-    expect(isSafeImageUrl('//evil.example/a.png')).toBe(false);
+  const HOST = 'contoso.sharepoint.com';
+
+  it('erlaubt nur Bilddateien aus dem eigenen SharePoint-Mandanten', () => {
+    expect(isSafeImageUrl('https://contoso.sharepoint.com/sites/a/SiteAssets/bild.jpg', HOST)).toBe(true);
+    expect(isSafeImageUrl('https://contoso-my.sharepoint.com/personal/x/Documents/foto.png', HOST)).toBe(true);
+    expect(isSafeImageUrl('/sites/a/SiteAssets/bild.jpg', HOST)).toBe(true);
+    expect(isSafeImageUrl('/sites/a/SiteAssets/bild.webp?width=800', HOST)).toBe(true);
+    // fremder Mandant, fremde Server, unsichere Schemata
+    expect(isSafeImageUrl('https://attacker.sharepoint.com/sites/x/p.png', HOST)).toBe(false);
+    expect(isSafeImageUrl('https://evil.example/a.png', HOST)).toBe(false);
+    expect(isSafeImageUrl('https://contoso.sharepoint.com@evil.example/a.png', HOST)).toBe(false);
+    expect(isSafeImageUrl('http://contoso.sharepoint.com/a.png', HOST)).toBe(false);
+    expect(isSafeImageUrl('//evil.example/a.png', HOST)).toBe(false);
     // eslint-disable-next-line no-script-url
-    expect(isSafeImageUrl('javascript:alert(1)')).toBe(false);
-    expect(isSafeImageUrl('data:image/svg+xml,<svg/>')).toBe(false);
-    expect(isSafeImageUrl('https://contoso.sharepoint.com/b.png\n}')).toBe(false);
-    expect(isSafeImageUrl('https://contoso.sharepoint.com/b<script>.png')).toBe(false);
-    expect(isSafeImageUrl('https://contoso.sharepoint.com/b\\c.png')).toBe(false);
+    expect(isSafeImageUrl('javascript:alert(1)', HOST)).toBe(false);
+    expect(isSafeImageUrl('data:image/svg+xml,<svg/>', HOST)).toBe(false);
+    // nur Bilder, keine SharePoint-Seiten oder Schnittstellen
+    expect(isSafeImageUrl('/_layouts/15/SignOut.aspx', HOST)).toBe(false);
+    expect(isSafeImageUrl('/_api/web/currentuser', HOST)).toBe(false);
+    expect(isSafeImageUrl('/sites/a/_api/x.png', HOST)).toBe(false);
+    expect(isSafeImageUrl('/sites/a/SitePages/Home.aspx', HOST)).toBe(false);
+    expect(isSafeImageUrl('/sites/a/doc.txt', HOST)).toBe(false);
+    // Steuerzeichen, Klammern, keine Zeichenkette
+    expect(isSafeImageUrl('/sites/a/b.png\n}', HOST)).toBe(false);
+    expect(isSafeImageUrl('/sites/a/b<script>.png', HOST)).toBe(false);
+    expect(isSafeImageUrl('/sites/a/b\\c.png', HOST)).toBe(false);
+    expect(isSafeImageUrl(42, HOST)).toBe(false);
   });
 
   it('maskiert Anführungszeichen, Klammern und Leerzeichen', () => {
@@ -47,9 +60,10 @@ describe('Bild-Adressen (landen in CSS)', () => {
   });
 
   it('lässt keinen CSS-Ausbruch über eine Bild-Adresse zu', () => {
-    const style = backgroundStyle('https://contoso.sharepoint.com/x.png") ; } body { display:none', { base: '#000000', line: '#FFFFFF', accent: '#E2002A' });
+    const colors = { base: '#000000', line: '#FFFFFF', accent: '#E2002A' };
+    expect(backgroundStyle('/sites/a/x.png") ; } body { display:none', colors)).toBeUndefined();
+    const style = backgroundStyle('/sites/a/x") ; }.png', colors);
     const img = String(style && style.backgroundImage);
-    // genau ein url("…") ohne rohe Anführungszeichen oder Klammern im Inneren
     expect(img.indexOf('url("')).toBe(0);
     expect(img.slice(5, -2)).not.toMatch(/["'()]/);
   });
@@ -58,6 +72,7 @@ describe('Bild-Adressen (landen in CSS)', () => {
     expect(motifOf(presetValue('gleise'))).toBe('gleise');
     expect(motifOf('preset:unbekannt')).toBeUndefined();
     expect(motifOf('https://a/b.png')).toBeUndefined();
+    expect(motifOf(7)).toBeUndefined();
   });
 });
 
@@ -75,6 +90,15 @@ describe('Design-Einstellungen', () => {
     expect(d.headerShade).toBe(0);
     expect(d.headerStyle).toBe('bild');
     expect(d.primaryColor).toBe('#E2002A');
+  });
+
+  it('übersteht Werte, die keine Zeichenketten sind (z. B. aus bearbeitetem Seiten-JSON)', () => {
+    const odd = { welcomeTitle: 1, fontFamily: ['Arial'], primaryColor: 5, pageImage: {}, greeting: null } as unknown as Parameters<typeof normalizeDesign>[0];
+    const d = normalizeDesign(odd);
+    expect(d.welcomeTitle).toBe('Was möchtest du übertragen?');
+    expect(d.fontFamily).toBe('');
+    expect(d.primaryColor).toBe('#E2002A');
+    expect(resolveDesign(odd).vars['--pplf-primary']).toBe('#E2002A');
   });
 
   it('liefert für ältere Webparts ohne Design-Einstellungen das ÖBB-Design', () => {

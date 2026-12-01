@@ -4,7 +4,7 @@ import {
   PivotItem, PrimaryButton, Spinner, SpinnerSize, Stack, Text, TextField
 } from '@fluentui/react';
 import { ThemeProvider } from '@fluentui/react/lib/Theme';
-import { resolveDesign } from '../design/designSettings';
+import { resolveDesignSafe } from '../design/designSettings';
 import { rgba } from '../design/color';
 import { backgroundStyle, isCustomImage, motifOf, presetValue } from '../design/backgrounds';
 import { DesignContext, DesignStyle, scopeClassFor, useDesign, useLayerProps } from '../design/DesignScope';
@@ -44,6 +44,8 @@ import { jumpTo } from './jump';
 interface IIssue {
   level: 'error' | 'warning' | 'info';
   text: string;
+  /** Betroffener Abschnitt (für Status von Station/Abschnitt "Optionen") */
+  section?: 'optionen';
   /** Abschnitt, in dem das Thema gelöst wird (Sprung-Link) */
   targetId?: string;
 }
@@ -162,7 +164,10 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const [running, setRunning] = React.useState(false);
   const [steps, setSteps] = React.useState<ITransferStep[]>([]);
   const [log, setLog] = React.useState<ILogLine[]>([]);
-  const [result, setResult] = React.useState<{ succeeded: boolean; message: string; nextSteps?: INextStep[]; warning?: boolean }>();
+  const [result, setResult] = React.useState<{ succeeded: boolean; message: string; nextSteps?: INextStep[]; warning?: boolean; exportOnly?: boolean }>();
+  // Zu welcher Auswahl gehört das Ergebnis? Ändert sich Quelle/Ziel/Inhalt danach, gilt es als veraltet
+  const [resultKey, setResultKey] = React.useState<string>();
+  const [prepareCount, setPrepareCount] = React.useState(0);
   const [exportFile, setExportFile] = React.useState<ISolutionFile>();
   const [backupFile, setBackupFile] = React.useState<ISolutionFile>();
   const [historyToken, setHistoryToken] = React.useState(0);
@@ -364,6 +369,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         return;
       }
       tempPackageRef.current = { instanceUrl: src.instanceUrl, solutionId: pkg.solutionid };
+      setPrepareCount(c => c + 1);
       setPreparedObjectId(obj.id);
       setTransferredObjectId(undefined);
       setSolution(pkg);
@@ -663,30 +669,38 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     if (!solution || !target) {
       return list;
     }
+    if (analysisError) {
+      list.push({ level: 'error', text: `Die Prüfung im Ziel ist fehlgeschlagen: ${analysisError}`, targetId: `${idBase}-sec2` });
+    }
+    if (content && content.total === 0) {
+      list.push({ level: 'warning', text: `${isObjectMode ? 'Das Transfer-Paket' : 'Die Solution'} ist leer – es würde nichts übertragen.`, targetId: `${idBase}-sec31` });
+    }
     if (isProd && !props.allowProductionTarget) {
       list.push({ level: 'error', text: `Import in Produktionsumgebungen ist in den Webpart-Einstellungen deaktiviert${prodSuffix}.` });
     }
     if (isProd && !options.managed && !props.allowUnmanagedToProduction) {
-      list.push({ level: 'error', text: isObjectMode
+      list.push({ level: 'error', section: 'optionen', targetId: `${idBase}-sec4`, text: isObjectMode
         ? `In Produktionsumgebungen ist nur die „Fertige, schreibgeschützte Version“ erlaubt${prodSuffix} – bitte unter „Optionen“ auswählen.`
         : `Nicht verwaltete Solutions dürfen nicht in Produktion importiert werden${prodSuffix}. Bitte "Verwaltet" wählen.` });
     }
     if (bumpVersion && !isValidVersion(options.newVersion)) {
-      list.push({ level: 'error', text: `"${options.newVersion}" ist keine gültige Versionsnummer (z. B. 1.0.0.1).` });
+      list.push({ level: 'error', section: 'optionen', targetId: `${idBase}-sec4`, text: `"${options.newVersion}" ist keine gültige Versionsnummer (z. B. 1.0.0.1).` });
     }
     if (targetSolution) {
       if (targetSolution.ismanaged && !options.managed) {
-        list.push({ level: 'error', text: `Im Ziel ist die Solution verwaltet installiert (${targetSolution.version}). Ein nicht verwalteter Import ist nicht möglich.` });
+        list.push({ level: 'error', section: 'optionen', targetId: `${idBase}-sec4`, text: `Im Ziel ist die Solution verwaltet installiert (${targetSolution.version}). Ein nicht verwalteter Import ist nicht möglich.` });
       }
       if (!targetSolution.ismanaged && options.managed) {
-        list.push({ level: 'error', text: `Im Ziel existiert die Solution nicht verwaltet (${targetSolution.version}). Ein verwalteter Import ist erst nach dem Löschen der nicht verwalteten Solution möglich.` });
+        list.push({ level: 'error', section: 'optionen', targetId: `${idBase}-sec4`, text: `Im Ziel existiert die Solution nicht verwaltet (${targetSolution.version}). Ein verwalteter Import ist erst nach dem Löschen der nicht verwalteten Solution möglich.` });
       }
       const cmp = compareVersions(effectiveVersion, targetSolution.version);
       if (targetSolution.ismanaged && options.managed && cmp < 0) {
-        list.push({ level: 'error', text: `Die Version ${effectiveVersion} ist älter als die installierte Version ${targetSolution.version}. Ein Downgrade ist nicht möglich – Version erhöhen.` });
+        list.push({ level: 'error', section: 'optionen', targetId: `${idBase}-sec4`, text: `Die Version ${effectiveVersion} ist älter als die installierte Version ${targetSolution.version}. Ein Downgrade ist nicht möglich – Version erhöhen.` });
       } else if (targetSolution.ismanaged && options.managed && cmp === 0) {
         list.push({
           level: options.upgrade ? 'error' : 'warning',
+          section: 'optionen',
+          targetId: `${idBase}-sec4`,
           text: isObjectMode
             ? 'Diese Version ist im Ziel schon installiert. Bitte „Andere Auswahl“ und neu vorbereiten.'
             : `Die Version ${effectiveVersion} ist bereits im Ziel installiert.${options.upgrade ? ' Ein Upgrade benötigt eine höhere Version.' : ' Tipp: Version vor dem Export erhöhen.'}`
@@ -749,7 +763,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     return list;
   }, [solution, target, targetSolution, options, bumpVersion, envVars, envVarValues, connRefs, connectionSelection, effectiveVersion,
-    sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content]);
+    sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content, analysisError]);
 
   const hasErrors = issues.some(i => i.level === 'error');
   // Erst starten, wenn alle Prüfungen fertig sind (Rechte, Inhalt → Plug-ins/Rollen, Abhängigkeiten)
@@ -772,11 +786,26 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     : undefined;
   const stationOf = (done: boolean, error?: boolean, warning?: boolean): StationStatus =>
     error ? 'error' : done ? (warning ? 'warning' : 'done') : 'todo';
+
+  // Ergebnis nur zeigen, solange es zur aktuellen Auswahl gehört (sonst z. B. nach Ziel-Wechsel veraltet)
+  const runKeyNow = `${kind || ''}|${source ? source.id : ''}|${target ? target.id : ''}|` +
+    `${isObjectMode ? (selectedObject ? selectedObject.id : '') : (solution ? solution.solutionid : '')}|${isObjectMode ? prepareCount : 0}`;
+  const resultCurrent = result && !running && resultKey === runKeyNow ? result : undefined;
+  const transferDone = !!resultCurrent && resultCurrent.succeeded && !resultCurrent.exportOnly;
+
   const missingVarCount = envVars.filter(v => !(envVarValues[v.schemaname.toLowerCase()] || v.targetValue || v.defaultValue)).length;
   const unboundRefCount = connRefs.filter(r => !connectionSelection[r.logicalName.toLowerCase()] && !r.targetConnectionId).length;
   const werteOpen = missingVarCount + unboundRefCount;
-  const werteStatus: SectionStatus = pruefungActive && !pruefungPending ? (werteOpen > 0 ? 'warning' : 'done') : undefined;
+  const werteReady = pruefungActive && !pruefungPending && !analysisError;
+  const werteStatus: SectionStatus = werteReady ? (werteOpen > 0 ? 'warning' : 'done') : undefined;
+  const optionErrors = issues.filter(i => i.section === 'optionen' && i.level === 'error').length;
+  const optionWarnings = issues.filter(i => i.section === 'optionen' && i.level === 'warning').length;
+  const optionenStatus: SectionStatus = pruefungActive && !pruefungPending
+    ? (optionErrors > 0 ? 'error' : optionWarnings > 0 ? 'warning' : undefined)
+    : undefined;
   const optionNote = isObjectMode ? (options.managed ? 'schreibgeschützt' : 'bearbeitbare Kopie') : (options.managed ? 'verwaltet' : 'nicht verwaltet');
+  const errorCount = issues.filter(i => i.level === 'error').length;
+  const warningCount = issues.filter(i => i.level === 'warning').length;
   const stations: IStation[] = [
     { key: 'quelle', label: 'Quelle', status: stationOf(quelleDone, sourceBlocked), targetId: secId(1), note: quelleDone && source ? source.displayName : undefined },
     {
@@ -787,36 +816,48 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       key: 'pruefung', label: 'Prüfung', targetId: secId(3),
       status: pruefungActive && !pruefungPending ? stationOf(true, hasErrors, hasWarnings) : 'todo',
       note: pruefungActive && pruefungPending ? 'läuft …'
-        : pruefungActive ? (hasErrors ? `${issues.filter(i => i.level === 'error').length} Problem${issues.filter(i => i.level === 'error').length === 1 ? '' : 'e'}`
-          : hasWarnings ? `${issues.filter(i => i.level === 'warning').length} Hinweis${issues.filter(i => i.level === 'warning').length === 1 ? '' : 'e'}` : 'alles ok')
+        : pruefungActive ? (hasErrors ? `${errorCount} Problem${errorCount === 1 ? '' : 'e'}`
+          : hasWarnings ? `${warningCount} Hinweis${warningCount === 1 ? '' : 'e'}` : 'alles ok')
           : undefined
     },
-    { key: 'optionen', label: 'Optionen', status: pruefungActive && !pruefungPending ? 'done' : 'todo', targetId: secId(4), note: pruefungActive && !pruefungPending ? optionNote : undefined },
+    {
+      key: 'optionen', label: 'Optionen', targetId: secId(4),
+      status: pruefungActive && !pruefungPending ? stationOf(true, optionErrors > 0, optionWarnings > 0) : 'todo',
+      note: pruefungActive && !pruefungPending ? optionNote : undefined
+    },
     {
       key: 'werte', label: 'Werte', targetId: secId(5),
-      status: pruefungActive && !pruefungPending ? stationOf(true, false, werteOpen > 0) : 'todo',
-      note: pruefungActive && !pruefungPending ? (werteOpen > 0 ? `${werteOpen} offen` : 'vollständig') : undefined
+      status: werteReady ? stationOf(true, false, werteOpen > 0) : 'todo',
+      note: werteReady ? (werteOpen > 0 ? `${werteOpen} offen` : 'vollständig') : undefined
     },
     {
       key: 'ausfuehren', label: 'Ausführen', targetId: secId(6),
-      status: result && !running ? stationOf(result.succeeded, !result.succeeded, !!result.warning) : 'todo',
-      note: running ? 'läuft …' : result && !running ? (result.succeeded ? 'abgeschlossen' : 'fehlgeschlagen') : undefined
+      status: resultCurrent ? stationOf(resultCurrent.succeeded, !resultCurrent.succeeded, !!resultCurrent.warning) : 'todo',
+      note: running ? 'läuft …' : resultCurrent
+        ? (resultCurrent.succeeded ? (resultCurrent.exportOnly ? 'exportiert' : 'abgeschlossen') : 'fehlgeschlagen')
+        : undefined
     }
   ];
-  if (result && result.succeeded && !running) {
-    // Der Transfer selbst belegt, dass die Schritte davor erledigt waren
+  if (transferDone) {
+    // Der erfolgreiche Transfer belegt, dass die Schritte davor erledigt waren
     for (let i = 0; i < stations.length - 1; i++) {
       stations[i] = { ...stations[i], status: 'done' };
     }
   }
-  for (let i = 0; i < stations.length; i++) {
-    if (stations[i].status === 'todo') {
-      stations[i] = { ...stations[i], status: 'current' };
-      break;
+  // Aktueller Schritt: zuerst ein Problem, sonst der erste offene Schritt
+  let currentIdx = -1;
+  for (let i = 0; i < stations.length && currentIdx < 0; i++) {
+    if (stations[i].status === 'error') {
+      currentIdx = i;
     }
   }
-
-  const activeKey = (stations.filter(x => x.status === 'current')[0] || { key: '' }).key;
+  for (let i = 0; i < stations.length && currentIdx < 0; i++) {
+    if (stations[i].status === 'todo') {
+      currentIdx = i;
+      stations[i] = { ...stations[i], status: 'current' };
+    }
+  }
+  const activeKey = currentIdx >= 0 ? stations[currentIdx].key : '';
   const activeSec = activeKey === 'quelle' ? 1 : activeKey === 'ziel' ? 2 : activeKey === 'pruefung' ? 3 : activeKey === 'optionen' ? 4
     : activeKey === 'werte' ? 5 : activeKey === 'ausfuehren' ? 6 : 0;
 
@@ -825,30 +866,31 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const checkTiles: ICheckTile[] = [
     {
       key: 'inhalt', icon: isObjectMode ? 'Package' : 'Package', label: isObjectMode ? 'Das kommt mit' : 'Inhalt', targetId: secId(31),
-      state: (contentLoading ? 'pending' : contentError ? 'warning' : content ? (content.total === 0 ? 'error' : 'ok') : 'idle') as CheckState,
+      state: (contentLoading ? 'pending' : contentError ? 'warning' : content ? (content.total === 0 ? 'warning' : 'ok') : 'idle') as CheckState,
       value: contentLoading ? 'wird gelesen …' : contentError ? 'nicht lesbar' : content ? (content.total === 0 ? 'leer' : `${content.total} Teil${content.total === 1 ? '' : 'e'}`) : '–'
     },
     {
       key: 'vollstaendig', icon: 'BulletedTreeList', label: 'Vollständigkeit', targetId: secId(32),
       state: (depLoading ? 'pending' : depError ? 'warning' : !depReport ? 'idle'
-        : missingTargetSolutions > 0 ? 'error' : depReport.notInSolution.length > 0 ? 'warning' : 'ok') as CheckState,
+        : missingTargetSolutions > 0 || depReport.notInSolution.length > 0 ? 'warning' : 'ok') as CheckState,
       value: depLoading ? 'wird geprüft …' : depError ? 'nicht prüfbar' : !depReport ? '–'
         : missingTargetSolutions > 0 ? `${missingTargetSolutions} Solution${missingTargetSolutions === 1 ? '' : 's'} fehlt im Ziel`
           : depReport.notInSolution.length > 0 ? `${depReport.notInSolution.length} Teil${depReport.notInSolution.length === 1 ? '' : 'e'} nicht dabei` : 'alles dabei'
     },
     {
       key: 'rechte', icon: 'Permissions', label: 'Deine Rechte', targetId: secId(33),
-      state: (sourceAccessLoading || targetAccessLoading ? 'pending' : !target ? 'idle'
-        : sourceBlocked || targetBlocked ? 'error'
+      state: (sourceAccessLoading || targetAccessLoading ? 'pending' : sourceBlocked ? 'error' : !target ? 'idle'
+        : targetBlocked ? 'error'
           : sourceAccess?.status === 'error' || targetAccess?.status === 'error' ? 'warning' : 'ok') as CheckState,
-      value: sourceAccessLoading || targetAccessLoading ? 'wird geprüft …' : !target ? 'Ziel wählen'
+      value: sourceAccessLoading || targetAccessLoading ? 'wird geprüft …'
+        : sourceBlocked && !target ? 'fehlen in der Quelle' : !target ? 'Ziel wählen'
         : sourceBlocked || targetBlocked ? `fehlen ${sourceBlocked && targetBlocked ? 'in Quelle und Ziel' : sourceBlocked ? 'in der Quelle' : 'im Ziel'}`
           : sourceAccess?.status === 'error' || targetAccess?.status === 'error' ? 'nicht prüfbar' : 'Quelle und Ziel ok'
     },
     {
       key: 'verbindungen', icon: 'PlugConnected', label: 'Verbindungen', targetId: secId(34),
-      state: (analyzing ? 'pending' : connRefs.length === 0 ? 'ok' : !target ? 'idle' : unboundRefs > 0 ? 'warning' : 'ok') as CheckState,
-      value: analyzing ? 'wird geprüft …' : connRefs.length === 0 ? 'keine nötig' : !target ? `${connRefs.length} benötigt`
+      state: (analyzing ? 'pending' : analysisError ? 'warning' : connRefs.length === 0 ? 'ok' : !target ? 'idle' : unboundRefs > 0 ? 'warning' : 'ok') as CheckState,
+      value: analyzing ? 'wird geprüft …' : analysisError ? 'nicht prüfbar' : connRefs.length === 0 ? 'keine nötig' : !target ? `${connRefs.length} benötigt`
         : unboundRefs > 0 ? `${unboundRefs} noch offen` : 'alle zugeordnet'
     }
   ];
@@ -858,18 +900,27 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const warningIssues = issues.filter(i => i.level === 'warning');
   let readyTitle: string;
   let readyText = '';
-  let readyState: 'ok' | 'warn' | 'wait' = 'wait';
+  let readyState: 'ok' | 'warn' | 'wait' | 'error' = 'wait';
   let readyJump: string | undefined;
   if (running) {
     readyTitle = 'Transfer läuft …';
     readyText = 'Bitte das Fenster offen lassen. Den Fortschritt siehst du unten.';
-  } else if (result) {
-    readyTitle = result.succeeded ? 'Transfer abgeschlossen' : 'Transfer fehlgeschlagen';
-    readyText = result.succeeded ? 'Das Ergebnis und was du jetzt noch tun solltest, steht unten.' : 'Die Details stehen unten im Protokoll.';
-    readyState = result.succeeded ? (result.warning ? 'warn' : 'ok') : 'wait';
+  } else if (resultCurrent && resultCurrent.exportOnly) {
+    readyTitle = resultCurrent.succeeded ? 'Export abgeschlossen' : 'Export fehlgeschlagen';
+    readyText = resultCurrent.succeeded ? 'Die Datei steht unten zum Herunterladen bereit.' : 'Die Details stehen unten im Protokoll.';
+    readyState = resultCurrent.succeeded ? 'ok' : 'error';
+  } else if (resultCurrent) {
+    readyTitle = resultCurrent.succeeded ? 'Transfer abgeschlossen' : 'Transfer fehlgeschlagen';
+    readyText = resultCurrent.succeeded ? 'Das Ergebnis und was du jetzt noch tun solltest, steht unten.' : 'Die Details stehen unten im Protokoll.';
+    readyState = resultCurrent.succeeded ? (resultCurrent.warning ? 'warn' : 'ok') : 'error';
   } else if (!source || !solution || !objectReady) {
     readyTitle = 'Noch nicht bereit';
     readyText = isObjectMode ? 'Wähle zuerst Quelle und Objekt und tippe auf „Weiter: vorbereiten und prüfen“.' : 'Wähle zuerst die Quell-Umgebung und eine Solution.';
+  } else if (sourceBlocked) {
+    readyTitle = 'Noch nicht bereit – dir fehlen Rechte in der Quelle';
+    readyText = sourceAccess?.status === 'noAccess' ? 'Du hast keinen Zugriff auf die Quell-Umgebung.' : `Es fehlt: ${sourceMissing.map(m => m.label).join(', ')}.`;
+    readyState = 'error';
+    readyJump = target ? secId(33) : secId(1);
   } else if (!target) {
     readyTitle = 'Noch nicht bereit';
     readyText = 'Wähle eine Ziel-Umgebung – danach prüft das Webpart alles automatisch.';
@@ -893,7 +944,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     readyTitle = 'Noch nicht bereit';
     readyText = 'Bitte die Hinweise oben ansehen.';
   }
-  const readyDark = readyState !== 'wait' || running;
+  const readyDark = readyState === 'ok' || readyState === 'warn' || running;
   const readyArt = designCtx ? backgroundStyle(
     motifOf(designCtx.design.settings.headerImage) ? designCtx.design.settings.headerImage : presetValue('gleise'),
     { base: designCtx.design.headerBase, line: '#FFFFFF', accent: designCtx.design.settings.primaryColor }
@@ -965,6 +1016,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     setSteps(buildSteps(plan));
     setLog([]);
     setResult(undefined);
+    setResultKey(runKeyNow);
     setExportFile(undefined);
     setBackupFile(undefined);
     setLastTarget(plan.target);
@@ -975,7 +1027,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         onLog: addLog,
         onFile: (kind, file) => kind === 'export' ? setExportFile(file) : setBackupFile(file)
       }, props.logListId ? { service: logService, listId: props.logListId } : undefined);
-      setResult({ succeeded: r.succeeded, message: r.message, nextSteps: r.nextSteps, warning: r.warning });
+      setResult({ succeeded: r.succeeded, message: r.message, nextSteps: r.nextSteps, warning: r.warning, exportOnly });
       if (plan.object) {
         // Transfer-Paket existiert nicht mehr – für einen weiteren Transfer neu vorbereiten
         setSolution(undefined);
@@ -990,7 +1042,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       }
     } catch (e) {
       addLog('error', errorMessage(e));
-      setResult({ succeeded: false, message: errorMessage(e) });
+      setResult({ succeeded: false, message: errorMessage(e), exportOnly });
     } finally {
       setRunning(false);
       setHistoryToken(t => t + 1);
@@ -1299,7 +1351,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                 </Section>
               )}
 
-              <Section n={4} id={secId(4)} active={activeSec === 4} title="Optionen">
+              <Section n={4} id={secId(4)} active={activeSec === 4} title="Optionen" status={optionenStatus}>
                 <div className={styles.columns}>
                   <Stack tokens={{ childrenGap: 10 }}>
                     <OptionCards
@@ -1424,11 +1476,16 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
               )}
 
               <Section n={6} id={secId(6)} active={activeSec === 6} title="Ausführen">
-                <div className={readyDark ? styles.readyPanel : `${styles.readyPanel} ${styles.readyLight}`}>
+                <div className={[styles.readyPanel, readyDark ? '' : styles.readyLight, readyState === 'error' ? styles.readyError : ''].join(' ')}>
                   {readyDark && readyArt && <div className={styles.readyArt} style={readyArt} aria-hidden="true" />}
                   <div className={styles.readyHead}>
-                    <span className={[styles.readyIcon, readyState === 'ok' ? styles.readyIconOk : readyState === 'warn' ? styles.readyIconWarn : ''].join(' ')} aria-hidden="true">
-                      <Icon iconName={readyState === 'ok' ? 'CheckMark' : readyState === 'warn' ? 'Warning' : running ? 'Sync' : 'Clock'} />
+                    <span
+                      className={[styles.readyIcon, readyState === 'ok' ? styles.readyIconOk : readyState === 'warn' ? styles.readyIconWarn
+                        : readyState === 'error' ? styles.readyIconError : ''].join(' ')}
+                      aria-hidden="true"
+                    >
+                      <Icon iconName={readyState === 'ok' ? 'CheckMark' : readyState === 'warn' ? 'Warning' : readyState === 'error' ? 'Cancel'
+                        : running ? 'Sync' : 'Clock'} />
                     </span>
                     <div role="status">
                       <p className={styles.readyTitle}>{readyTitle}</p>
@@ -1441,12 +1498,16 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     </div>
                   </div>
                   <div className={styles.readyActions}>
-                    {running ? null : result ? (
+                    {running ? null : resultCurrent && !resultCurrent.exportOnly ? (
                       <>
                         <PrimaryButton iconProps={{ iconName: 'Home' }} text="Neuen Transfer beginnen" onClick={() => selectKind(undefined)} />
                         {!isObjectMode && canTransfer && (
                           <DefaultButton className={readyDark ? styles.ghostButton : undefined} iconProps={{ iconName: 'Switch' }}
                             text="Noch einmal übertragen" onClick={() => setConfirmOpen('transfer')} />
+                        )}
+                        {canExport && (
+                          <DefaultButton className={readyDark ? styles.ghostButton : undefined} iconProps={{ iconName: 'Download' }}
+                            text="Nur exportieren" onClick={() => setConfirmOpen('export')} />
                         )}
                       </>
                     ) : (
@@ -1466,8 +1527,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                         />
                       </>
                     )}
-                    {!running && (target || lastTarget) && (
-                      <Link href={targetListUrl(kind, (lastTarget && result ? lastTarget : target as IEnvironment).id)} target="_blank" rel="noreferrer" underline>
+                    {!running && (target || (resultCurrent && lastTarget)) && (
+                      <Link href={targetListUrl(kind, (resultCurrent && lastTarget ? lastTarget : target as IEnvironment).id)} target="_blank" rel="noreferrer" underline>
                         {kind === 'flow' ? 'Flows im Ziel öffnen' : kind === 'app' ? 'Apps im Ziel öffnen' : kind === 'agent' ? 'Agents im Ziel öffnen' : 'Lösungen im Ziel öffnen'}
                       </Link>
                     )}
@@ -1595,7 +1656,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
  */
 const SolutionTransfer: React.FC<ISolutionTransferProps> = (props) => {
   const designKey = JSON.stringify(props.design || {});
-  const design = React.useMemo(() => resolveDesign(JSON.parse(designKey)), [designKey]);
+  const design = React.useMemo(() => resolveDesignSafe(JSON.parse(designKey)), [designKey]);
   const scopeClass = scopeClassFor(props.instanceId);
   const ctx = React.useMemo(() => ({ design, scopeClass }), [design, scopeClass]);
   const pageArt = React.useMemo(() => {

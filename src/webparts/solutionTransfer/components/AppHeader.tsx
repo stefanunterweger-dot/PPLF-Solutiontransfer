@@ -66,7 +66,7 @@ export const AppHeader: React.FC<IAppHeaderProps> = ({ title, firstName, environ
             <span className={styles.headerLogo}><OebbLogo color={logoColor} height={logoHeight} /></span>
           )}
           {customLogo && (
-            <span className={styles.headerLogo}><img src={customLogo} alt="" style={{ height: logoHeight, width: 'auto', display: 'block' }} /></span>
+            <span className={styles.headerLogo}><img src={customLogo} alt="" style={{ maxHeight: logoHeight, height: logoHeight, width: 'auto', display: 'block' }} /></span>
           )}
           {s.logoMode !== 'aus' && (s.logoMode === 'oebb' || customLogo) && <span className={styles.headerDivider} aria-hidden="true" />}
           <div className={styles.headerText}>

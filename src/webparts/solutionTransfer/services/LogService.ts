@@ -15,6 +15,16 @@ export const LOG_FIELDS = {
   kind: 'PPLFTransferType'
 };
 
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Listen-ID landet im REST-Pfad → nur echte GUIDs zulassen */
+function checkListId(listId: string): string {
+  if (!GUID_RE.test(listId || '')) {
+    throw new Error('Ungültige Protokoll-Liste. Bitte in den Webpart-Einstellungen neu auswählen.');
+  }
+  return listId;
+}
+
 const KIND_TEXT: Record<string, string> = { solution: 'Solution', flow: 'Flow', app: 'App', agent: 'Agent' };
 
 function kindFromText(text: string | undefined): 'solution' | 'flow' | 'app' | 'agent' | undefined {
@@ -67,7 +77,7 @@ export class LogService {
       body[LOG_FIELDS.kind] = KIND_TEXT[entry.kind] || entry.kind;
     }
     const post = (b: Record<string, unknown>): Promise<SPHttpClientResponse> => this._spHttp.post(
-      `${this._webUrl}/_api/web/lists(guid'${listId}')/items`,
+      `${this._webUrl}/_api/web/lists(guid'${checkListId(listId)}')/items`,
       SPHttpClient.configurations.v1,
       {
         headers: { 'Accept': NOMETA, 'Content-Type': NOMETA },
@@ -89,7 +99,7 @@ export class LogService {
     const base = ['Id', 'Title', 'Created', 'Author/Title', f.solutionName, f.version, f.sourceEnv, f.targetEnv,
       f.managed, f.status, f.message, f.duration];
     const url = (fields: string[]): string =>
-      `${this._webUrl}/_api/web/lists(guid'${listId}')/items?$select=${fields.join(',')}&$expand=Author&$orderby=Id desc&$top=${top}`;
+      `${this._webUrl}/_api/web/lists(guid'${checkListId(listId)}')/items?$select=${fields.join(',')}&$expand=Author&$orderby=Id desc&$top=${top}`;
     let response = await this._spHttp.get(url([...base, f.kind]), SPHttpClient.configurations.v1, { headers: { Accept: NOMETA } });
     if (!response.ok && response.status === 400) {
       // Ältere Protokoll-Listen ohne Spalte "Typ"
@@ -112,7 +122,9 @@ export class LogService {
       durationSec: (i[f.duration] as number) || 0,
       created: i.Created as string,
       author: ((i.Author as { Title?: string }) || {}).Title || '',
-      kind: kindFromText(i[f.kind] as string | undefined)
+      // Ältere Listen ohne Spalte "Typ": Art aus dem Namen des Transfer-Pakets ableiten (pplf_xfer_<art>_…)
+      kind: kindFromText(i[f.kind] as string | undefined) ||
+        kindFromText((/^pplf_xfer_(flow|app|agent)_/i.exec((i[f.solutionName] as string) || '') || ['', ''])[1])
     }));
   }
 }

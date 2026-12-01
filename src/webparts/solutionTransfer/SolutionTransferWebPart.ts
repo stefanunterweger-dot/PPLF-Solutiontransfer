@@ -25,7 +25,19 @@ import type * as PaneFields from './propertyPane/customFields';
 const DESIGN_CHOICE_DEFAULTS: (keyof IDesignSettings)[] = [
   'designPreset', 'headerStyle', 'headerSize', 'logoMode', 'tileStyle', 'cardStyle', 'density', 'cornerRadius', 'headerShade', 'showStepper'
 ];
-const FIRST_NAME_KEY = 'pplf-solutiontransfer-firstname-v1';
+const FIRST_NAME_KEY = 'pplf-solutiontransfer-firstname-v2';
+
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isGuid(value: unknown): value is string {
+  return typeof value === 'string' && GUID_RE.test(value);
+}
+
+/** Nur https-Links ohne Leer-/Steuerzeichen (verhindert z. B. javascript:-Links aus dem Seiten-JSON) */
+function safeHttpsUrl(value: unknown): string | undefined {
+  const v = typeof value === 'string' ? value.trim() : '';
+  return /^https:\/\/[^\s"'<>]+$/i.test(v) ? v : undefined;
+}
 
 export interface ISolutionTransferWebPartProps extends IDesignSettings {
   title: string;
@@ -72,7 +84,7 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
       return;
     }
     try {
-      const cached = sessionStorage.getItem(FIRST_NAME_KEY);
+      const cached = sessionStorage.getItem(this._firstNameKey());
       if (cached !== null) {
         this._firstName = cached || undefined;
         return;
@@ -80,14 +92,20 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
     } catch {
       // Speicher nicht verfügbar
     }
-    this._assets.getMyFirstName(this.context.pageContext.user.displayName)
+    this._assets.getMyFirstName(this.context.pageContext.user.loginName, this.context.pageContext.user.displayName)
       .then(name => {
-        try { sessionStorage.setItem(FIRST_NAME_KEY, name || ''); } catch { /* egal */ }
+        if (name) {
+          try { sessionStorage.setItem(this._firstNameKey(), name); } catch { /* egal */ }
+        }
         if (name && !this._disposed && this._root) {
           this._firstName = name;
           this.render();
         }
       }, () => undefined);
+  }
+
+  private _firstNameKey(): string {
+    return `${FIRST_NAME_KEY}:${(this.context.pageContext.user.loginName || '').toLowerCase()}`;
   }
 
   protected async loadPropertyPaneResources(): Promise<void> {
@@ -100,8 +118,9 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
   public render(): void {
     const element: React.ReactElement<ISolutionTransferProps> = React.createElement(SolutionTransfer, {
       title: this.properties.title,
-      logListId: this.properties.logListId,
-      helpUrl: (this.properties.helpUrl || '').trim() || undefined,
+      // Eigenschaften können per Seiten-JSON beliebige Werte enthalten → hart prüfen, nicht nur in der Eingabemaske
+      logListId: isGuid(this.properties.logListId) ? this.properties.logListId : '',
+      helpUrl: safeHttpsUrl(this.properties.helpUrl),
       diagnosticsMode: !!this.properties.diagnosticsMode,
       defaultManaged: this.properties.defaultManaged !== false,
       allowProductionTarget: this.properties.allowProductionTarget !== false,

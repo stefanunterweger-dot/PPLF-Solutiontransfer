@@ -210,7 +210,15 @@ $oebb-font: $font;
 
 .headerLogo {
   display: inline-flex;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+
+  // Sehr breite eigene Logos dürfen den Titel nicht verdrängen
+  img {
+    max-width: min(240px, 40cqw);
+    object-fit: contain;
+    object-position: left center;
+  }
 
   @container pplf (max-width: 640px) {
     svg,
@@ -2117,4 +2125,14 @@ $oebb-font: $font;
   .readyLight & {
     color: $primary-text !important;
   }
+}
+
+// Bereit-Tafel im Fehlerfall (hell, rote Linie links, rotes Symbol)
+.readyError {
+  box-shadow: inset 4px 0 0 $error;
+}
+
+.readyIconError {
+  background: $error;
+  color: #ffffff;
 }
