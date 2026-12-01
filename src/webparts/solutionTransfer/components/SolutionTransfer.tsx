@@ -1257,10 +1257,12 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
               </Section>
 
               {!solution && (
-                <Section n={3} id={secId(3)} title="Prüfung: Passt alles?">
+                <Section n={3} id={secId(3)} title="Prüfung: Passt alles?" status={transferDone ? 'done' : undefined}>
                   <p className={styles.placeholderText}>
                     <Icon iconName="ProcessMetaTask" aria-hidden="true" />
-                    {isObjectMode
+                    {transferDone
+                      ? 'Für diesen Transfer abgeschlossen. Für eine weitere Übertragung oben „Noch einmal übertragen“ wählen – dann wird neu geprüft.'
+                      : isObjectMode
                       ? 'Sobald das Transfer-Paket vorbereitet und ein Ziel gewählt ist, prüft das Webpart hier automatisch Inhalt, Rechte und Verbindungen.'
                       : 'Sobald Solution und Ziel gewählt sind, prüft das Webpart hier automatisch Inhalt, Rechte und Verbindungen.'}
                   </p>
@@ -1441,10 +1443,12 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
               </Section>
 
               {!solution && (
-                <Section n={5} id={secId(5)} title="Werte für das Ziel: Umgebungsvariablen & Verbindungen">
+                <Section n={5} id={secId(5)} title="Werte für das Ziel: Umgebungsvariablen & Verbindungen" status={transferDone ? 'done' : undefined}>
                   <p className={styles.placeholderText}>
                     <Icon iconName="Variable" aria-hidden="true" />
-                    Hier legst du fest, welche Werte und Verbindungen im Ziel verwendet werden – sobald die Quelle gewählt ist.
+                    {transferDone
+                      ? 'Für diesen Transfer übernommen.'
+                      : 'Hier legst du fest, welche Werte und Verbindungen im Ziel verwendet werden – sobald die Quelle gewählt ist.'}
                   </p>
                 </Section>
               )}
@@ -1650,6 +1654,29 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   );
 };
 
+/** Fängt unerwartete Fehler ab: lieber eine klare Meldung als ein leeres Webpart. */
+class AppErrorBoundary extends React.Component<{ children?: React.ReactNode }, { error?: string }> {
+  public state: { error?: string } = {};
+
+  public static getDerivedStateFromError(e: unknown): { error: string } {
+    return { error: errorMessage(e) };
+  }
+
+  public render(): React.ReactNode {
+    if (this.state.error) {
+      return (
+        <div style={{ padding: 16 }}>
+          <MessageBar messageBarType={MessageBarType.error} isMultiline>
+            Das Webpart konnte nicht angezeigt werden: {this.state.error}. Bitte die Seite neu laden. Bleibt der Fehler,
+            die Webpart-Einstellungen prüfen (z. B. Design-Vorlage „ÖBB Standard“ wählen).
+          </MessageBar>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 /**
  * Wurzel mit dem Design aus den Webpart-Einstellungen. Theme und CSS-Variablen gelten nur für dieses Webpart
  * (auch für seine Dialoge/Panels), nicht für die restliche SharePoint-Seite.
@@ -1681,7 +1708,9 @@ const SolutionTransfer: React.FC<ISolutionTransferProps> = (props) => {
             aria-hidden="true"
           />
         )}
-        <SolutionTransferApp {...props} />
+        <AppErrorBoundary>
+          <SolutionTransferApp {...props} />
+        </AppErrorBoundary>
       </ThemeProvider>
     </DesignContext.Provider>
   );

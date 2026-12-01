@@ -71,7 +71,7 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
     const props = this.properties as unknown as Record<string, unknown>;
     DESIGN_CHOICE_DEFAULTS.forEach(k => {
       if (props[k] === undefined) {
-        props[k] = DEFAULT_DESIGN[k];
+        props[k] = (DEFAULT_DESIGN as unknown as Record<string, unknown>)[k];
       }
     });
 
@@ -117,7 +117,7 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
 
   public render(): void {
     const element: React.ReactElement<ISolutionTransferProps> = React.createElement(SolutionTransfer, {
-      title: this.properties.title,
+      title: typeof this.properties.title === 'string' ? this.properties.title : '',
       // Eigenschaften können per Seiten-JSON beliebige Werte enthalten → hart prüfen, nicht nur in der Eingabemaske
       logListId: isGuid(this.properties.logListId) ? this.properties.logListId : '',
       helpUrl: safeHttpsUrl(this.properties.helpUrl),

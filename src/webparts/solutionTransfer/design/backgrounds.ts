@@ -90,9 +90,15 @@ export function isSafeImageUrl(value: unknown, currentHost: string = pageHost())
     }
     path = m[2] || '/';
   }
-  const p = path.split(/[?#]/)[0].toLowerCase();
-  if (/\/_(layouts|api|vti_bin|vti_pvt|forms)\//.test(p) || /\.aspx$/.test(p)) {
+  // Pfad normalisieren (../ auflösen) und dekodieren, damit sich die Sperren nicht per Kodierung umgehen lassen
+  let p: string;
+  try {
+    p = decodeURIComponent(new URL(path, 'https://x.invalid').pathname).toLowerCase();
+  } catch {
     return false;
+  }
+  if (p.indexOf('%') >= 0 || p.indexOf('..') >= 0 || /\/_[a-z0-9_]*(\/|$)/.test(p) || /\.as[hp]x$/.test(p)) {
+    return false; // SharePoint-Systempfade (/_layouts/, /_api/, /_vti_bin/ …) und Seiten sind keine Bilder
   }
   return /\.(png|jpe?g|gif|webp)$/.test(p);
 }

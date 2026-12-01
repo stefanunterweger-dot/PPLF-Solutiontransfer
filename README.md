@@ -28,13 +28,15 @@ Das Aussehen stellst du in den **Webpart-Einstellungen auf der Seite „Design�
 
 | Bereich | Einstellungen |
 |---|---|
-| **Vorlage & Farben** | Design-Vorlage (*ÖBB Standard*, *ÖBB Nacht*, *Hell & schlicht*) setzt alles auf einmal; danach einzeln anpassbar. **Hauptfarbe** (Buttons, Markierungen) und **Zweitfarbe** (Kopfbereich, Schritt-Nummern) mit Farbwähler, Hex-Eingabe und Markenfarben |
+| **Vorlage & Farben** | **Design-Vorlage** als Vorschau-Karten: *ÖBB Standard* (Bühne mit Gleis-Motiv, Illustrationen), *ÖBB Leitstand* (kompakt, dunkle Leiste mit Streckennetz, Rahmen), *Hell & klar* (viel Weiß, runde Ecken), *ÖBB Nacht* (dunkle Seite). Eine Vorlage setzt alles auf einmal; danach ist jede Einstellung einzeln änderbar. **Hauptfarbe** (Buttons, Markierungen) und **Zweitfarbe** (Kopfbereich, Schritt-Nummern) mit Farbwähler, Hex-Eingabe und Markenfarben |
 | **Logo** | ÖBB-Logo (färbt sich automatisch weiß/rot passend zum Hintergrund), eigenes Logo (Adresse oder Upload) oder kein Logo |
 | **Kopfbereich** | Stil *Banner mit Bild*, *Farbfläche* oder *hell*; eingebaute Motive (Gleise, Streckennetz, Tempo, Punkte, Verlauf) oder eigenes Foto per Upload; Abdunkelung; Höhe (kompakt/normal/groß); Begrüßung (`{vorname}` wird ersetzt) und Untertitel |
 | **Seite & Karten** | Seitenhintergrund (Farbe, Motiv oder eigenes Bild), Karten mit Schatten/Rahmen/flach, Ecken-Rundung 0–16 px, Abstände, Fortschritts-Anzeige (Gleis) ein/aus, Schriftart |
 | **Startseite** | Überschrift und Einleitung |
 
-**Bilder hochladen:** „Bild hochladen …“ legt die Datei in den **Website-Ressourcen** der aktuellen Website ab (Ordner `PPLF-SolutionTransfer`). Wer die Seite bearbeiten darf, darf das in der Regel auch; Leser der Seite können die Bilder sehen. Alternativ eine Bild-Adresse (`https://…` oder `/sites/…`) eintragen. Erlaubt sind PNG, JPG, WEBP und GIF bis 8 MB.
+**Eigene Vorlagen:** Hast du eine Vorlage angepasst („Angepasst – Grundlage: …“), speicherst du sie mit **„Als neue Vorlage speichern“** unter eigenem Namen (bis zu 6). Eigene Vorlagen erscheinen neben den eingebauten, lassen sich später wieder auswählen, nach Änderungen mit **„… aktualisieren“** überschreiben, **umbenennen** und **löschen**. **„Änderungen verwerfen“** stellt die gewählte Vorlage wieder her. Texte (Titel, Begrüßung, Startseite) gehören nicht zur Vorlage und bleiben beim Wechsel erhalten.
+
+**Bilder hochladen:** „Bild hochladen …“ legt die Datei in den **Website-Ressourcen** der aktuellen Website ab (Ordner `PPLF-SolutionTransfer`). Wer die Seite bearbeiten darf, darf das in der Regel auch; Leser der Seite können die Bilder sehen. Fotos werden vor dem Upload automatisch verkleinert (max. 2400 px Breite, Logos max. 256 px Höhe) und neu kodiert – dabei fallen GPS- und Kamera-Daten weg. Alternativ eine Bild-Adresse aus SharePoint eintragen (`/sites/…/bild.jpg` oder `https://<euer-mandant>.sharepoint.com/…`). Aus Datenschutzgründen sind Bilder von fremden Servern gesperrt. Erlaubt sind PNG, JPG, WEBP und GIF.
 
 **Immer lesbar:** Text-auf-Farbe wird automatisch weiß oder dunkel gewählt; ist eine Hauptfarbe für Text zu hell (z. B. Gelb), verwendet das Webpart für Links und Beschriftungen automatisch eine dunklere Variante (WCAG AA). Fehler bleiben bewusst in einem eigenen Rot (#A4262C), Status steht immer auch als Text da. Eigene Fotos im Kopfbereich bekommen einen Verlauf von links, damit Titel und Logo lesbar bleiben.
 
@@ -48,9 +50,11 @@ In der Vorschau (`preview/index.html`) öffnet **„Design bearbeiten“** diese
 
 ![Einstellungsseite „Design“](preview/screenshots/37-einstellungen-design.png)
 
-| Vorlage „ÖBB Nacht“ | Vorlage „Hell & schlicht“ | Eigene Farben |
-|---|---|---|
-| ![Nacht](preview/screenshots/39-vorlage-nacht.png) | ![Hell](preview/screenshots/40-vorlage-hell.png) | ![Eigene Farben](preview/screenshots/41-eigene-farben.png) |
+| Vorlage „ÖBB Leitstand“ | Vorlage „Hell & klar“ | Vorlage „ÖBB Nacht“ | Eigene Farben |
+|---|---|---|---|
+| ![Leitstand](preview/screenshots/43-vorlage-leitstand.png) | ![Hell](preview/screenshots/40-vorlage-hell.png) | ![Nacht](preview/screenshots/39-vorlage-nacht.png) | ![Eigene Farben](preview/screenshots/41-eigene-farben.png) |
+
+![Eigene Vorlage gespeichert](preview/screenshots/44-eigene-vorlage.png)
 
 ### Verwendete Schnittstellen
 

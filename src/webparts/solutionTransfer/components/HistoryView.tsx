@@ -60,7 +60,7 @@ const columns: IColumn[] = [
     key: 'route', name: 'Von → Nach', minWidth: 180, maxWidth: 300, isResizable: true, isMultiline: true,
     onRender: (e: IHistoryEntry) => <Text>{e.sourceEnv} <span className={styles.muted}>→</span> {e.targetEnv}</Text>
   },
-  { key: 'author', name: 'Ausgeführt von', fieldName: 'author', minWidth: 100, maxWidth: 160, isResizable: true, isMultiline: true },
+  { key: 'author', name: 'Ausgeführt von', fieldName: 'author', minWidth: 120, maxWidth: 170, isResizable: true, isMultiline: true },
   { key: 'duration', name: 'Dauer', minWidth: 60, maxWidth: 80, onRender: (e: IHistoryEntry) => formatDuration(e.durationSec) },
   {
     key: 'message', name: 'Meldung', minWidth: 220, isResizable: true, isMultiline: true,

@@ -12,11 +12,23 @@ export type HeaderSize = 'kompakt' | 'normal' | 'gross';
 export type LogoMode = 'oebb' | 'eigenes' | 'aus';
 export type CardStyle = 'schatten' | 'rahmen' | 'flach';
 export type Density = 'normal' | 'kompakt';
-export type DesignPreset = 'oebb' | 'oebbNacht' | 'hell' | 'eigenes';
+export type DesignPreset = 'oebb' | 'leitstand' | 'hell' | 'oebbNacht' | 'eigenes';
 export type TileStyle = 'bild' | 'symbol';
 
+/** Eigene, gespeicherte Design-Vorlage (in den Webpart-Einstellungen bearbeitbar) */
+export interface ICustomPreset {
+  id: string;
+  name: string;
+  values: IDesignSettings;
+}
+
 export interface IDesignSettings {
-  designPreset?: DesignPreset;
+  /** Gewählte Vorlage: eingebaut, "custom:<id>" (eigene Vorlage) oder "eigenes" (angepasst) */
+  designPreset?: DesignPreset | string;
+  /** Vorlage, auf der die aktuellen (angepassten) Einstellungen beruhen */
+  designBase?: string;
+  /** Eigene Vorlagen (max. 6) */
+  customPresets?: ICustomPreset[];
   primaryColor?: string;
   accentColor?: string;
   pageColor?: string;
@@ -52,7 +64,9 @@ export const DEFAULT_FONT_FAMILY =
   '"Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger Next LT W06", "FrutigerNextRegular", ' +
   '"Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, Arial, Helvetica, sans-serif';
 
-export const DEFAULT_DESIGN: Required<IDesignSettings> = {
+export type IDesignValues = Required<Omit<IDesignSettings, 'designBase' | 'customPresets'>>;
+
+export const DEFAULT_DESIGN: IDesignValues = {
   designPreset: 'oebb',
   primaryColor: OEBB_RED,
   accentColor: OEBB_NAVY,
@@ -76,33 +90,82 @@ export const DEFAULT_DESIGN: Required<IDesignSettings> = {
   showStepper: true
 };
 
-/** Design-Vorlagen: setzen beim Auswählen mehrere Einstellungen auf einmal (danach frei änderbar). */
-export const DESIGN_PRESETS: Record<Exclude<DesignPreset, 'eigenes'>, { label: string; values: IDesignSettings }> = {
+/**
+ * Fertige Designs ("Vorlagen"): setzen beim Auswählen alle Design-Einstellungen auf einmal; danach ist jede
+ * Einstellung einzeln änderbar (die Vorlage heißt dann "Eigenes Design"). Reihenfolge = Reihenfolge in der Auswahl.
+ */
+export const DESIGN_PRESETS: Record<Exclude<DesignPreset, 'eigenes'>, { label: string; description: string; values: IDesignSettings }> = {
   oebb: {
     label: 'ÖBB Standard',
+    description: 'Bühne mit Gleis-Motiv, Illustrationen, weiche Schatten',
     values: {
       primaryColor: OEBB_RED, accentColor: OEBB_NAVY, pageColor: '#F3F4F6', pageImage: '',
       headerStyle: 'bild', headerImage: presetValue('gleise'), headerShade: 0, headerSize: 'normal',
-      logoMode: 'oebb', cornerRadius: 4, cardStyle: 'schatten', density: 'normal'
+      logoMode: 'oebb', tileStyle: 'bild', cornerRadius: 4, cardStyle: 'schatten', density: 'normal'
+    }
+  },
+  leitstand: {
+    label: 'ÖBB Leitstand',
+    description: 'Kompakt und sachlich: dunkle Leiste mit Streckennetz, Rahmen, Symbole',
+    values: {
+      primaryColor: OEBB_RED, accentColor: OEBB_NAVY, pageColor: '#EEF1F6', pageImage: '',
+      headerStyle: 'farbe', headerImage: presetValue('netz'), headerShade: 0, headerSize: 'kompakt',
+      logoMode: 'oebb', tileStyle: 'symbol', cornerRadius: 2, cardStyle: 'rahmen', density: 'kompakt'
+    }
+  },
+  hell: {
+    label: 'Hell & klar',
+    description: 'Viel Weiß, runde Ecken, ruhiger heller Kopfbereich',
+    values: {
+      primaryColor: OEBB_RED, accentColor: OEBB_NAVY, pageColor: '#FFFFFF', pageImage: '',
+      headerStyle: 'hell', headerImage: '', headerShade: 0, headerSize: 'normal',
+      logoMode: 'oebb', tileStyle: 'bild', cornerRadius: 12, cardStyle: 'schatten', density: 'normal'
     }
   },
   oebbNacht: {
     label: 'ÖBB Nacht',
+    description: 'Dunkle Seite mit Punkte-Muster, Streckennetz im Kopf',
     values: {
       primaryColor: OEBB_RED, accentColor: '#0B1230', pageColor: '#1A2247', pageImage: presetValue('raster'),
       headerStyle: 'farbe', headerImage: presetValue('netz'), headerShade: 0, headerSize: 'normal',
-      logoMode: 'oebb', cornerRadius: 6, cardStyle: 'schatten', density: 'normal'
-    }
-  },
-  hell: {
-    label: 'Hell & schlicht',
-    values: {
-      primaryColor: OEBB_RED, accentColor: OEBB_NAVY, pageColor: '#FFFFFF', pageImage: '',
-      headerStyle: 'hell', headerImage: '', headerShade: 0, headerSize: 'kompakt',
-      logoMode: 'oebb', cornerRadius: 0, cardStyle: 'rahmen', density: 'normal'
+      logoMode: 'oebb', tileStyle: 'bild', cornerRadius: 6, cardStyle: 'schatten', density: 'normal'
     }
   }
 };
+
+/** Diese Einstellungen gehören zu einer Vorlage (Texte wie Titel/Begrüßung bleiben unabhängig davon) */
+export const PRESET_FIELDS: (keyof IDesignSettings)[] = [
+  'primaryColor', 'accentColor', 'pageColor', 'pageImage', 'headerStyle', 'headerImage', 'headerShade',
+  'headerSize', 'logoMode', 'logoUrl', 'tileStyle', 'cornerRadius', 'cardStyle', 'density', 'fontFamily', 'showStepper'
+];
+
+/** Eigene Vorlagen aus den Eigenschaften robust einlesen (max. 6, Name ≤ 40 Zeichen) */
+export function readCustomPresets(value: unknown): ICustomPreset[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const out: ICustomPreset[] = [];
+  value.forEach((x: unknown) => {
+    const p = x as ICustomPreset;
+    if (out.length < 6 && p && typeof p.id === 'string' && /^[a-z0-9]{1,20}$/.test(p.id) && typeof p.name === 'string' &&
+      p.values && typeof p.values === 'object') {
+      out.push({ id: p.id, name: p.name.substr(0, 40), values: p.values });
+    }
+  });
+  return out;
+}
+
+/** Nur die Vorlagen-Felder aus Einstellungen übernehmen */
+export function presetValuesOf(s: IDesignSettings): IDesignSettings {
+  const src = s as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  PRESET_FIELDS.forEach(k => {
+    if (src[k] !== undefined) {
+      out[k] = src[k];
+    }
+  });
+  return out as IDesignSettings;
+}
 
 const GENERIC_FONTS = ['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui'];
 
@@ -135,11 +198,13 @@ function num(value: unknown, min: number, max: number, fallback: number): number
 }
 
 /** Liest die Einstellungen robust ein (fehlende/ungültige Werte → Standard). */
-export function normalizeDesign(s: IDesignSettings | undefined): Required<IDesignSettings> {
+export function normalizeDesign(s: IDesignSettings | undefined): IDesignValues {
   const d = DEFAULT_DESIGN;
   const v = s || {};
   return {
-    designPreset: pick(v.designPreset, ['oebb', 'oebbNacht', 'hell', 'eigenes'], d.designPreset),
+    designPreset: typeof v.designPreset === 'string' && /^custom:[a-z0-9]{1,20}$/.test(v.designPreset)
+      ? v.designPreset
+      : pick(v.designPreset as string, ['oebb', 'leitstand', 'hell', 'oebbNacht', 'eigenes'], d.designPreset as DesignPreset),
     primaryColor: normalizeHex(v.primaryColor, d.primaryColor),
     accentColor: normalizeHex(v.accentColor, d.accentColor),
     pageColor: normalizeHex(v.pageColor, d.pageColor),
@@ -173,7 +238,7 @@ export function resolveDesignSafe(input: IDesignSettings | undefined): IResolved
 }
 
 export interface IResolvedDesign {
-  settings: Required<IDesignSettings>;
+  settings: IDesignValues;
   /** CSS-Variablen (--pplf-…) für Root-Element und Fluent-Layer */
   vars: Record<string, string>;
   theme: Theme;

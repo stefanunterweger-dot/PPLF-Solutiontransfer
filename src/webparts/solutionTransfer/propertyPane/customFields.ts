@@ -7,6 +7,7 @@ import {
 } from '@microsoft/sp-property-pane';
 import { ColorFieldControl, type IColorFieldControlProps } from './ColorFieldControl';
 import { ImageFieldControl, type IImageFieldControlProps } from './ImageFieldControl';
+import { PresetGalleryControl, type IPresetGalleryControlProps } from './PresetGalleryControl';
 
 /**
  * Eigene Felder für die SharePoint-Property-Pane (Farbe, Bild).
@@ -38,7 +39,7 @@ type ChangeCallback = (targetProperty?: string, newValue?: unknown) => void;
 function customField<P extends object>(
   targetProperty: string,
   component: React.FC<P>,
-  props: Omit<P, 'onChange'>
+  props: Omit<P, 'onChange' | 'onChangeProperty'>
 ): IPropertyPaneField<IPropertyPaneCustomFieldProps> {
   return {
     type: PropertyPaneFieldType.Custom,
@@ -48,7 +49,9 @@ function customField<P extends object>(
       onRender: (elem: HTMLElement, _ctx?: unknown, changeCallback?: ChangeCallback) => {
         const full = {
           ...(props as unknown as P),
-          onChange: (value: string) => { if (changeCallback) { changeCallback(targetProperty, value); } }
+          onChange: (value: string) => { if (changeCallback) { changeCallback(targetProperty, value); } },
+          // für Felder, die mehrere Eigenschaften setzen (z. B. Vorlagen-Verwaltung)
+          onChangeProperty: (property: string, value: unknown) => { if (changeCallback) { changeCallback(property, value); } }
         } as P;
         renderInto(elem, React.createElement(component as React.FC<P>, full));
       },
@@ -85,4 +88,11 @@ export function PropertyPaneImageField(
   props: Omit<IImageFieldControlProps, 'onChange'>
 ): IPropertyPaneField<IPropertyPaneCustomFieldProps> {
   return customField<IImageFieldControlProps>(targetProperty, ImageFieldControl, props);
+}
+
+export function PropertyPanePresetGallery(
+  targetProperty: string,
+  props: Omit<IPresetGalleryControlProps, 'onChange' | 'onChangeProperty'>
+): IPropertyPaneField<IPropertyPaneCustomFieldProps> {
+  return customField<IPresetGalleryControlProps>(targetProperty, PresetGalleryControl, props);
 }

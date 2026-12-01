@@ -6,9 +6,11 @@ import {
   PropertyPaneTextField,
   PropertyPaneToggle
 } from '@microsoft/sp-property-pane';
-import { DESIGN_PRESETS, DEFAULT_DESIGN, type IDesignSettings, normalizeDesign, OEBB_NAVY, OEBB_RED } from '../design/designSettings';
+import {
+  DESIGN_PRESETS, DEFAULT_DESIGN, type IDesignSettings, normalizeDesign, OEBB_NAVY, OEBB_RED, PRESET_FIELDS, readCustomPresets
+} from '../design/designSettings';
 import { backgroundStyle, MOTIFS, presetValue } from '../design/backgrounds';
-import { PropertyPaneColorField, PropertyPaneHint, PropertyPaneImageField } from './customFields';
+import { PropertyPaneColorField, PropertyPaneHint, PropertyPaneImageField, PropertyPanePresetGallery } from './customFields';
 import type { IImagePreset } from './ImageFieldControl';
 import type { IColorSwatch } from './ColorFieldControl';
 
@@ -23,31 +25,37 @@ export interface IDesignPageContext {
   allowedImageOrigin?: string;
 }
 
-/** Diese Eigenschaften gehören zur Design-Vorlage – ändert man eine davon, wird die Vorlage zu "Eigenes" */
-export const PRESET_FIELDS: (keyof IDesignSettings)[] = [
-  'primaryColor', 'accentColor', 'pageColor', 'pageImage', 'headerStyle', 'headerImage', 'headerShade',
-  'headerSize', 'logoMode', 'cornerRadius', 'cardStyle', 'density'
-];
-
 /**
  * Reaktion auf eine geänderte Einstellung (gemeinsam für SharePoint und Vorschau):
- * Vorlage gewählt → zugehörige Werte setzen; einzelne Vorlagen-Eigenschaft geändert → Vorlage "Eigenes".
+ * - Vorlage gewählt (eingebaut oder eigene "custom:<id>") → deren Werte setzen
+ * - einzelne Vorlagen-Eigenschaft geändert → Vorlage "eigenes", die Grundlage bleibt gemerkt (zum Speichern/Verwerfen)
  * Ändert `properties` direkt. Rückgabe: true, wenn die Einstellungsseite neu aufgebaut werden muss.
  */
 export function applyDesignChange(properties: IDesignSettings, propertyPath: string, oldValue: unknown, newValue: unknown): boolean {
   const target = properties as unknown as Record<string, unknown>;
   if (propertyPath === 'designPreset') {
-    const preset = DESIGN_PRESETS[newValue as keyof typeof DESIGN_PRESETS];
-    if (preset) {
-      Object.keys(preset.values).forEach(k => { target[k] = (preset.values as Record<string, unknown>)[k]; });
+    const key = String(newValue || '');
+    let values: IDesignSettings | undefined;
+    if (key.indexOf('custom:') === 0) {
+      const found = readCustomPresets(properties.customPresets).filter(c => `custom:${c.id}` === key)[0];
+      values = found ? found.values : undefined;
+    } else {
+      const preset = DESIGN_PRESETS[key as keyof typeof DESIGN_PRESETS];
+      values = preset ? preset.values : undefined;
+    }
+    if (values) {
+      const v = values as unknown as Record<string, unknown>;
+      PRESET_FIELDS.forEach(k => { target[k] = v[k] !== undefined ? v[k] : (DEFAULT_DESIGN as unknown as Record<string, unknown>)[k]; });
+      properties.designBase = key;
     }
     return true;
   }
   if ((PRESET_FIELDS as string[]).indexOf(propertyPath) >= 0 && oldValue !== newValue && properties.designPreset !== 'eigenes') {
+    properties.designBase = properties.designPreset || 'oebb';
     properties.designPreset = 'eigenes';
     return true;
   }
-  return propertyPath === 'logoMode' || propertyPath === 'headerStyle';
+  return propertyPath === 'logoMode' || propertyPath === 'headerStyle' || propertyPath === 'customPresets';
 }
 
 const BRAND_SWATCHES: IColorSwatch[] = [
@@ -91,16 +99,9 @@ export function buildDesignPage(raw: IDesignSettings, ctx: IDesignPageContext): 
     groups: [
       {
         groupName: 'Vorlage & Farben',
+        isCollapsed: false,
         groupFields: [
-          PropertyPaneDropdown('designPreset', {
-            label: 'Design-Vorlage',
-            options: [
-              ...Object.keys(DESIGN_PRESETS).map(k => ({ key: k, text: DESIGN_PRESETS[k as keyof typeof DESIGN_PRESETS].label })),
-              { key: 'eigenes', text: 'Eigenes Design (angepasst)' }
-            ],
-            selectedKey: s.designPreset
-          }),
-          PropertyPaneHint('designPresetHint', 'Eine Vorlage setzt Farben, Kopfbereich und Karten auf einmal. Danach kannst du alles einzeln anpassen.'),
+          PropertyPanePresetGallery('designPreset', { settings: raw }),
           PropertyPaneColorField('primaryColor', {
             label: 'Hauptfarbe',
             value: s.primaryColor,

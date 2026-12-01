@@ -47,6 +47,11 @@ describe('Bild-Adressen (landen in CSS)', () => {
     expect(isSafeImageUrl('/sites/a/_api/x.png', HOST)).toBe(false);
     expect(isSafeImageUrl('/sites/a/SitePages/Home.aspx', HOST)).toBe(false);
     expect(isSafeImageUrl('/sites/a/doc.txt', HOST)).toBe(false);
+    // Umgehungsversuche per Kodierung oder ../
+    expect(isSafeImageUrl('/sites/a/../_layouts/15/x.png', HOST)).toBe(false);
+    expect(isSafeImageUrl('/sites/a/%5Flayouts/15/x.png', HOST)).toBe(false);
+    expect(isSafeImageUrl('/sites/a/x%252F_api.png', HOST)).toBe(false);
+    expect(isSafeImageUrl('/sites/a/SiteAssets/Mein%20Bild.png', HOST)).toBe(true);
     // Steuerzeichen, Klammern, keine Zeichenkette
     expect(isSafeImageUrl('/sites/a/b.png\n}', HOST)).toBe(false);
     expect(isSafeImageUrl('/sites/a/b<script>.png', HOST)).toBe(false);
