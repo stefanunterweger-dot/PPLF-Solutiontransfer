@@ -22,20 +22,29 @@ Es läuft direkt auf einer SharePoint-Seite und arbeitet immer **im Kontext des 
 | **Sicherheit** | Bei Produktions-Zielen ist eine zusätzliche Bestätigung nötig. Import in Produktion und „unmanaged in Produktion“ sind in den Webpart-Einstellungen sperrbar |
 | **Verlauf** | Optionale SharePoint-Liste, in die jeder Transfer geschrieben wird. Der Tab „Verlauf“ zeigt die letzten 200 Einträge |
 
-## Design (ÖBB Corporate Design)
+## Design – frei einstellbar
 
-Das Webpart verwendet ein festes ÖBB-Design, unabhängig vom SharePoint-Seitentheme. Es gilt nur für das Webpart, der Rest der Seite bleibt unverändert.
+Das Aussehen stellst du in den **Webpart-Einstellungen auf der Seite „Design“** ein (Seite bearbeiten → Webpart → Stift-Symbol → „Weiter“). Änderungen siehst du sofort. Standard ist das ÖBB-Design mit dem offiziellen ÖBB-Logo. Das Design gilt nur für das Webpart, der Rest der SharePoint-Seite bleibt unverändert.
 
-| Element | Umsetzung |
+| Bereich | Einstellungen |
 |---|---|
-| Primärfarbe | ÖBB-Rot **#E2002A** (belegt über oebb.at, die Design-Tokens des Ticketshops und das CD-Manual) |
-| Flächen und Linien | Hintergrund #F5F5F5, weiße Karten, Linien #E4E4E4, Sekundärtext #666666, Akzent Navy #111B42 |
-| Buttons | eckig, rot gefüllt mit weißer fetter Schrift, beim Hover invertiert (weiß, rote Schrift und roter Rahmen) |
-| Links | rot und unterstrichen, Hover grau; in Meldungen Navy (kein Rot auf Grün oder Gelb) |
-| Schrift | *Frutiger Next*, wenn sie auf dem Client vorhanden ist (lizenzpflichtig, wird nicht mitgeliefert), sonst Segoe UI bzw. Arial |
-| Barrierefreiheit | Kontraste nach WCAG AA, Fehler bewusst in einem anderen Rot (#A4262C) als die Marke, Status zusätzlich als Text |
+| **Vorlage & Farben** | Design-Vorlage (*ÖBB Standard*, *ÖBB Nacht*, *Hell & schlicht*) setzt alles auf einmal; danach einzeln anpassbar. **Hauptfarbe** (Buttons, Markierungen) und **Zweitfarbe** (Kopfbereich, Schritt-Nummern) mit Farbwähler, Hex-Eingabe und Markenfarben |
+| **Logo** | ÖBB-Logo (färbt sich automatisch weiß/rot passend zum Hintergrund), eigenes Logo (Adresse oder Upload) oder kein Logo |
+| **Kopfbereich** | Stil *Banner mit Bild*, *Farbfläche* oder *hell*; eingebaute Motive (Gleise, Streckennetz, Tempo, Punkte, Verlauf) oder eigenes Foto per Upload; Abdunkelung; Höhe (kompakt/normal/groß); Begrüßung (`{vorname}` wird ersetzt) und Untertitel |
+| **Seite & Karten** | Seitenhintergrund (Farbe, Motiv oder eigenes Bild), Karten mit Schatten/Rahmen/flach, Ecken-Rundung 0–16 px, Abstände, Fortschritts-Anzeige (Gleis) ein/aus, Schriftart |
+| **Startseite** | Überschrift und Einleitung |
 
-Technisch: `src/webparts/solutionTransfer/oebbTheme.ts` (Fluent-UI-Theme über `ThemeProvider`, kein globales `loadTheme`) und die SCSS-Variablen in `components/SolutionTransfer.module.scss`. Bei Farbänderungen müssen beide angepasst werden.
+**Bilder hochladen:** „Bild hochladen …“ legt die Datei in den **Website-Ressourcen** der aktuellen Website ab (Ordner `PPLF-SolutionTransfer`). Wer die Seite bearbeiten darf, darf das in der Regel auch; Leser der Seite können die Bilder sehen. Alternativ eine Bild-Adresse (`https://…` oder `/sites/…`) eintragen. Erlaubt sind PNG, JPG, WEBP und GIF bis 8 MB.
+
+**Immer lesbar:** Text-auf-Farbe wird automatisch weiß oder dunkel gewählt; ist eine Hauptfarbe für Text zu hell (z. B. Gelb), verwendet das Webpart für Links und Beschriftungen automatisch eine dunklere Variante (WCAG AA). Fehler bleiben bewusst in einem eigenen Rot (#A4262C), Status steht immer auch als Text da. Eigene Fotos im Kopfbereich bekommen einen Verlauf von links, damit Titel und Logo lesbar bleiben.
+
+**Schrift:** *Frutiger Next* wird verwendet, wenn sie auf den Geräten vorhanden ist (lizenzpflichtig, wird nicht mitgeliefert), sonst Segoe UI bzw. Arial.
+
+**Logo:** Vektor-Wortmarke aus [Simple Icons](https://simpleicons.org) (CC0), dort nach der offiziellen ÖBB-Logo-Seite (presse.oebb.at) nachgezeichnet. Die Marke gehört den ÖBB.
+
+Technisch: `design/designSettings.ts` berechnet aus den Einstellungen ein Fluent-UI-Theme (über `ThemeProvider`, kein globales `loadTheme`) und CSS-Variablen (`--pplf-…`), die auch in Dialogen und Panels gelten (`design/DesignScope.tsx`). Die Einstellungsseite steht in `propertyPane/designPage.ts`; Farb- und Bildfeld sind eigene Property-Pane-Felder ohne Zusatzbibliothek.
+
+In der Vorschau (`preview/index.html`) öffnet **„Design bearbeiten“** dieselbe Einstellungsseite.
 
 ![Ergebnis mit Checkliste](preview/screenshots/24-flow-ergebnis.png)
 
@@ -131,6 +140,7 @@ Beim Transfer prüft das Ziel das Paket zusätzlich vorab (`StageSolution`). Feh
 | Protokoll-Liste | Auswahl aus den Listen der Site |
 | Link für Rechte-Anfrage | leer (optional, z. B. Formular oder Ticket-Link) |
 | Diagnosemodus (für Admins) | Aus |
+| **Seite „Design“** | ÖBB Standard – siehe [Design – frei einstellbar](#design--frei-einstellbar) |
 
 ## Hinweise und Grenzen
 

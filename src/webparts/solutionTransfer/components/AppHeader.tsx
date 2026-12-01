@@ -83,7 +83,7 @@ export const AppHeader: React.FC<IAppHeaderProps> = ({ title, firstName, environ
           )}
           <TooltipHost content="Liste der Umgebungen neu laden (wird sonst 30 Minuten zwischengespeichert)">
             <IconButton
-              className={styles.headerAction}
+              className={`${styles.headerAction} ${styles.headerIconAction}`}
               iconProps={{ iconName: 'Refresh' }}
               onClick={onRefresh}
               disabled={refreshDisabled}

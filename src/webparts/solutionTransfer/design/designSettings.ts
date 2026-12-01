@@ -13,6 +13,7 @@ export type LogoMode = 'oebb' | 'eigenes' | 'aus';
 export type CardStyle = 'schatten' | 'rahmen' | 'flach';
 export type Density = 'normal' | 'kompakt';
 export type DesignPreset = 'oebb' | 'oebbNacht' | 'hell' | 'eigenes';
+export type TileStyle = 'bild' | 'symbol';
 
 export interface IDesignSettings {
   designPreset?: DesignPreset;
@@ -31,6 +32,8 @@ export interface IDesignSettings {
   greeting?: string;
   welcomeTitle?: string;
   welcomeText?: string;
+  /** Startseiten-Kacheln mit Illustration oder mit Symbol */
+  tileStyle?: TileStyle;
   cornerRadius?: number;
   cardStyle?: CardStyle;
   density?: Density;
@@ -65,6 +68,7 @@ export const DEFAULT_DESIGN: Required<IDesignSettings> = {
   greeting: 'Servus, {vorname}!',
   welcomeTitle: 'Was möchtest du übertragen?',
   welcomeText: 'Wähle aus, was du kopieren möchtest. Das Webpart führt dich Schritt für Schritt durch – und prüft vorher, ob alles Nötige vorhanden ist.',
+  tileStyle: 'bild',
   cornerRadius: 4,
   cardStyle: 'schatten',
   density: 'normal',
@@ -129,6 +133,7 @@ export function normalizeDesign(s: IDesignSettings | undefined): Required<IDesig
     greeting: typeof v.greeting === 'string' ? v.greeting : d.greeting,
     welcomeTitle: (v.welcomeTitle || '').trim() || d.welcomeTitle,
     welcomeText: typeof v.welcomeText === 'string' ? v.welcomeText : d.welcomeText,
+    tileStyle: pick(v.tileStyle, ['bild', 'symbol'], d.tileStyle),
     cornerRadius: num(v.cornerRadius, 0, 16, d.cornerRadius),
     cardStyle: pick(v.cardStyle, ['schatten', 'rahmen', 'flach'], d.cardStyle),
     density: pick(v.density, ['normal', 'kompakt'], d.density),
@@ -284,9 +289,13 @@ export function resolveDesign(input: IDesignSettings | undefined): IResolvedDesi
     },
     defaultFontStyle: { fontFamily },
     components: {
+      // Achtung: Die DefaultButton-Stile gelten in Fluent auch für PrimaryButton → Zustände hier ausdrücklich setzen
       PrimaryButton: {
         styles: {
-          root: { borderRadius: `${Math.min(radius, 6)}px` },
+          root: { borderRadius: `${Math.min(radius, 6)}px`, borderColor: primary, color: onPrimary },
+          rootHovered: { backgroundColor: shade(primary, 0.1), borderColor: shade(primary, 0.1), color: onPrimary },
+          rootPressed: { backgroundColor: shade(primary, 0.22), borderColor: shade(primary, 0.22), color: onPrimary },
+          rootDisabled: { backgroundColor: '#E3E6EC', borderColor: '#E3E6EC', color: '#6B6E75' },
           label: { fontWeight: 600 }
         }
       },

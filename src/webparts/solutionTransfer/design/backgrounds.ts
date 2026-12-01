@@ -88,29 +88,64 @@ export function motifStyle(name: MotifName, c: IMotifColors): React.CSSPropertie
   const a1 = rgba(c.accent, 0.9);
   switch (name) {
     case 'gleise': {
-      // Zwei Gleise in Fluchtperspektive mit Schwellen, Fluchtpunkt rechts – "die Strecke von Quelle zu Ziel"
-      const vx = 1520;
-      const vy = 140;
-      const rails = [[-200, 620], [260, 620], [760, 620], [1180, 620]];
-      let lines = '';
-      rails.forEach(([x], i) => {
-        lines += `<line x1="${x}" y1="420" x2="${vx}" y2="${vy}" stroke="${i === 1 || i === 2 ? l2 : l1}" stroke-width="${i === 1 || i === 2 ? 3 : 2}"/>`;
+      // Gleise in Fluchtperspektive mit Schwellen, Oberleitung, Lichtspuren und einem Lichtpunkt in der
+      // Hauptfarbe am Horizont ("die Strecke von Quelle zu Ziel"). Nach einem Entwurf der Design-Runde.
+      const W = 1600;
+      const H = 500;
+      const vx = 1235;
+      const vy = 222;
+      const L = c.line;
+      const A = c.accent;
+      const P = (x: number, y: number): string => `${x.toFixed(1)},${y.toFixed(1)}`;
+      let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMid slice"><defs>` +
+        `<radialGradient id="g" cx="${vx}" cy="${vy}" r="620" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${A}" stop-opacity=".85"/><stop offset=".28" stop-color="${A}" stop-opacity=".30"/><stop offset="1" stop-color="${A}" stop-opacity="0"/></radialGradient>` +
+        `<radialGradient id="c" cx="${vx}" cy="${vy}" r="70" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>` +
+        `<linearGradient id="r" x1="0" y1="${vy}" x2="0" y2="${H}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${L}" stop-opacity=".95"/><stop offset="1" stop-color="${L}" stop-opacity=".40"/></linearGradient>` +
+        `<linearGradient id="gr" x1="0" y1="${vy}" x2="0" y2="${H}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".45"/></linearGradient>` +
+        `<linearGradient id="lt" x1="0" y1="0" x2="${vx}" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${A}" stop-opacity="0"/><stop offset=".6" stop-color="${A}" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity=".9"/></linearGradient>` +
+        `</defs><rect width="${W}" height="${H}" fill="url(#g)"/><rect y="${vy}" width="${W}" height="${H - vy}" fill="url(#gr)"/>` +
+        `<line x1="0" y1="${vy}" x2="${W}" y2="${vy}" stroke="${L}" stroke-opacity=".10"/>`;
+      const tracks = [[520, 980], [-120, 340], [1500, 1960], [-760, -300]];
+      const tOp = [1, 0.7, 0.35, 0.6];
+      tracks.forEach(([a, b], ti) => {
+        for (let k = 0; k < 80; k++) {
+          const t = 1 / (1 + k * 0.3);
+          if (t < 0.02) {
+            break;
+          }
+          const y = vy + t * (H - vy);
+          const xa = vx + t * (a - vx);
+          const xb = vx + t * (b - vx);
+          const e = (xb - xa) * 0.13;
+          svg += `<line x1="${(xa - e).toFixed(1)}" y1="${y.toFixed(1)}" x2="${(xb + e).toFixed(1)}" y2="${y.toFixed(1)}" stroke="${L}" stroke-opacity="${((0.05 + 0.13 * t) * tOp[ti]).toFixed(3)}" stroke-width="${Math.max(0.6, 13 * t).toFixed(2)}"/>`;
+        }
+        [a, b].forEach(x => {
+          svg += `<polygon points="${P(vx, vy)} ${P(x - 4.5, H)} ${P(x + 4.5, H)}" fill="url(#r)" opacity="${ti ? tOp[ti] * 0.8 : 1}"/>`;
+        });
       });
-      // Schwellen zwischen den beiden mittleren Schienen, nach hinten dichter
+      // Oberleitungsmasten links und Fahrdraht
+      const bx0 = -180;
+      const by0 = H;
+      const top = 600;
       for (let k = 0; k < 14; k++) {
-        const t = 1 - Math.pow(0.82, k + 1);
-        const y = 420 - (420 - vy) * t;
-        const xa = 260 + (vx - 260) * t;
-        const xb = 760 + (vx - 760) * t;
-        lines += `<line x1="${xa.toFixed(1)}" y1="${y.toFixed(1)}" x2="${xb.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${l1}" stroke-width="${(6 * (1 - t) + 1).toFixed(1)}"/>`;
+        const t = 1 / (1 + k * 0.75);
+        if (t < 0.04) {
+          break;
+        }
+        const bx = vx + t * (bx0 - vx);
+        const by = vy + t * (by0 - vy);
+        const ty = by - top * t;
+        svg += `<line x1="${bx.toFixed(1)}" y1="${by.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="${L}" stroke-opacity=".16" stroke-width="${(7 * t + 0.8).toFixed(2)}"/>`;
+        svg += `<line x1="${bx.toFixed(1)}" y1="${(ty + 26 * t).toFixed(1)}" x2="${(bx + 420 * t).toFixed(1)}" y2="${(ty + 26 * t).toFixed(1)}" stroke="${L}" stroke-opacity=".14" stroke-width="${(4 * t + 0.6).toFixed(2)}"/>`;
       }
-      lines += `<line x1="0" y1="${vy}" x2="1600" y2="${vy}" stroke="${l1}" stroke-width="1"/>`;
-      return {
-        backgroundImage: svgUrl(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 420" preserveAspectRatio="xMaxYMax slice">${lines}</svg>`),
-        backgroundSize: 'cover',
-        backgroundPosition: 'right bottom',
-        backgroundRepeat: 'no-repeat'
-      };
+      svg += `<line x1="${vx}" y1="${vy}" x2="${bx0}" y2="${by0 - top + 26}" stroke="${L}" stroke-opacity=".18" stroke-width="1.4"/>`;
+      svg += `<line x1="${vx}" y1="${vy}" x2="${bx0 + 420}" y2="${by0 - top + 26}" stroke="${L}" stroke-opacity=".22" stroke-width="1.4"/>`;
+      // Lichtspuren eines vorbeifahrenden Zuges
+      svg += `<path d="M-40 352 L${vx} ${vy}" stroke="url(#lt)" stroke-width="3"/>`;
+      svg += `<path d="M-40 318 L${vx} ${vy}" stroke="url(#lt)" stroke-width="1.6"/>`;
+      svg += `<path d="M-40 384 L${vx} ${vy}" stroke="url(#lt)" stroke-width="1.2" opacity=".7"/>`;
+      svg += `<circle cx="${vx}" cy="${vy}" r="70" fill="url(#c)"/></svg>`;
+      return { backgroundImage: svgUrl(svg), backgroundSize: 'cover', backgroundPosition: 'right 28%', backgroundRepeat: 'no-repeat' };
     }
     case 'netz': {
       // Liniennetz-Plan (45°-Segmente) mit Haltestellen
@@ -118,9 +153,9 @@ export function motifStyle(name: MotifName, c: IMotifColors): React.CSSPropertie
         { d: 'M-20 300 H380 L520 160 H900 L1040 300 H1620', s: l2, w: 6 },
         { d: 'M-20 120 H240 L420 300 H760 L900 160 H1300 L1420 40', s: l1, w: 6 },
         { d: 'M600 -20 V60 L760 220 V440', s: l1, w: 6 },
-        { d: 'M1120 440 V300 L1260 160 H1620', s: a1, w: 6 }
+        { d: 'M1080 440 V350 L1160 270 H1620', s: rgba(c.accent, 0.75), w: 5 }
       ];
-      const stations = [[380, 300], [520, 160], [900, 160], [1040, 300], [240, 120], [760, 220], [1260, 160]];
+      const stations = [[380, 300], [520, 160], [900, 160], [1040, 300], [240, 120], [760, 220], [1160, 270]];
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 420" preserveAspectRatio="xMaxYMid slice">` +
         paths.map(p => `<path d="${p.d}" fill="none" stroke="${p.s}" stroke-width="${p.w}" stroke-linejoin="round"/>`).join('') +
         stations.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="9" fill="${c.base}" stroke="${l2}" stroke-width="4"/>`).join('') +

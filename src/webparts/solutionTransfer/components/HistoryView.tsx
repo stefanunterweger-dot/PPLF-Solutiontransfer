@@ -27,7 +27,7 @@ function statusClass(status: string): string {
 
 const columns: IColumn[] = [
   {
-    key: 'status', name: 'Status', minWidth: 118, maxWidth: 130,
+    key: 'status', name: 'Status', minWidth: 140, maxWidth: 150,
     onRender: (e: IHistoryEntry) => (
       <span className={`${styles.statusPill} ${statusClass(e.status)}`}>
         <Icon
@@ -40,7 +40,7 @@ const columns: IColumn[] = [
   },
   { key: 'created', name: 'Zeitpunkt', minWidth: 110, maxWidth: 130, onRender: (e: IHistoryEntry) => formatDate(e.created) },
   {
-    key: 'what', name: 'Was', minWidth: 190, maxWidth: 300, isResizable: true,
+    key: 'what', name: 'Was', minWidth: 220, maxWidth: 320, isResizable: true, isMultiline: true,
     onRender: (e: IHistoryEntry) => {
       const k = KIND_META[e.kind || 'solution'];
       return (
@@ -57,13 +57,13 @@ const columns: IColumn[] = [
     }
   },
   {
-    key: 'route', name: 'Von → Nach', minWidth: 180, maxWidth: 320, isResizable: true,
+    key: 'route', name: 'Von → Nach', minWidth: 180, maxWidth: 300, isResizable: true, isMultiline: true,
     onRender: (e: IHistoryEntry) => <Text>{e.sourceEnv} <span className={styles.muted}>→</span> {e.targetEnv}</Text>
   },
-  { key: 'author', name: 'Ausgeführt von', fieldName: 'author', minWidth: 110, maxWidth: 180, isResizable: true },
+  { key: 'author', name: 'Ausgeführt von', fieldName: 'author', minWidth: 100, maxWidth: 160, isResizable: true, isMultiline: true },
   { key: 'duration', name: 'Dauer', minWidth: 60, maxWidth: 80, onRender: (e: IHistoryEntry) => formatDuration(e.durationSec) },
   {
-    key: 'message', name: 'Meldung', minWidth: 200, isResizable: true, isMultiline: true,
+    key: 'message', name: 'Meldung', minWidth: 220, isResizable: true, isMultiline: true,
     onRender: (e: IHistoryEntry) => <Text variant="small">{e.message}</Text>
   }
 ];

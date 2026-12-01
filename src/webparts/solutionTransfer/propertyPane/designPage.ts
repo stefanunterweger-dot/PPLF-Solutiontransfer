@@ -228,6 +228,13 @@ export function buildDesignPage(raw: IDesignSettings, ctx: IDesignPageContext): 
         groupName: 'Startseite',
         groupFields: [
           PropertyPaneTextField('welcomeTitle', { label: 'Überschrift', value: s.welcomeTitle }),
+          PropertyPaneChoiceGroup('tileStyle', {
+            label: 'Kacheln',
+            options: [
+              { key: 'bild', text: 'Mit Illustration', checked: s.tileStyle === 'bild' },
+              { key: 'symbol', text: 'Mit Symbol (schlichter)', checked: s.tileStyle === 'symbol' }
+            ]
+          }),
           PropertyPaneTextField('welcomeText', { label: 'Einleitung', value: s.welcomeText, multiline: true, rows: 3 })
         ]
       }

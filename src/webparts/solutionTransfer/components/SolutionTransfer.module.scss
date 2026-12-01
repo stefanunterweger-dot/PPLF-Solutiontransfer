@@ -57,6 +57,9 @@ $oebb-warning: $warning;
 $oebb-font: $font;
 
 .root {
+  // Layout richtet sich nach der Breite des Webparts (schmale Spalte auf breitem Bildschirm), nicht nach dem Fenster
+  container-type: inline-size;
+  container-name: pplf;
   position: relative;
   isolation: isolate;
   background: $page-bg;
@@ -93,7 +96,7 @@ $oebb-font: $font;
   padding: 28px 32px 0 32px;
   border-bottom: 4px solid $primary;
 
-  @media (max-width: 640px) {
+  @container pplf (max-width: 640px) {
     padding: 18px 16px 0 16px;
   }
 }
@@ -115,7 +118,7 @@ $oebb-font: $font;
   .headerTitle {
     font-size: 36px;
 
-    @media (max-width: 640px) {
+    @container pplf (max-width: 640px) {
       font-size: 26px;
     }
   }
@@ -161,7 +164,7 @@ $oebb-font: $font;
   -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.25) 32%, #000 68%);
   mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.25) 32%, #000 68%);
 
-  @media (max-width: 640px) {
+  @container pplf (max-width: 640px) {
     -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.35) 60%, #000 100%);
     mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.35) 60%, #000 100%);
   }
@@ -180,6 +183,11 @@ $oebb-font: $font;
   flex-wrap: wrap;
   gap: 12px 24px;
   padding-bottom: 24px;
+
+  // Breite Spalten: Aktionen bleiben oben rechts, der Titelblock bricht stattdessen um
+  @container pplf (min-width: 900px) {
+    flex-wrap: nowrap;
+  }
 }
 
 .headerBrand {
@@ -187,8 +195,9 @@ $oebb-font: $font;
   align-items: center;
   gap: 18px;
   min-width: 0;
+  flex: 1 1 auto;
 
-  @media (max-width: 640px) {
+  @container pplf (max-width: 640px) {
     gap: 12px;
   }
 }
@@ -236,7 +245,7 @@ $oebb-font: $font;
   letter-spacing: -0.01em;
   color: inherit;
 
-  @media (max-width: 640px) {
+  @container pplf (max-width: 640px) {
     font-size: 22px;
   }
 }
@@ -257,14 +266,29 @@ $oebb-font: $font;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  justify-content: flex-end;
+  gap: 8px;
   margin-left: auto;
+
+  @container pplf (min-width: 900px) {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
 }
 
-// Aktionen im Kopfbereich übernehmen die Kopf-Textfarbe (weiß auf dunkel, dunkel auf hell)
+// Aktionen im Kopfbereich übernehmen die Kopf-Textfarbe (weiß auf dunkel, dunkel auf hell), als Umriss-Pillen
 .headerAction {
   color: inherit !important;
-  border-radius: $radius-sm;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.35) !important;
+  border-radius: $pill;
+  background: rgba(0, 0, 0, 0.12) !important;
+
+  .appHeaderLight & {
+    border-color: $line !important;
+    background: $card-bg !important;
+  }
 
   :global(.ms-Button-icon),
   :global(.ms-Button-label) {
@@ -286,11 +310,18 @@ $oebb-font: $font;
   }
 }
 
+.headerIconAction {
+  width: 36px;
+  padding: 0;
+}
+
 .headerCount {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 12px;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 14px;
   border-radius: $pill;
   font-size: 12px;
   font-weight: 600;
@@ -356,7 +387,7 @@ $oebb-font: $font;
       }
     }
 
-    @media (max-width: 640px) {
+    @container pplf (max-width: 640px) {
       padding: 0 12px;
       font-size: 14px;
     }
@@ -398,7 +429,7 @@ $oebb-font: $font;
 .body {
   padding: 0 32px;
 
-  @media (max-width: 640px) {
+  @container pplf (max-width: 640px) {
     padding: 0 12px;
   }
 }
@@ -413,9 +444,13 @@ $oebb-font: $font;
   margin-top: $gap;
   scroll-margin-top: 16px;
 
-  @media (max-width: 640px) {
+  @container pplf (max-width: 640px) {
     padding: 18px 14px;
   }
+}
+
+.cardActive {
+  box-shadow: inset 4px 0 0 $primary, $card-shadow;
 }
 
 .cardHead {
@@ -448,7 +483,7 @@ $oebb-font: $font;
     outline: none;
   }
 
-  @media (max-width: 640px) {
+  @container pplf (max-width: 640px) {
     font-size: 17px;
   }
 }
@@ -504,6 +539,8 @@ $oebb-font: $font;
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  white-space: normal;
+  word-break: break-word;
 }
 
 .historyKind {
@@ -524,7 +561,7 @@ $oebb-font: $font;
   grid-template-columns: 1fr 1fr;
   gap: 20px;
 
-  @media (max-width: 800px) {
+  @container pplf (max-width: 800px) {
     grid-template-columns: 1fr;
   }
 }
@@ -563,7 +600,7 @@ $oebb-font: $font;
     background: $oebb-surface;
   }
 
-  @media (max-width: 640px) {
+  @container pplf (max-width: 640px) {
     &, tbody, tr, th, td {
       display: block;
       width: auto !important;
@@ -794,7 +831,7 @@ $oebb-font: $font;
   margin: 0 0 8px 0;
   color: $on-page;
 
-  @media (max-width: 640px) {
+  @container pplf (max-width: 640px) {
     font-size: 24px;
   }
 }
@@ -819,11 +856,11 @@ $oebb-font: $font;
     display: flex;
   }
 
-  @media (max-width: 1100px) {
+  @container pplf (max-width: 1100px) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  @media (max-width: 560px) {
+  @container pplf (max-width: 560px) {
     grid-template-columns: 1fr;
     gap: 14px;
   }
@@ -876,7 +913,7 @@ $oebb-font: $font;
     }
   }
 
-  @media (max-width: 560px) {
+  @container pplf (max-width: 560px) {
     min-height: 0;
   }
 }
@@ -949,7 +986,7 @@ $oebb-font: $font;
   border-radius: $radius-lg;
   box-shadow: $card-shadow;
 
-  @media (max-width: 800px) {
+  @container pplf (max-width: 800px) {
     grid-template-columns: 1fr;
   }
 }
@@ -1005,7 +1042,7 @@ $oebb-font: $font;
     }
   }
 
-  @media (max-width: 560px) {
+  @container pplf (max-width: 560px) {
     flex-direction: column;
     gap: 14px;
 
@@ -1052,7 +1089,7 @@ $oebb-font: $font;
   border-radius: $radius-lg;
   box-shadow: $card-shadow;
 
-  @media (max-width: 640px) {
+  @container pplf (max-width: 640px) {
     padding: 14px;
   }
 }
@@ -1100,7 +1137,7 @@ $oebb-font: $font;
   border-radius: $radius;
   background: $surface;
 
-  @media (max-width: 640px) {
+  @container pplf (max-width: 640px) {
     grid-template-columns: 1fr;
     gap: 6px;
   }
@@ -1116,7 +1153,7 @@ $oebb-font: $font;
     text-align: right;
     align-items: flex-end;
 
-    @media (max-width: 640px) {
+    @container pplf (max-width: 640px) {
       text-align: left;
       align-items: flex-start;
     }
@@ -1166,7 +1203,7 @@ $oebb-font: $font;
   position: relative;
   height: 32px;
 
-  @media (max-width: 640px) {
+  @container pplf (max-width: 640px) {
     height: 24px;
     width: 120px;
   }
@@ -1200,7 +1237,7 @@ $oebb-font: $font;
   font-size: 15px;
   box-shadow: 0 0 0 4px $surface;
 
-  @media (max-width: 640px) {
+  @container pplf (max-width: 640px) {
     width: 24px;
     height: 24px;
     margin: -12px 0 0 -12px;
@@ -1290,7 +1327,7 @@ $oebb-font: $font;
   text-align: center;
   overflow-wrap: anywhere;
 
-  @media (max-width: 520px) {
+  @container pplf (max-width: 520px) {
     font-size: 11px;
   }
 }
@@ -1370,12 +1407,12 @@ $oebb-font: $font;
     display: flex;
   }
 
-  @media (max-width: 1000px) {
+  @container pplf (max-width: 1000px) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  @media (max-width: 480px) {
-    grid-template-columns: 1fr;
+  @container pplf (max-width: 480px) {
+    gap: 8px;
   }
 }
 
@@ -1407,6 +1444,14 @@ $oebb-font: $font;
   }
 }
 
+.checkTile {
+  @container pplf (max-width: 480px) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "body" "state";
+    padding: 10px 12px;
+  }
+}
+
 .checkTileIcon {
   grid-area: icon;
   display: inline-flex;
@@ -1418,6 +1463,12 @@ $oebb-font: $font;
   background: $surface;
   color: $accent-text;
   font-size: 18px;
+}
+
+.checkTileIcon {
+  @container pplf (max-width: 480px) {
+    display: none !important;
+  }
 }
 
 .checkTileBody {
@@ -1490,7 +1541,7 @@ $oebb-font: $font;
   background: $header-bg;
   color: $on-header;
 
-  @media (max-width: 640px) {
+  @container pplf (max-width: 640px) {
     padding: 16px;
   }
 }
@@ -1682,7 +1733,7 @@ $oebb-font: $font;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 
-  @media (max-width: 520px) {
+  @container pplf (max-width: 520px) {
     grid-template-columns: 1fr;
   }
 }
@@ -1803,4 +1854,113 @@ $oebb-font: $font;
   color: #ffffff;
   font-size: 14px;
   font-weight: 700;
+}
+
+// ---------------------------------------------------------------- Fluent-Feinschliff im Webpart
+.root {
+  :global(.ms-MessageBar) {
+    border-radius: $radius-sm;
+  }
+
+  :global(.ms-DetailsHeader) {
+    background: $surface;
+    border-bottom: 1px solid $line;
+  }
+
+  :global(.ms-DetailsRow.is-selected) {
+    background: $primary-soft;
+  }
+
+  :global(.ms-DetailsRow.is-selected:hover) {
+    background: $primary-tint;
+  }
+
+  :global(.ms-TextField-fieldGroup),
+  :global(.ms-ComboBox),
+  :global(.ms-Dropdown-title),
+  :global(.ms-SearchBox) {
+    border-radius: $radius-sm;
+  }
+}
+
+// Suche + Schalter über Listen
+.pickerBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+// ---------------------------------------------------------------- Kachel-Illustrationen (Startseite)
+.tileArt {
+  position: relative;
+  display: block;
+  width: calc(100% + 28px);
+  height: 136px;
+  margin: -16px -14px 12px -14px;
+  overflow: hidden;
+  border-radius: $radius;
+  background:
+    radial-gradient(rgba(17, 27, 66, 0.12) 1px, transparent 1.4px) 0 0 / 14px 14px,
+    linear-gradient(160deg, $accent-soft 0%, $primary-soft 100%);
+
+  svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    transition: transform 0.25s ease;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    svg {
+      transition: none;
+    }
+  }
+}
+
+.tileWithArt:hover .tileArt svg,
+.tileWithArt:focus-visible .tileArt svg {
+  transform: scale(1.04);
+
+  @media (prefers-reduced-motion: reduce) {
+    transform: none;
+  }
+}
+
+// Linien zuerst (fill: none), Flächen danach – so gewinnt bei "Fläche + Linie" die Füllung
+.sA { fill: none; stroke: $accent; }
+.sAt { fill: none; stroke: $accent-tint; }
+.sP { fill: none; stroke: $primary; }
+.sW { fill: none; stroke: #ffffff; }
+.fA { fill: $accent; }
+.fAt { fill: $accent-tint; }
+.fAs { fill: $accent-soft; }
+.fP { fill: $primary; }
+.fPt { fill: $primary-tint; }
+.fW { fill: #ffffff; }
+
+// Vertrauens-Leiste unter den Kacheln
+.trustBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid $line;
+  list-style: none;
+  padding-left: 0;
+  font-size: 13px;
+  color: $on-page-muted;
+
+  li {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  i {
+    color: $primary-text;
+    font-size: 15px;
+  }
 }

@@ -92,7 +92,7 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
 
   return (
     <Stack tokens={{ childrenGap: 8 }}>
-      <Stack horizontal wrap verticalAlign="center" tokens={{ childrenGap: 16 }}>
+      <div className={styles.pickerBar}>
         <SearchBox
           placeholder={`${labels.one} suchen …`}
           value={search}
@@ -108,7 +108,7 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
           onChange={(_, c) => setOnlyMine(!!c)}
           styles={{ root: { margin: 0 } }}
         />
-      </Stack>
+      </div>
       {loading && <Spinner label={`${labels.many} werden geladen …`} />}
       {error && (
         <MessageBar messageBarType={MessageBarType.error} isMultiline>

@@ -2,10 +2,12 @@ import * as React from 'react';
 import { Icon } from '@fluentui/react';
 import { TransferKind } from '../models/types';
 import styles from './SolutionTransfer.module.scss';
+import { TileArt } from './TileArt';
 
 export interface IStartPageProps {
   title: string;
   intro: string;
+  illustrations: boolean;
   onSelect: (kind: TransferKind) => void;
 }
 
@@ -39,7 +41,13 @@ const HOW: { icon: string; title: string; text: string }[] = [
 ];
 
 /** Startseite: "Was möchtest du übertragen?" – Texte aus den Design-Einstellungen */
-export const StartPage: React.FC<IStartPageProps> = ({ title, intro, onSelect }) => (
+const TRUST: { icon: string; text: string }[] = [
+  { icon: 'Shield', text: 'In der Quelle bleibt alles unverändert' },
+  { icon: 'CheckList', text: 'Vor jedem Transfer wird alles geprüft' },
+  { icon: 'History', text: 'Jeder Transfer steht im Verlauf' }
+];
+
+export const StartPage: React.FC<IStartPageProps> = ({ title, intro, illustrations, onSelect }) => (
   <div className={styles.startPage}>
     <div className={styles.startIntro}>
       <h3 className={styles.startTitle}>{title}</h3>
@@ -48,9 +56,13 @@ export const StartPage: React.FC<IStartPageProps> = ({ title, intro, onSelect })
     <ul className={styles.tiles}>
       {TILES.map(t => (
         <li key={t.kind}>
-          <button type="button" className={styles.tile} onClick={() => onSelect(t.kind)}>
-            <span className={styles.tileWatermark} aria-hidden="true"><Icon iconName={t.icon} /></span>
-            <span className={styles.tileIcon} aria-hidden="true"><Icon iconName={t.icon} /></span>
+          <button type="button" className={illustrations ? `${styles.tile} ${styles.tileWithArt}` : styles.tile} onClick={() => onSelect(t.kind)}>
+            {illustrations ? <TileArt kind={t.kind} /> : (
+              <>
+                <span className={styles.tileWatermark} aria-hidden="true"><Icon iconName={t.icon} /></span>
+                <span className={styles.tileIcon} aria-hidden="true"><Icon iconName={t.icon} /></span>
+              </>
+            )}
             <span className={styles.tileTitle}>{t.title}</span>
             <span className={styles.tileText}>{t.text}</span>
             <span className={styles.tileHint}>{t.hint}</span>
@@ -60,6 +72,9 @@ export const StartPage: React.FC<IStartPageProps> = ({ title, intro, onSelect })
           </button>
         </li>
       ))}
+    </ul>
+    <ul className={styles.trustBar}>
+      {TRUST.map(t => <li key={t.icon}><Icon iconName={t.icon} aria-hidden="true" />{t.text}</li>)}
     </ul>
     <div className={styles.howTo}>
       <span className={styles.howToLabel}>

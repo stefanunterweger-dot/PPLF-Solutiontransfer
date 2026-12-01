@@ -86,9 +86,9 @@ const SECTION_STATUS: Record<Exclude<SectionStatus, undefined>, { icon: string; 
   error: { icon: 'Cancel', text: 'Bitte lösen' }
 };
 
-const Section: React.FC<{ n: number; title: string; id?: string; status?: SectionStatus; extra?: React.ReactNode; children?: React.ReactNode }> =
-  ({ n, title, id, status, extra, children }) => (
-  <section id={id} className={styles.card} aria-labelledby={id ? `${id}-t` : undefined}>
+const Section: React.FC<{ n: number; title: string; id?: string; status?: SectionStatus; active?: boolean; extra?: React.ReactNode; children?: React.ReactNode }> =
+  ({ n, title, id, status, active, extra, children }) => (
+  <section id={id} className={active ? `${styles.card} ${styles.cardActive}` : styles.card} aria-labelledby={id ? `${id}-t` : undefined}>
     <div className={styles.cardHead}>
       <h3 className={styles.cardTitle} id={id ? `${id}-t` : undefined}>
         <span className={styles.stepNumber} aria-hidden="true">{n}</span>
@@ -747,25 +747,32 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     : undefined;
   const stationOf = (done: boolean, error?: boolean, warning?: boolean): StationStatus =>
     error ? 'error' : done ? (warning ? 'warning' : 'done') : 'todo';
+  const optionNote = isObjectMode ? (options.managed ? 'schreibgeschützt' : 'bearbeitbare Kopie') : (options.managed ? 'verwaltet' : 'nicht verwaltet');
   const stations: IStation[] = [
-    { key: 'quelle', label: 'Quelle', status: stationOf(quelleDone, sourceBlocked), targetId: secId(1) },
-    { key: 'ziel', label: 'Ziel', status: stationOf(!!target, !!target && isProd && !props.allowProductionTarget), targetId: secId(2) },
+    { key: 'quelle', label: 'Quelle', status: stationOf(quelleDone, sourceBlocked), targetId: secId(1), note: quelleDone && source ? source.displayName : undefined },
+    {
+      key: 'ziel', label: 'Ziel', status: stationOf(!!target, !!target && isProd && !props.allowProductionTarget), targetId: secId(2),
+      note: target ? target.displayName : undefined
+    },
     {
       key: 'pruefung', label: 'Prüfung', targetId: secId(3),
       status: pruefungActive && !pruefungPending ? stationOf(true, hasErrors, hasWarnings) : 'todo',
-      note: pruefungActive && pruefungPending ? 'läuft …' : undefined
+      note: pruefungActive && pruefungPending ? 'läuft …'
+        : pruefungActive ? (hasErrors ? `${issues.filter(i => i.level === 'error').length} Problem${issues.filter(i => i.level === 'error').length === 1 ? '' : 'e'}`
+          : hasWarnings ? `${issues.filter(i => i.level === 'warning').length} Hinweis${issues.filter(i => i.level === 'warning').length === 1 ? '' : 'e'}` : 'alles ok')
+          : undefined
     },
-    { key: 'optionen', label: 'Optionen', status: pruefungActive && !pruefungPending ? 'done' : 'todo', targetId: secId(4) },
+    { key: 'optionen', label: 'Optionen', status: pruefungActive && !pruefungPending ? 'done' : 'todo', targetId: secId(4), note: pruefungActive && !pruefungPending ? optionNote : undefined },
     {
       key: 'ausfuehren', label: 'Ausführen', targetId: secId(6),
       status: result && !running ? stationOf(result.succeeded, !result.succeeded, !!result.warning) : 'todo',
-      note: running ? 'läuft …' : undefined
+      note: running ? 'läuft …' : result && !running ? (result.succeeded ? 'abgeschlossen' : 'fehlgeschlagen') : undefined
     }
   ];
   if (result && result.succeeded && !running) {
     // Der Transfer selbst belegt, dass die Schritte davor erledigt waren
     for (let i = 0; i < stations.length - 1; i++) {
-      stations[i] = { ...stations[i], status: 'done', note: undefined };
+      stations[i] = { ...stations[i], status: 'done' };
     }
   }
   for (let i = 0; i < stations.length; i++) {
@@ -774,6 +781,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       break;
     }
   }
+
+  const activeKey = (stations.filter(x => x.status === 'current')[0] || { key: '' }).key;
+  const activeSec = activeKey === 'quelle' ? 1 : activeKey === 'ziel' ? 2 : activeKey === 'pruefung' ? 3 : activeKey === 'optionen' ? 4 : activeKey === 'ausfuehren' ? 6 : 0;
 
   const unboundRefs = connRefs.filter(r => !connectionSelection[r.logicalName.toLowerCase()] && !r.targetConnectionId).length;
   const missingTargetSolutions = depReport ? depReport.requiredSolutions.filter(x => x.presentInTarget === false).length : 0;
@@ -999,6 +1009,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
               onSelect={selectKind}
               title={designCtx ? designCtx.design.settings.welcomeTitle : 'Was möchtest du übertragen?'}
               intro={designCtx ? designCtx.design.settings.welcomeText : ''}
+              illustrations={!designCtx || designCtx.design.settings.tileStyle === 'bild'}
             />
           ) : (
             <>
@@ -1013,7 +1024,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                 stations={stations}
                 showStepper={!!designCtx && designCtx.design.settings.showStepper}
               />
-              <Section n={1} id={secId(1)} status={sourceBlocked ? 'error' : quelleDone ? 'done' : undefined}
+              <Section n={1} id={secId(1)} active={activeSec === 1} status={sourceBlocked ? 'error' : quelleDone ? 'done' : undefined}
                 title={kind === 'solution' ? 'Quelle: Umgebung und Solution wählen' : `Quelle: ${KIND_LABELS[kind].one} wählen`}>
                 <div className={styles.columns}>
                   <EnvironmentPicker
@@ -1094,7 +1105,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                 )}
               </Section>
 
-              <Section n={2} id={secId(2)} title="Ziel: Wohin soll kopiert werden?"
+              <Section n={2} id={secId(2)} active={activeSec === 2} title="Ziel: Wohin soll kopiert werden?"
                 status={isProd && !props.allowProductionTarget && !!target ? 'error' : target ? 'done' : undefined}>
                 <div className={styles.columns}>
                   <EnvironmentPicker
@@ -1142,7 +1153,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
               </Section>
 
               {solution && (
-                <Section n={3} id={secId(3)} title="Prüfung: Passt alles?" status={pruefungStatus}>
+                <Section n={3} id={secId(3)} active={activeSec === 3} title="Prüfung: Passt alles?" status={pruefungStatus}>
                   <Stack tokens={{ childrenGap: 16 }}>
                     <CheckOverview tiles={checkTiles} />
                     <MessageBar messageBarType={MessageBarType.info} isMultiline>
@@ -1225,7 +1236,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                 </Section>
               )}
 
-              <Section n={4} id={secId(4)} title="Optionen">
+              <Section n={4} id={secId(4)} active={activeSec === 4} title="Optionen">
                 <div className={styles.columns}>
                   <Stack tokens={{ childrenGap: 10 }}>
                     <OptionCards
@@ -1339,7 +1350,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                 </Section>
               )}
 
-              <Section n={6} id={secId(6)} title="Ausführen">
+              <Section n={6} id={secId(6)} active={activeSec === 6} title="Ausführen">
                 <div className={readyDark ? styles.readyPanel : `${styles.readyPanel} ${styles.readyLight}`}>
                   {readyDark && readyArt && <div className={styles.readyArt} style={readyArt} aria-hidden="true" />}
                   <div className={styles.readyHead}>
@@ -1352,7 +1363,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     </div>
                   </div>
                   <div className={styles.readyActions}>
-                    {result && !running ? (
+                    {running ? null : result ? (
                       <>
                         <PrimaryButton iconProps={{ iconName: 'Home' }} text="Neuen Transfer beginnen" onClick={() => selectKind(undefined)} />
                         {!isObjectMode && canTransfer && (
@@ -1377,7 +1388,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                         />
                       </>
                     )}
-                    {(target || lastTarget) && (
+                    {!running && (target || lastTarget) && (
                       <Link href={targetListUrl(kind, (lastTarget && result ? lastTarget : target as IEnvironment).id)} target="_blank" rel="noreferrer" underline>
                         {kind === 'flow' ? 'Flows im Ziel öffnen' : kind === 'app' ? 'Apps im Ziel öffnen' : kind === 'agent' ? 'Agents im Ziel öffnen' : 'Lösungen im Ziel öffnen'}
                       </Link>

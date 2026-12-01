@@ -101,7 +101,7 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
       designPreset: p.designPreset, primaryColor: p.primaryColor, accentColor: p.accentColor, pageColor: p.pageColor,
       pageImage: p.pageImage, headerStyle: p.headerStyle, headerImage: p.headerImage, headerShade: p.headerShade,
       headerSize: p.headerSize, logoMode: p.logoMode, logoUrl: p.logoUrl, subtitle: p.subtitle, greeting: p.greeting, welcomeTitle: p.welcomeTitle,
-      welcomeText: p.welcomeText, cornerRadius: p.cornerRadius, cardStyle: p.cardStyle, density: p.density,
+      welcomeText: p.welcomeText, tileStyle: p.tileStyle, cornerRadius: p.cornerRadius, cardStyle: p.cardStyle, density: p.density,
       fontFamily: p.fontFamily, showStepper: p.showStepper
     };
   }
