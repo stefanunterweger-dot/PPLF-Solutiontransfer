@@ -25,7 +25,17 @@
       "diagnosticsMode": false,
       "defaultManaged": true,
       "allowProductionTarget": true,
-      "allowUnmanagedToProduction": false
+      "allowUnmanagedToProduction": false,
+      "designPreset": "oebb",
+      "logoMode": "oebb",
+      "headerStyle": "bild",
+      "headerSize": "normal",
+      "tileStyle": "bild",
+      "cardStyle": "schatten",
+      "density": "normal",
+      "cornerRadius": 4,
+      "headerShade": 0,
+      "showStepper": true
     }
   }]
 }

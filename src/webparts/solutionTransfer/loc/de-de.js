@@ -1,6 +1,6 @@
 define([], function () {
   return {
-    PropertyPaneDescription: 'Einstellungen für den Solution Transfer',
+    PropertyPaneDescription: 'Einstellungen für den Solution Transfer. Farben, Logo, Hintergrundbilder und Texte findest du auf der Seite „Design“ – unten auf „Weiter“ klicken.',
     GeneralGroupName: 'Allgemein',
     SafetyGroupName: 'Sicherheit',
     LogGroupName: 'Protokoll',

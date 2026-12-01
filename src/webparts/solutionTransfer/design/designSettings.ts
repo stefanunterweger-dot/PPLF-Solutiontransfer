@@ -1,5 +1,5 @@
 import { createTheme, type Theme } from '@fluentui/react/lib/Theme';
-import { contrast, ensureContrast, mix, normalizeHex, readableOn, rgba, shade, tint } from './color';
+import { contrast, ensureContrast, mix, normalizeHex, readableOn, shade, tint } from './color';
 import { presetValue } from './backgrounds';
 
 /**
@@ -104,6 +104,22 @@ export const DESIGN_PRESETS: Record<Exclude<DesignPreset, 'eigenes'>, { label: s
   }
 };
 
+const GENERIC_FONTS = ['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui'];
+
+/**
+ * Schriftliste aus den Einstellungen (landet in CSS): je Name nur Buchstaben, Ziffern, Leerzeichen und Bindestrich,
+ * höchstens 5 Namen; Namen werden in doppelte Anführungszeichen gesetzt (außer generische wie sans-serif).
+ */
+export function cleanFontList(value: string | undefined): string {
+  return (value || '')
+    .split(',')
+    .map(n => n.replace(/[^\w\s\-äöüÄÖÜß]/g, '').replace(/\s+/g, ' ').trim().substr(0, 60))
+    .filter(n => !!n)
+    .slice(0, 5)
+    .map(n => GENERIC_FONTS.indexOf(n.toLowerCase()) >= 0 ? n.toLowerCase() : `"${n}"`)
+    .join(', ');
+}
+
 function pick<T extends string>(value: string | undefined, allowed: T[], fallback: T): T {
   return allowed.indexOf(value as T) >= 0 ? value as T : fallback;
 }
@@ -137,8 +153,7 @@ export function normalizeDesign(s: IDesignSettings | undefined): Required<IDesig
     cornerRadius: num(v.cornerRadius, 0, 16, d.cornerRadius),
     cardStyle: pick(v.cardStyle, ['schatten', 'rahmen', 'flach'], d.cardStyle),
     density: pick(v.density, ['normal', 'kompakt'], d.density),
-    // landet in CSS → nur Buchstaben, Ziffern, Leerzeichen, Komma, Bindestrich und Anführungszeichen
-    fontFamily: (v.fontFamily || '').replace(/[^\w\s,"'\-äöüÄÖÜß]/g, '').trim().substr(0, 200),
+    fontFamily: cleanFontList(v.fontFamily),
     showStepper: v.showStepper !== false
   };
 }
@@ -159,6 +174,18 @@ export interface IResolvedDesign {
 const WHITE = '#FFFFFF';
 const TEXT = '#1F1F1F';
 
+/**
+ * Gedimmte Textfarbe (z. B. Untertitel): so wenig Deckkraft wie gewünscht, aber so viel wie nötig für 4,5:1.
+ * Ergibt eine feste Mischfarbe statt rgba, damit der Kontrast berechenbar bleibt.
+ */
+function mutedOn(background: string, fg: string, alpha: number): string {
+  let a = alpha;
+  while (a < 1 && contrast(mix(background, fg, a), background) < 4.5) {
+    a = Math.min(1, a + 0.04);
+  }
+  return mix(background, fg, a);
+}
+
 /** Berechnet alle abgeleiteten Farben/Maße aus den Einstellungen. */
 export function resolveDesign(input: IDesignSettings | undefined): IResolvedDesign {
   const s = normalizeDesign(input);
@@ -167,13 +194,16 @@ export function resolveDesign(input: IDesignSettings | undefined): IResolvedDesi
   const page = s.pageColor;
 
   // Buttons/Flächen: Originalfarbe; Text/Links: ggf. abgedunkelt bis WCAG AA auf Weiß
-  const primaryText = ensureContrast(primary, WHITE, 4.5);
-  const accentText = ensureContrast(accent, WHITE, 4.5);
+  // Text in Haupt-/Zweitfarbe steht auch auf getönten Flächen (Badges, aktueller Schritt) → gegen diese absichern
+  const primaryText = ensureContrast(primary, tint(primary, 0.92), 4.5);
+  const accentText = ensureContrast(accent, tint(accent, 0.93), 4.5);
+  // Rahmen, Ringe, Häkchen, Schalter: mind. 3:1 auf Weiß
+  const primaryStrong = ensureContrast(primary, WHITE, 3);
   const onPrimary = readableOn(primary);
   const onAccent = readableOn(accent);
   const darkPage = readableOn(page) === WHITE;
   const onPage = darkPage ? WHITE : TEXT;
-  const onPageMuted = darkPage ? rgba(WHITE, 0.78) : '#5C5C5C';
+  const onPageMuted = darkPage ? mutedOn(page, WHITE, 0.78) : ensureContrast('#5C5C5C', page, 4.5);
 
   const headerBase = s.headerStyle === 'hell' ? WHITE : accent;
   const darkHeader = s.headerStyle !== 'hell' && readableOn(headerBase) === WHITE;
@@ -194,7 +224,7 @@ export function resolveDesign(input: IDesignSettings | undefined): IResolvedDesi
     '--pplf-primary-pressed': shade(primary, 0.22),
     '--pplf-on-primary': onPrimary,
     '--pplf-primary-text': primaryText,
-    '--pplf-primary-strong': ensureContrast(primary, WHITE, 3),
+    '--pplf-primary-strong': primaryStrong,
     '--pplf-primary-soft': tint(primary, 0.92),
     '--pplf-primary-tint': tint(primary, 0.8),
     '--pplf-accent': accent,
@@ -208,7 +238,7 @@ export function resolveDesign(input: IDesignSettings | undefined): IResolvedDesi
     '--pplf-on-page-muted': onPageMuted,
     '--pplf-header-bg': headerBase,
     '--pplf-on-header': onHeader,
-    '--pplf-on-header-muted': onHeader === WHITE ? rgba(WHITE, 0.82) : '#4F4F4F',
+    '--pplf-on-header-muted': onHeader === WHITE ? mutedOn(headerBase, WHITE, 0.82) : '#4F4F4F',
     '--pplf-header-shade': String(s.headerShade / 100),
     '--pplf-card-bg': WHITE,
     '--pplf-card-border': cardBorder,
@@ -238,7 +268,8 @@ export function resolveDesign(input: IDesignSettings | undefined): IResolvedDesi
 
   const theme = createTheme({
     palette: {
-      themePrimary: primary,
+      // Fluent färbt damit Auswahlkreise, Fokus, Schalter → kräftige Variante (mind. 3:1); Buttons s. semanticColors
+      themePrimary: primaryStrong,
       themeLighterAlt: tint(primary, 0.96),
       themeLighter: tint(primary, 0.84),
       themeLight: tint(primary, 0.7),
@@ -265,6 +296,10 @@ export function resolveDesign(input: IDesignSettings | undefined): IResolvedDesi
     },
     semanticColors: {
       // Buttons behalten die Originalfarbe; Text in Hauptfarbe wird bei Bedarf abgedunkelt
+      primaryButtonBackground: primary,
+      primaryButtonBackgroundHovered: shade(primary, 0.1),
+      primaryButtonBackgroundPressed: shade(primary, 0.22),
+      primaryButtonBorder: primary,
       primaryButtonText: onPrimary,
       primaryButtonTextHovered: onPrimary,
       primaryButtonTextPressed: onPrimary,
@@ -272,9 +307,10 @@ export function resolveDesign(input: IDesignSettings | undefined): IResolvedDesi
       linkHovered: shade(primaryText, 0.2),
       focusBorder: accentText,
       inputFocusBorderAlt: primaryText,
-      inputBackgroundChecked: primary,
-      inputBackgroundCheckedHovered: shade(primary, 0.1),
-      inputForegroundChecked: onPrimary,
+      inputBackgroundChecked: primaryStrong,
+      inputBackgroundCheckedHovered: shade(primaryStrong, 0.1),
+      inputForegroundChecked: readableOn(primaryStrong),
+      inputBorderHovered: '#3A3A3A',
       errorText: '#A4262C',
       messageText: TEXT,
       infoBackground: '#EEF0F4',

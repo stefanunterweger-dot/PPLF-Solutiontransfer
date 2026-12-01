@@ -5,7 +5,6 @@ import {
   type IPropertyPaneConfiguration,
   type IPropertyPaneDropdownOption,
   PropertyPaneDropdown,
-  PropertyPaneLabel,
   PropertyPaneTextField,
   PropertyPaneToggle
 } from '@microsoft/sp-property-pane';
@@ -17,8 +16,16 @@ import { ISolutionTransferProps } from './components/ISolutionTransferProps';
 import { PowerPlatformService } from './services/PowerPlatformService';
 import { LogService } from './services/LogService';
 import { AssetService } from './services/AssetService';
-import { applyDesignChange, buildDesignPage } from './propertyPane/designPage';
-import type { IDesignSettings } from './design/designSettings';
+import { DEFAULT_DESIGN, normalizeDesign, type IDesignSettings } from './design/designSettings';
+// Die Einstellungsseite (Farbwähler, Bildfeld …) wird nur beim Öffnen der Einstellungen geladen – nicht für jeden Leser
+import type * as DesignPane from './propertyPane/designPage';
+import type * as PaneFields from './propertyPane/customFields';
+
+/** Design-Eigenschaften, die für Auswahlfelder einen gespeicherten Wert brauchen (SharePoint zeigt sonst keine Auswahl) */
+const DESIGN_CHOICE_DEFAULTS: (keyof IDesignSettings)[] = [
+  'designPreset', 'headerStyle', 'headerSize', 'logoMode', 'tileStyle', 'cardStyle', 'density', 'cornerRadius', 'headerShade', 'showStepper'
+];
+const FIRST_NAME_KEY = 'pplf-solutiontransfer-firstname-v1';
 
 export interface ISolutionTransferWebPartProps extends IDesignSettings {
   title: string;
@@ -36,6 +43,9 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
   private _logService!: LogService;
   private _assets!: AssetService;
   private _firstName: string | undefined;
+  private _disposed: boolean = false;
+  private _designPane: typeof DesignPane | undefined;
+  private _paneFields: typeof PaneFields | undefined;
   private _listOptions: IPropertyPaneDropdownOption[] = [];
   private _listsLoading: boolean = false;
 
@@ -44,9 +54,47 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
     this._powerPlatform = new PowerPlatformService(this.context.aadHttpClientFactory);
     this._logService = new LogService(this.context.spHttpClient, this.context.pageContext.web.absoluteUrl);
     this._assets = new AssetService(this.context.spHttpClient, this.context.pageContext.web.absoluteUrl);
-    // Vorname für die Begrüßung aus dem Benutzerprofil (blockiert den Start nicht)
+
+    // Bestehende Webparts haben noch keine Design-Werte → Standard eintragen (Auswahlfelder in SharePoint brauchen sie)
+    const props = this.properties as unknown as Record<string, unknown>;
+    DESIGN_CHOICE_DEFAULTS.forEach(k => {
+      if (props[k] === undefined) {
+        props[k] = DEFAULT_DESIGN[k];
+      }
+    });
+
+    this._loadFirstName();
+  }
+
+  /** Vorname für die Begrüßung – nur wenn die Begrüßung {vorname} enthält; einmal pro Sitzung abgefragt */
+  private _loadFirstName(): void {
+    if (!/\{vorname\}/i.test(normalizeDesign(this.properties).greeting)) {
+      return;
+    }
+    try {
+      const cached = sessionStorage.getItem(FIRST_NAME_KEY);
+      if (cached !== null) {
+        this._firstName = cached || undefined;
+        return;
+      }
+    } catch {
+      // Speicher nicht verfügbar
+    }
     this._assets.getMyFirstName(this.context.pageContext.user.displayName)
-      .then(name => { if (name) { this._firstName = name; this.render(); } }, () => undefined);
+      .then(name => {
+        try { sessionStorage.setItem(FIRST_NAME_KEY, name || ''); } catch { /* egal */ }
+        if (name && !this._disposed && this._root) {
+          this._firstName = name;
+          this.render();
+        }
+      }, () => undefined);
+  }
+
+  protected async loadPropertyPaneResources(): Promise<void> {
+    if (!this._designPane) {
+      this._designPane = await import(/* webpackChunkName: 'pplf-design-pane' */ './propertyPane/designPage');
+      this._paneFields = await import(/* webpackChunkName: 'pplf-design-pane' */ './propertyPane/customFields');
+    }
   }
 
   public render(): void {
@@ -112,13 +160,17 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
    */
   protected onPropertyPaneFieldChanged(propertyPath: string, oldValue: unknown, newValue: unknown): void {
     super.onPropertyPaneFieldChanged(propertyPath, oldValue, newValue);
-    if (applyDesignChange(this.properties, propertyPath, oldValue, newValue)) {
+    if (this._designPane && this._designPane.applyDesignChange(this.properties, propertyPath, oldValue, newValue)) {
       this.context.propertyPane.refresh();
       this.render();
+    }
+    if (propertyPath === 'greeting' && !this._firstName) {
+      this._loadFirstName();
     }
   }
 
   protected onDispose(): void {
+    this._disposed = true;
     this._root?.unmount();
     this._root = undefined;
   }
@@ -152,7 +204,7 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
                 PropertyPaneToggle('allowProductionTarget', { label: strings.AllowProductionLabel, onText: 'Ja', offText: 'Nein' }),
                 PropertyPaneToggle('allowUnmanagedToProduction', { label: strings.AllowUnmanagedToProductionLabel, onText: 'Ja', offText: 'Nein' }),
                 PropertyPaneToggle('diagnosticsMode', { label: strings.DiagnosticsModeLabel, onText: 'An', offText: 'Aus' }),
-                PropertyPaneLabel('diagnosticsHint', { text: strings.DiagnosticsModeHint })
+                ...(this._paneFields ? [this._paneFields.PropertyPaneHint('diagnosticsHint', strings.DiagnosticsModeHint)] : [])
               ]
             },
             {
@@ -163,14 +215,15 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
                   options: this._listOptions.length > 0 ? this._listOptions : [{ key: '', text: 'Listen werden geladen …' }],
                   disabled: this._listsLoading
                 }),
-                PropertyPaneLabel('logListHint', { text: strings.LogListHint })
+                ...(this._paneFields ? [this._paneFields.PropertyPaneHint('logListHint', strings.LogListHint)] : [])
               ]
             }
           ]
         },
-        buildDesignPage(this.properties, {
-          upload: (file: File, purpose: string) => this._assets.uploadImage(file, purpose)
-        })
+        ...(this._designPane ? [this._designPane.buildDesignPage(this.properties, {
+          upload: (file: File, purpose: string) => this._assets.uploadImage(file, purpose),
+          allowedImageOrigin: new URL(this.context.pageContext.web.absoluteUrl).origin
+        })] : [])
       ]
     };
   }

@@ -57,6 +57,22 @@ function customField<P extends object>(
   };
 }
 
+const HintText: React.FC<{ text: string }> = ({ text }) =>
+  React.createElement('div', { style: { fontSize: 12, lineHeight: '16px', color: '#605e5c', margin: '-4px 0 8px 0' } }, text);
+
+/** Kleiner grauer Hinweistext (PropertyPaneLabel erscheint in SharePoint fett wie eine Feldbeschriftung) */
+export function PropertyPaneHint(key: string, text: string): IPropertyPaneField<IPropertyPaneCustomFieldProps> {
+  return {
+    type: PropertyPaneFieldType.Custom,
+    targetProperty: key,
+    properties: {
+      key: `pplf-hint-${key}`,
+      onRender: (elem: HTMLElement) => renderInto(elem, React.createElement(HintText, { text })),
+      onDispose: (elem: HTMLElement) => dispose(elem)
+    }
+  };
+}
+
 export function PropertyPaneColorField(
   targetProperty: string,
   props: Omit<IColorFieldControlProps, 'onChange'>

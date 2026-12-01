@@ -5,6 +5,7 @@ import {
 } from '@fluentui/react';
 import { ThemeProvider } from '@fluentui/react/lib/Theme';
 import { resolveDesign } from '../design/designSettings';
+import { rgba } from '../design/color';
 import { backgroundStyle, isCustomImage, motifOf, presetValue } from '../design/backgrounds';
 import { DesignContext, DesignStyle, scopeClassFor, useDesign, useLayerProps } from '../design/DesignScope';
 import styles from './SolutionTransfer.module.scss';
@@ -38,10 +39,13 @@ import { AppHeader } from './AppHeader';
 import { IStation, JourneyBar, StationStatus } from './JourneyBar';
 import { CheckOverview, CheckState, ICheckTile } from './CheckOverview';
 import { OptionCards } from './OptionCards';
+import { jumpTo } from './jump';
 
 interface IIssue {
   level: 'error' | 'warning' | 'info';
   text: string;
+  /** Abschnitt, in dem das Thema gelöst wird (Sprung-Link) */
+  targetId?: string;
 }
 
 /** Passende Übersicht im Ziel je Typ (Flows, Apps, Agents oder Lösungen). */
@@ -698,13 +702,18 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         : `Die Solution ist im Ziel noch nicht vorhanden – Neuinstallation von ${effectiveVersion}.` });
     }
     if (sourceBlocked) {
-      list.push({ level: 'error', text: `Dir fehlen Rechte in der Quelle (${sourceAccess?.status === 'noAccess' ? 'kein Zugriff' : sourceMissing.map(m => m.label).join(', ')}). Details unter „Prüfung → Deine Rechte“.` });
+      list.push({ level: 'error', text: `Dir fehlen Rechte in der Quelle (${sourceAccess?.status === 'noAccess' ? 'kein Zugriff' : sourceMissing.map(m => m.label).join(', ')}). Details unter „Prüfung → Deine Rechte“.`, targetId: `${idBase}-sec33` });
     }
     if (targetBlocked) {
-      list.push({ level: 'error', text: `Dir fehlen Rechte im Ziel (${targetAccess?.status === 'noAccess' ? 'kein Zugriff' : targetMissing.map(m => m.label).join(', ')}). Details unter „Prüfung → Deine Rechte“.` });
+      list.push({ level: 'error', text: `Dir fehlen Rechte im Ziel (${targetAccess?.status === 'noAccess' ? 'kein Zugriff' : targetMissing.map(m => m.label).join(', ')}). Details unter „Prüfung → Deine Rechte“.`, targetId: `${idBase}-sec33` });
     }
     if (depReport && depReport.notInSolution.length > 0) {
-      list.push({ level: 'warning', text: `${depReport.notInSolution.length} benötigte Komponente(n) sind nicht in der Solution enthalten. Siehe „Prüfung → Vollständigkeit“.` });
+      const n = depReport.notInSolution.length;
+      list.push({
+        level: 'warning',
+        text: `${n === 1 ? 'Ein benötigter Teil ist' : `${n} benötigte Teile sind`} nicht ${isObjectMode ? 'im Transfer-Paket' : 'in der Solution'} enthalten.`,
+        targetId: `${idBase}-sec32`
+      });
     }
     const missingSolutions = depReport ? depReport.requiredSolutions.filter(x => x.presentInTarget === false) : [];
     if (missingSolutions.length > 0) {
@@ -716,11 +725,27 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     const missingVars = envVars.filter(v => !(envVarValues[v.schemaname.toLowerCase()] || v.targetValue || v.defaultValue));
     if (missingVars.length > 0) {
-      list.push({ level: 'warning', text: `${missingVars.length} Umgebungsvariable(n) ohne Wert im Ziel: ${missingVars.map(v => v.displayname).join(', ')}` });
+      list.push({
+        level: 'warning',
+        text: `${missingVars.length === 1 ? 'Eine Umgebungsvariable hat' : `${missingVars.length} Umgebungsvariablen haben`} im Ziel noch keinen Wert: ${missingVars.map(v => v.displayname).join(', ')}.`,
+        targetId: `${idBase}-sec5`
+      });
     }
     const unbound = connRefs.filter(r => !connectionSelection[r.logicalName.toLowerCase()] && !r.targetConnectionId);
     if (unbound.length > 0) {
-      list.push({ level: 'warning', text: `${unbound.length} Verbindungsreferenz(en) ohne Verbindung – betroffene Flows bleiben nach dem Import aus. Siehe „Prüfung → Benötigte Verbindungen“.` });
+      const names: string[] = [];
+      unbound.forEach(r => {
+        const label = PowerPlatformService.connectorLabel(PowerPlatformService.apiNameFromConnectorId(r.connectorId));
+        if (names.indexOf(label) < 0) {
+          names.push(label);
+        }
+      });
+      const joined = names.length > 1 ? `${names.slice(0, -1).join(', ')} und ${names[names.length - 1]}` : names[0];
+      list.push({
+        level: 'warning',
+        text: `Für ${joined} fehlt im Ziel noch eine Verbindung – ohne sie ${isObjectMode && kind === 'flow' ? 'bleibt der Flow' : 'bleiben die betroffenen Flows'} nach dem Transfer ausgeschaltet.`,
+        targetId: `${idBase}-sec34`
+      });
     }
     return list;
   }, [solution, target, targetSolution, options, bumpVersion, envVars, envVarValues, connRefs, connectionSelection, effectiveVersion,
@@ -834,6 +859,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   let readyTitle: string;
   let readyText = '';
   let readyState: 'ok' | 'warn' | 'wait' = 'wait';
+  let readyJump: string | undefined;
   if (running) {
     readyTitle = 'Transfer läuft …';
     readyText = 'Bitte das Fenster offen lassen. Den Fortschritt siehst du unten.';
@@ -853,6 +879,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   } else if (errorIssues.length > 0) {
     readyTitle = `Noch nicht bereit – ${errorIssues.length === 1 ? 'ein Punkt muss' : `${errorIssues.length} Punkte müssen`} gelöst werden`;
     readyText = errorIssues[0].text;
+    readyJump = errorIssues[0].targetId;
   } else if (canTransfer) {
     readyState = warningIssues.length > 0 ? 'warn' : 'ok';
     readyTitle = warningIssues.length > 0
@@ -861,6 +888,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     readyText = warningIssues.length > 0
       ? warningIssues[0].text
       : `Von „${source.displayName}“ nach „${target.displayName}“ – alle Prüfungen sind in Ordnung.`;
+    readyJump = warningIssues.length > 0 ? warningIssues[0].targetId : undefined;
   } else {
     readyTitle = 'Noch nicht bereit';
     readyText = 'Bitte die Hinweise oben ansehen.';
@@ -1014,7 +1042,21 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
               <br />Prüfe, ob die API-Berechtigungen („PowerApps Service“ und „Dynamics CRM“) im SharePoint Admin Center genehmigt sind.
             </MessageBar>
           )}
-          {envLoading ? <Spinner label="Umgebungen werden geladen …" styles={{ root: { marginTop: 16 } }} /> : !kind ? (
+          {envLoading ? (
+            <Spinner
+              label="Umgebungen werden geladen …"
+              styles={{
+                root: { marginTop: 24 },
+                label: { color: 'var(--pplf-on-page-muted, #5c5c5c)' },
+                circle: {
+                  borderTopColor: 'var(--pplf-focus-page, #111b42)',
+                  borderRightColor: 'var(--pplf-line, #e3e6ec)',
+                  borderBottomColor: 'var(--pplf-line, #e3e6ec)',
+                  borderLeftColor: 'var(--pplf-line, #e3e6ec)'
+                }
+              }}
+            />
+          ) : !kind ? (
             <StartPage
               onSelect={selectKind}
               title={designCtx ? designCtx.design.settings.welcomeTitle : 'Was möchtest du übertragen?'}
@@ -1390,7 +1432,12 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     </span>
                     <div role="status">
                       <p className={styles.readyTitle}>{readyTitle}</p>
-                      {readyText && <p className={styles.readyText}>{readyText}</p>}
+                      {readyText && (
+                        <p className={styles.readyText}>
+                          {readyText}
+                          {readyJump && !running && <> <Link onClick={() => jumpTo(readyJump)} underline className={styles.readyJump}>Ansehen</Link></>}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className={styles.readyActions}>
@@ -1554,8 +1601,13 @@ const SolutionTransfer: React.FC<ISolutionTransferProps> = (props) => {
   const pageArt = React.useMemo(() => {
     const st = design.settings;
     const art = backgroundStyle(st.pageImage, { base: st.pageColor, line: design.darkPage ? '#FFFFFF' : st.accentColor, accent: st.primaryColor });
-    // Eigene Fotos fest stehen lassen (wirkt wie eine Bühne hinter den Karten)
-    return art && isCustomImage(st.pageImage) ? { ...art, backgroundAttachment: 'fixed' } : art;
+    if (art && isCustomImage(st.pageImage)) {
+      // Eigene Fotos: Schleier in Seitenfarbe darüber, damit Texte direkt auf der Seite (Überschrift, Hinweise)
+      // mit der aus der Seitenfarbe berechneten Textfarbe lesbar bleiben
+      const veil = rgba(st.pageColor, 0.8);
+      return { ...art, backgroundImage: `linear-gradient(${veil}, ${veil}), ${art.backgroundImage}`, backgroundAttachment: 'fixed' };
+    }
+    return art;
   }, [design]);
   return (
     <DesignContext.Provider value={ctx}>

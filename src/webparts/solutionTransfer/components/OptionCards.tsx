@@ -50,7 +50,10 @@ export const OptionCards: React.FC<IOptionCardsProps> = ({ label, options, selec
                   {o.title}
                   {o.badge && <span className={styles.optionBadge}>{o.badge}</span>}
                 </span>
-                <span className={styles.optionText}>{o.text}</span>
+                <span className={styles.optionText}>
+                  {o.disabled && <Icon iconName="Lock" aria-hidden="true" style={{ marginRight: 4 }} />}
+                  {o.text}
+                </span>
               </span>
             </label>
           );

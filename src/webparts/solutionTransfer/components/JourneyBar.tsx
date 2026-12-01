@@ -3,6 +3,7 @@ import { ActionButton, Icon } from '@fluentui/react';
 import { IEnvironment } from '../models/types';
 import { skuLabel } from './EnvironmentPicker';
 import styles from './SolutionTransfer.module.scss';
+import { jumpTo } from './jump';
 
 export type StationStatus = 'done' | 'current' | 'todo' | 'warning' | 'error';
 
@@ -83,20 +84,7 @@ export const JourneyBar: React.FC<IJourneyBarProps> = (props) => {
     }
   }
 
-  const jump = (id?: string): void => {
-    if (!id) {
-      return;
-    }
-    const el = document.getElementById(id);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      const focusable = el.querySelector('h3') as HTMLElement | null;
-      if (focusable) {
-        focusable.setAttribute('tabindex', '-1');
-        focusable.focus({ preventScroll: true });
-      }
-    }
-  };
+  const jump = jumpTo;
 
   return (
     <div className={styles.journey}>
@@ -108,7 +96,7 @@ export const JourneyBar: React.FC<IJourneyBarProps> = (props) => {
         {objectName && <span className={styles.journeyObject} title={objectName}>„{objectName}“</span>}
       </div>
 
-      <div className={styles.route} aria-label="Route">
+      <div className={styles.route} role="group" aria-label="Route">
         <EnvStop role="Von" env={source} />
         <div className={styles.routeTrack} aria-hidden="true">
           <span className={styles.routeLine} />

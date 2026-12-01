@@ -36,8 +36,10 @@ export const AppHeader: React.FC<IAppHeaderProps> = ({ title, firstName, environ
   });
   // Eigene Fotos: immer ein Verlauf von links, damit Titel und Logo lesbar bleiben (plus eingestellte Abdunkelung)
   const shade = s.headerShade / 100;
+  // Mindest-Abdunkelung bei eigenen Fotos (helle Fotos würden sonst Titel und Knöpfe unlesbar machen)
   const overlay = photo
-    ? `linear-gradient(90deg, rgba(0,0,0,${Math.min(0.85, 0.45 + shade)}) 0%, rgba(0,0,0,${Math.min(0.8, 0.12 + shade)}) 70%, rgba(0,0,0,${shade}) 100%)`
+    ? `linear-gradient(90deg, rgba(0,0,0,${Math.min(0.88, Math.max(0.62, 0.45 + shade))}) 0%, ` +
+      `rgba(0,0,0,${Math.min(0.85, Math.max(0.5, 0.12 + shade))}) 60%, rgba(0,0,0,${Math.min(0.85, Math.max(0.42, shade))}) 100%)`
     : shade > 0 ? `rgba(0,0,0,${shade})` : undefined;
   // Offizielles Logo nur in ÖBB-Rot (hell) oder Weiß (dunkel/Foto) – nie in einer frei gewählten Farbe
   const logoColor = !light && (design.darkHeader || photo) ? '#FFFFFF' : OEBB_RED;
@@ -64,7 +66,7 @@ export const AppHeader: React.FC<IAppHeaderProps> = ({ title, firstName, environ
             <span className={styles.headerLogo}><OebbLogo color={logoColor} height={logoHeight} /></span>
           )}
           {customLogo && (
-            <span className={styles.headerLogo}><img src={customLogo} alt="Logo" style={{ height: logoHeight, width: 'auto', display: 'block' }} /></span>
+            <span className={styles.headerLogo}><img src={customLogo} alt="" style={{ height: logoHeight, width: 'auto', display: 'block' }} /></span>
           )}
           {s.logoMode !== 'aus' && (s.logoMode === 'oebb' || customLogo) && <span className={styles.headerDivider} aria-hidden="true" />}
           <div className={styles.headerText}>

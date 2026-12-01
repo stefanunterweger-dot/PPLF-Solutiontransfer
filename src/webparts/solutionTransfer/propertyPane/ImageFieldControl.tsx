@@ -24,7 +24,8 @@ export interface IImageFieldControlProps {
 }
 
 const CUSTOM = '__custom__';
-const MAX_BYTES = 8 * 1024 * 1024;
+// Große Fotos werden vor dem Upload automatisch verkleinert (AssetService) – das Limit schützt nur vor Riesen-Dateien
+const MAX_BYTES = 20 * 1024 * 1024;
 const ACCEPT = '.png,.jpg,.jpeg,.webp,.gif';
 
 /**
@@ -42,19 +43,20 @@ export const ImageFieldControl: React.FC<IImageFieldControlProps> = (props) => {
   const fileRef = React.useRef<HTMLInputElement>(null);
   const groupId = React.useId();
 
+  // Zustand in beide Richtungen am gespeicherten Wert ausrichten (z. B. nach Wahl einer Design-Vorlage).
+  // Hängt nur an v: ein Klick auf "Eigenes Bild" ohne Wertänderung bleibt offen.
   React.useEffect(() => {
-    if (isCustomImage(v)) {
-      setUrl(v);
-      setShowCustom(true);
-    }
+    const custom = isCustomImage(v);
+    setShowCustom(custom);
+    setUrl(custom ? v : '');
+    setError(undefined);
   }, [v]);
 
   const tile = (key: string, text: string, selected: boolean, onClick: () => void, style: React.CSSProperties, icon?: string): JSX.Element => (
     <button
       key={key}
       type="button"
-      role="radio"
-      aria-checked={selected}
+      aria-pressed={selected}
       disabled={disabled}
       onClick={onClick}
       title={text}
@@ -81,11 +83,11 @@ export const ImageFieldControl: React.FC<IImageFieldControlProps> = (props) => {
 
   const applyUrl = (): void => {
     const u = url.trim();
-    if (!u) {
+    if (!u || u === v) {
       return;
     }
     if (!isSafeImageUrl(u)) {
-      setError('Bitte eine Adresse angeben, die mit https:// oder / beginnt (z. B. aus „Website-Ressourcen“).');
+      setError('Bitte ein Bild aus SharePoint verwenden (https://…sharepoint.com/… oder /sites/…) – oder hochladen. Bilder von fremden Servern sind aus Datenschutzgründen nicht erlaubt.');
       return;
     }
     setError(undefined);
@@ -101,7 +103,7 @@ export const ImageFieldControl: React.FC<IImageFieldControlProps> = (props) => {
       return;
     }
     if (file.size > MAX_BYTES) {
-      setError('Das Bild ist größer als 8 MB. Bitte vorher verkleinern (für Kopfbereiche reichen ca. 2000 px Breite).');
+      setError('Das Bild ist größer als 20 MB. Bitte vorher verkleinern (für Kopfbereiche reichen ca. 2400 px Breite).');
       return;
     }
     setBusy(true);
@@ -115,7 +117,7 @@ export const ImageFieldControl: React.FC<IImageFieldControlProps> = (props) => {
   return (
     <Stack tokens={{ childrenGap: 6 }} styles={{ root: { marginBottom: 12 } }}>
       <Label id={groupId} disabled={disabled} styles={{ root: { paddingBottom: 0 } }}>{label}</Label>
-      <div role="radiogroup" aria-labelledby={groupId} style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+      <div role="group" aria-labelledby={groupId} style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
         {presets.map(p => tile(p.value || 'none', p.label, !showCustom && v === p.value, () => { setShowCustom(false); setError(undefined); onChange(p.value); },
           p.value ? renderPreview(p.value) : {}, p.value ? undefined : 'Blocked2'))}
         {tile(CUSTOM, 'Eigenes Bild', showCustom, () => setShowCustom(true),

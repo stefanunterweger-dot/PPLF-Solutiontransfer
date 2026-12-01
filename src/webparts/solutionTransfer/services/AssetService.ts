@@ -15,7 +15,8 @@ export class AssetService {
     const folder = `${libRoot}/${AssetService.FOLDER}`;
     await this._ensureFolder(folder);
 
-    const ext = (/\.([a-z0-9]+)$/i.exec(file.name) || ['', 'png'])[1].toLowerCase();
+    const prepared = await this._prepareImage(file, purpose);
+    const ext = prepared.ext;
     const base = file.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9äöüÄÖÜß_-]+/g, '-').replace(/^-+|-+$/g, '').substr(0, 40) || 'bild';
     const d = new Date();
     const pad = (n: number): string => (n < 10 ? '0' : '') + n;
@@ -25,10 +26,51 @@ export class AssetService {
     const res = await this._http.post(
       `${this._webUrl}/_api/web/GetFolderByServerRelativePath(decodedurl='${this._q(folder)}')/Files/AddUsingPath(decodedurl='${this._q(name)}',overwrite=true)`,
       SPHttpClient.configurations.v1,
-      { headers: { Accept: 'application/json;odata=nometadata' }, body: file }
+      { headers: { Accept: 'application/json;odata=nometadata' }, body: prepared.blob }
     );
     const json = await this._json<{ ServerRelativeUrl: string }>(res);
     return new URL(this._webUrl).origin + json.ServerRelativeUrl;
+  }
+
+  /**
+   * Verkleinert große Bilder vor dem Upload (jeder Seitenaufruf lädt das Bild): Fotos auf max. 2400 px Breite als JPEG,
+   * Logos auf max. 256 px Höhe als PNG (Transparenz bleibt). Kleine Dateien bleiben unverändert.
+   */
+  private async _prepareImage(file: File, purpose: string): Promise<{ blob: Blob; ext: string }> {
+    const originalExt = (/\.([a-z0-9]+)$/i.exec(file.name) || ['', 'png'])[1].toLowerCase();
+    const isLogo = purpose === 'logo';
+    let img: HTMLImageElement;
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const i = new Image();
+        i.onload = () => resolve(i);
+        i.onerror = () => reject(new Error('Die Datei konnte nicht als Bild gelesen werden.'));
+        i.src = objectUrl;
+      });
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    const scale = isLogo ? Math.min(1, 256 / h) : Math.min(1, 2400 / w);
+    if (scale >= 1 && file.size <= 1.5 * 1024 * 1024) {
+      return { blob: file, ext: originalExt };
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const ctx2d = canvas.getContext('2d');
+    if (!ctx2d) {
+      return { blob: file, ext: originalExt };
+    }
+    ctx2d.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const type = isLogo ? 'image/png' : 'image/jpeg';
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(b => resolve(b), type, 0.85));
+    if (!blob) {
+      return { blob: file, ext: originalExt };
+    }
+    return { blob, ext: isLogo ? 'png' : 'jpg' };
   }
 
   /**

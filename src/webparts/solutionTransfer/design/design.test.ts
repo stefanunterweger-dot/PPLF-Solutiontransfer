@@ -29,13 +29,16 @@ describe('Bild-Adressen (landen in CSS)', () => {
     expect(isSafeImageUrl('https://contoso.sharepoint.com/sites/a/SiteAssets/bild.jpg')).toBe(true);
     expect(isSafeImageUrl('/sites/a/SiteAssets/bild.jpg')).toBe(true);
     expect(isSafeImageUrl('http://example.com/a.png')).toBe(false);
+    // fremde Server (Datenschutz): nur SharePoint
+    expect(isSafeImageUrl('https://evil.example/a.png')).toBe(false);
+    expect(isSafeImageUrl('https://contoso.sharepoint.com@evil.example/a.png')).toBe(false);
     expect(isSafeImageUrl('//evil.example/a.png')).toBe(false);
     // eslint-disable-next-line no-script-url
     expect(isSafeImageUrl('javascript:alert(1)')).toBe(false);
     expect(isSafeImageUrl('data:image/svg+xml,<svg/>')).toBe(false);
-    expect(isSafeImageUrl('https://a/b.png\n}')).toBe(false);
-    expect(isSafeImageUrl('https://a/b<script>.png')).toBe(false);
-    expect(isSafeImageUrl('https://a/b\\c.png')).toBe(false);
+    expect(isSafeImageUrl('https://contoso.sharepoint.com/b.png\n}')).toBe(false);
+    expect(isSafeImageUrl('https://contoso.sharepoint.com/b<script>.png')).toBe(false);
+    expect(isSafeImageUrl('https://contoso.sharepoint.com/b\\c.png')).toBe(false);
   });
 
   it('maskiert Anführungszeichen, Klammern und Leerzeichen', () => {
@@ -44,7 +47,7 @@ describe('Bild-Adressen (landen in CSS)', () => {
   });
 
   it('lässt keinen CSS-Ausbruch über eine Bild-Adresse zu', () => {
-    const style = backgroundStyle('https://a/x.png") ; } body { display:none', { base: '#000000', line: '#FFFFFF', accent: '#E2002A' });
+    const style = backgroundStyle('https://contoso.sharepoint.com/x.png") ; } body { display:none', { base: '#000000', line: '#FFFFFF', accent: '#E2002A' });
     const img = String(style && style.backgroundImage);
     // genau ein url("…") ohne rohe Anführungszeichen oder Klammern im Inneren
     expect(img.indexOf('url("')).toBe(0);
@@ -62,6 +65,8 @@ describe('Design-Einstellungen', () => {
   it('bereinigt die Schriftart (landet in CSS)', () => {
     const d = normalizeDesign({ fontFamily: 'Arial; } body { display:none } /*' });
     expect(d.fontFamily).not.toMatch(/[;{}/*]/);
+    // einzelne Anführungszeichen dürfen keinen CSS-String öffnen
+    expect(normalizeDesign({ fontFamily: 'Frutiger Next", O\'Sans, sans-serif' }).fontFamily).toBe('"Frutiger Next", "OSans", sans-serif');
   });
 
   it('begrenzt Zahlen und ersetzt ungültige Auswahlwerte', () => {

@@ -112,7 +112,7 @@ $oebb-font: $font;
 }
 
 .appHeaderDark {
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
 }
 
 .appHeaderLarge {
@@ -164,8 +164,8 @@ $oebb-font: $font;
 
 // Eingebaute Motive links ausblenden, damit Titel und Logo frei stehen
 .headerArtMotif {
-  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.25) 32%, #000 68%);
-  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.25) 32%, #000 68%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.2) 35%, rgba(0, 0, 0, 0.55) 60%, #000 82%);
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.2) 35%, rgba(0, 0, 0, 0.55) 60%, #000 82%);
 
   @container pplf (max-width: 640px) {
     -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.35) 60%, #000 100%);
@@ -306,9 +306,9 @@ $oebb-font: $font;
   color: inherit !important;
   height: 36px;
   padding: 0 12px;
-  border: 1px solid rgba(255, 255, 255, 0.35) !important;
+  border: 1px solid rgba(255, 255, 255, 0.4) !important;
   border-radius: $pill;
-  background: rgba(0, 0, 0, 0.12) !important;
+  background: rgba(0, 0, 0, 0.34) !important;
 
   .appHeaderLight & {
     border-color: $line !important;
@@ -351,11 +351,13 @@ $oebb-font: $font;
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.22);
 
   .appHeaderLight & {
     background: $accent-soft;
     color: $accent-text;
+    border-color: transparent;
   }
 }
 
@@ -1625,7 +1627,7 @@ $oebb-font: $font;
   position: absolute;
   inset: 0;
   pointer-events: none;
-  opacity: 0.7;
+  opacity: 0.35;
   -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.3) 40%, #000 80%);
   mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.3) 40%, #000 80%);
 }
@@ -1865,7 +1867,13 @@ $oebb-font: $font;
 
 .optionDisabled {
   cursor: not-allowed;
-  opacity: 0.6;
+  background: $surface;
+
+  .optionRadio,
+  .optionIcon,
+  .optionTitle {
+    opacity: 0.55;
+  }
 }
 
 .optionIcon {
@@ -2098,5 +2106,15 @@ $oebb-font: $font;
 
   @container pplf (max-width: 520px) {
     display: block;
+  }
+}
+
+.readyJump {
+  font-weight: 700;
+  white-space: nowrap;
+  color: $on-header !important;
+
+  .readyLight & {
+    color: $primary-text !important;
   }
 }

@@ -40,7 +40,22 @@ export function isCustomImage(value: string | undefined): boolean {
   return !!value && value.indexOf(PRESET_PREFIX) !== 0;
 }
 
-/** Nur https://… oder serverrelative Adressen (/sites/…), keine Steuerzeichen oder spitzen Klammern */
+/** Erlaubte Bild-Server: SharePoint Online (*.sharepoint.com) und der Server der aktuellen Seite */
+function isAllowedHost(host: string): boolean {
+  const h = host.toLowerCase();
+  let current = '';
+  try {
+    current = window.location.host.toLowerCase();
+  } catch {
+    current = '';
+  }
+  return (!!current && h === current) || /(^|\.)sharepoint\.com$/.test(h);
+}
+
+/**
+ * Nur serverrelative Adressen (/sites/…) oder https://-Adressen aus SharePoint. Fremde Server sind gesperrt:
+ * Sie würden bei jedem Seitenaufruf die IP-Adresse jedes Lesers sehen (Datenschutz) und werden oft vom Proxy blockiert.
+ */
 export function isSafeImageUrl(value: string | undefined): boolean {
   const v = (value || '').trim();
   if (!v || v.length > 2000 || /[<>\\]/.test(v)) {
@@ -51,7 +66,14 @@ export function isSafeImageUrl(value: string | undefined): boolean {
       return false; // keine Steuerzeichen (Zeilenumbrüche usw.)
     }
   }
-  return /^https:\/\/[^/]/i.test(v) || /^\/[^/]/.test(v);
+  if (/^\/[^/]/.test(v)) {
+    return true;
+  }
+  const m = /^https:\/\/([^/?#]+)(?:[/?#]|$)/i.exec(v);
+  if (!m || m[1].indexOf('@') >= 0) {
+    return false;
+  }
+  return isAllowedHost(m[1].replace(/:\d+$/, ''));
 }
 
 /** Maskiert eine (geprüfte) Adresse für CSS url("…") */
@@ -98,11 +120,12 @@ export function motifStyle(name: MotifName, c: IMotifColors): React.CSSPropertie
       const A = c.accent;
       const P = (x: number, y: number): string => `${x.toFixed(1)},${y.toFixed(1)}`;
       let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMid slice"><defs>` +
-        `<radialGradient id="g" cx="${vx}" cy="${vy}" r="620" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${A}" stop-opacity=".85"/><stop offset=".28" stop-color="${A}" stop-opacity=".30"/><stop offset="1" stop-color="${A}" stop-opacity="0"/></radialGradient>` +
-        `<radialGradient id="c" cx="${vx}" cy="${vy}" r="70" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>` +
+        `<radialGradient id="g" cx="${vx}" cy="${vy}" r="620" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${A}" stop-opacity=".7"/><stop offset=".28" stop-color="${A}" stop-opacity=".26"/><stop offset="1" stop-color="${A}" stop-opacity="0"/></radialGradient>` +
+        // heller Kern bewusst klein und gedämpft: er darf unter Text liegen, ohne ihn unlesbar zu machen
+        `<radialGradient id="c" cx="${vx}" cy="${vy}" r="46" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>` +
         `<linearGradient id="r" x1="0" y1="${vy}" x2="0" y2="${H}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${L}" stop-opacity=".95"/><stop offset="1" stop-color="${L}" stop-opacity=".40"/></linearGradient>` +
         `<linearGradient id="gr" x1="0" y1="${vy}" x2="0" y2="${H}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".45"/></linearGradient>` +
-        `<linearGradient id="lt" x1="0" y1="0" x2="${vx}" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${A}" stop-opacity="0"/><stop offset=".6" stop-color="${A}" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity=".9"/></linearGradient>` +
+        `<linearGradient id="lt" x1="0" y1="0" x2="${vx}" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${A}" stop-opacity="0"/><stop offset=".6" stop-color="${A}" stop-opacity=".3"/><stop offset="1" stop-color="#fff" stop-opacity=".6"/></linearGradient>` +
         `</defs><rect width="${W}" height="${H}" fill="url(#g)"/><rect y="${vy}" width="${W}" height="${H - vy}" fill="url(#gr)"/>` +
         `<line x1="0" y1="${vy}" x2="${W}" y2="${vy}" stroke="${L}" stroke-opacity=".10"/>`;
       const tracks = [[520, 980], [-120, 340], [1500, 1960], [-760, -300]];
@@ -144,7 +167,7 @@ export function motifStyle(name: MotifName, c: IMotifColors): React.CSSPropertie
       svg += `<path d="M-40 352 L${vx} ${vy}" stroke="url(#lt)" stroke-width="3"/>`;
       svg += `<path d="M-40 318 L${vx} ${vy}" stroke="url(#lt)" stroke-width="1.6"/>`;
       svg += `<path d="M-40 384 L${vx} ${vy}" stroke="url(#lt)" stroke-width="1.2" opacity=".7"/>`;
-      svg += `<circle cx="${vx}" cy="${vy}" r="70" fill="url(#c)"/></svg>`;
+      svg += `<circle cx="${vx}" cy="${vy}" r="46" fill="url(#c)"/></svg>`;
       return { backgroundImage: svgUrl(svg), backgroundSize: 'cover', backgroundPosition: 'right 28%', backgroundRepeat: 'no-repeat' };
     }
     case 'netz': {

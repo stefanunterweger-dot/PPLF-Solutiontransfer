@@ -2,14 +2,13 @@ import {
   type IPropertyPanePage,
   PropertyPaneChoiceGroup,
   PropertyPaneDropdown,
-  PropertyPaneLabel,
   PropertyPaneSlider,
   PropertyPaneTextField,
   PropertyPaneToggle
 } from '@microsoft/sp-property-pane';
 import { DESIGN_PRESETS, DEFAULT_DESIGN, type IDesignSettings, normalizeDesign, OEBB_NAVY, OEBB_RED } from '../design/designSettings';
 import { backgroundStyle, MOTIFS, presetValue } from '../design/backgrounds';
-import { PropertyPaneColorField, PropertyPaneImageField } from './customFields';
+import { PropertyPaneColorField, PropertyPaneHint, PropertyPaneImageField } from './customFields';
 import type { IImagePreset } from './ImageFieldControl';
 import type { IColorSwatch } from './ColorFieldControl';
 
@@ -20,6 +19,8 @@ import type { IColorSwatch } from './ColorFieldControl';
 export interface IDesignPageContext {
   /** Bild hochladen (Website-Ressourcen); fehlt → nur Adresse eingeben */
   upload?: (file: File, purpose: string) => Promise<string>;
+  /** Origin der SharePoint-Website (nur Info; die Prüfung erfolgt in isSafeImageUrl) */
+  allowedImageOrigin?: string;
 }
 
 /** Diese Eigenschaften gehören zur Design-Vorlage – ändert man eine davon, wird die Vorlage zu "Eigenes" */
@@ -73,6 +74,9 @@ const PAGE_SWATCHES: IColorSwatch[] = [
 
 export function buildDesignPage(raw: IDesignSettings, ctx: IDesignPageContext): IPropertyPanePage {
   const s = normalizeDesign(raw);
+  // Textfelder bekommen den Rohwert (sonst springt ein geleertes Feld beim Tippen auf den Standard zurück)
+  const text = (k: 'subtitle' | 'greeting' | 'welcomeTitle' | 'welcomeText' | 'fontFamily'): string =>
+    typeof raw[k] === 'string' ? raw[k] as string : (DEFAULT_DESIGN[k] as string);
   const motifColors = { base: s.headerStyle === 'hell' ? '#FFFFFF' : s.accentColor, line: s.headerStyle === 'hell' ? s.accentColor : '#FFFFFF', accent: s.primaryColor };
   const pageMotifColors = { base: s.pageColor, line: s.accentColor, accent: s.primaryColor };
   const motifPresets = (allowNone: boolean): IImagePreset[] => [
@@ -96,7 +100,7 @@ export function buildDesignPage(raw: IDesignSettings, ctx: IDesignPageContext): 
             ],
             selectedKey: s.designPreset
           }),
-          PropertyPaneLabel('designPresetHint', { text: 'Eine Vorlage setzt Farben, Kopfbereich und Karten auf einmal. Danach kannst du alles einzeln anpassen.' }),
+          PropertyPaneHint('designPresetHint', 'Eine Vorlage setzt Farben, Kopfbereich und Karten auf einmal. Danach kannst du alles einzeln anpassen.'),
           PropertyPaneColorField('primaryColor', {
             label: 'Hauptfarbe',
             value: s.primaryColor,
@@ -133,10 +137,12 @@ export function buildDesignPage(raw: IDesignSettings, ctx: IDesignPageContext): 
               presets: [],
               renderPreview: v => ({ ...(backgroundStyle(v, motifColors) || {}), backgroundSize: 'contain', backgroundColor: s.headerStyle === 'hell' ? '#FFFFFF' : s.accentColor }),
               onUpload: upload ? (f: File) => upload(f, 'logo') : undefined,
-              uploadHint: 'Am besten PNG oder SVG-Export mit transparentem Hintergrund, ca. 64 px hoch. Wird in „Website-Ressourcen“ gespeichert.'
+              uploadHint: 'Am besten PNG mit transparentem Hintergrund, ca. 128 px hoch (für scharfe Darstellung). Wird in „Website-Ressourcen“ gespeichert.'
             })
           ] : []),
-          PropertyPaneLabel('logoHint', { text: 'Das ÖBB-Logo passt seine Farbe automatisch an: weiß auf dunklem, rot auf hellem Kopfbereich.' })
+          ...(s.logoMode === 'oebb' ? [
+            PropertyPaneHint('logoHint', 'Das ÖBB-Logo passt seine Farbe automatisch an: weiß auf dunklem, rot auf hellem Kopfbereich.')
+          ] : [])
         ]
       },
       {
@@ -176,10 +182,10 @@ export function buildDesignPage(raw: IDesignSettings, ctx: IDesignPageContext): 
           }),
           PropertyPaneTextField('greeting', {
             label: 'Begrüßung',
-            value: s.greeting,
+            value: text('greeting'),
             description: '{vorname} wird durch den Vornamen ersetzt. Leer lassen = keine Begrüßung.'
           }),
-          PropertyPaneTextField('subtitle', { label: 'Untertitel', value: s.subtitle, multiline: true, rows: 2 })
+          PropertyPaneTextField('subtitle', { label: 'Untertitel', value: text('subtitle'), multiline: true, rows: 2 })
         ]
       },
       {
@@ -218,7 +224,7 @@ export function buildDesignPage(raw: IDesignSettings, ctx: IDesignPageContext): 
           PropertyPaneToggle('showStepper', { label: 'Fortschritts-Anzeige (Gleis) anzeigen', checked: s.showStepper, onText: 'An', offText: 'Aus' }),
           PropertyPaneTextField('fontFamily', {
             label: 'Schriftart (optional)',
-            value: s.fontFamily,
+            value: text('fontFamily'),
             placeholder: 'Standard: Frutiger Next → Segoe UI',
             description: 'Nur Schriften, die auf den Geräten installiert oder im Intranet geladen sind.'
           })
@@ -227,7 +233,12 @@ export function buildDesignPage(raw: IDesignSettings, ctx: IDesignPageContext): 
       {
         groupName: 'Startseite',
         groupFields: [
-          PropertyPaneTextField('welcomeTitle', { label: 'Überschrift', value: s.welcomeTitle }),
+          PropertyPaneTextField('welcomeTitle', {
+            label: 'Überschrift',
+            value: text('welcomeTitle'),
+            placeholder: DEFAULT_DESIGN.welcomeTitle,
+            description: 'Leer = Standardtext'
+          }),
           PropertyPaneChoiceGroup('tileStyle', {
             label: 'Kacheln',
             options: [
@@ -235,7 +246,7 @@ export function buildDesignPage(raw: IDesignSettings, ctx: IDesignPageContext): 
               { key: 'symbol', text: 'Mit Symbol (schlichter)', checked: s.tileStyle === 'symbol' }
             ]
           }),
-          PropertyPaneTextField('welcomeText', { label: 'Einleitung', value: s.welcomeText, multiline: true, rows: 3 })
+          PropertyPaneTextField('welcomeText', { label: 'Einleitung', value: text('welcomeText'), multiline: true, rows: 3 })
         ]
       }
     ]

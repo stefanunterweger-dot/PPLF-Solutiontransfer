@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Icon, Spinner, SpinnerSize } from '@fluentui/react';
 import styles from './SolutionTransfer.module.scss';
+import { jumpTo } from './jump';
 
 export type CheckState = 'ok' | 'warning' | 'error' | 'pending' | 'idle';
 
@@ -42,12 +43,7 @@ export const CheckOverview: React.FC<{ tiles: ICheckTile[] }> = ({ tiles }) => {
     pending: styles.checkPending,
     idle: styles.checkIdle
   };
-  const jump = (id?: string): void => {
-    const el = id ? document.getElementById(id) : undefined;
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  };
+  const jump = jumpTo;
   return (
     <ul className={styles.checkGrid}>
       {tiles.map(t => (
