@@ -1,0 +1,18 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/spfx-build/config.2.0.schema.json",
+  "version": "2.0",
+  "bundles": {
+    "solution-transfer-web-part": {
+      "components": [
+        {
+          "entrypoint": "./lib/webparts/solutionTransfer/SolutionTransferWebPart.js",
+          "manifest": "./src/webparts/solutionTransfer/SolutionTransferWebPart.manifest.json"
+        }
+      ]
+    }
+  },
+  "externals": {},
+  "localizedResources": {
+    "SolutionTransferWebPartStrings": "lib/webparts/solutionTransfer/loc/{locale}.js"
+  }
+}

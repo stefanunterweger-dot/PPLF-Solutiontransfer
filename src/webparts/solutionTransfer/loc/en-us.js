@@ -1,0 +1,15 @@
+define([], function () {
+  return {
+    PropertyPaneDescription: 'Settings for Solution Transfer',
+    GeneralGroupName: 'General',
+    SafetyGroupName: 'Safety',
+    LogGroupName: 'Log',
+    TitleFieldLabel: 'Title',
+    LogListFieldLabel: 'Log list',
+    LogListNone: '(no log)',
+    LogListHint: 'Create the list with scripts/New-SolutionTransferLogList.ps1.',
+    DefaultManagedLabel: 'Export as managed by default',
+    AllowProductionLabel: 'Allow import into production environments',
+    AllowUnmanagedToProductionLabel: 'Allow unmanaged solutions in production'
+  };
+});

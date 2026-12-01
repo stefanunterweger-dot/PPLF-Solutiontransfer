@@ -1,0 +1,29 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/spfx/client-side-web-part-manifest.schema.json",
+  "id": "c7e2a4f1-3d5b-4a8e-9f61-0b2c4d6e8a13",
+  "alias": "SolutionTransferWebPart",
+  "componentType": "WebPart",
+  "version": "*",
+  "manifestVersion": 2,
+  "requiresCustomScript": false,
+  "supportedHosts": ["SharePointWebPart", "SharePointFullPage", "TeamsTab"],
+  "supportsThemeVariants": true,
+  "supportsFullBleed": true,
+  "preconfiguredEntries": [{
+    "groupId": "5c03119e-3074-46fd-976b-c60198311f70",
+    "group": { "default": "Advanced" },
+    "title": { "default": "Solution Transfer", "de-DE": "Solution Transfer" },
+    "description": {
+      "default": "Transfers Power Platform solutions between environments",
+      "de-DE": "Transferiert Power Platform Solutions zwischen Environments"
+    },
+    "officeFabricIconFontName": "Switch",
+    "properties": {
+      "title": "Solution Transfer",
+      "logListId": "",
+      "defaultManaged": true,
+      "allowProductionTarget": true,
+      "allowUnmanagedToProduction": false
+    }
+  }]
+}

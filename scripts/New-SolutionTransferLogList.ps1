@@ -1,0 +1,97 @@
+<#
+.SYNOPSIS
+  Legt die Protokoll-Liste "Solution Transfers" für das Webpart "PPLF Solution Transfer" an.
+
+.DESCRIPTION
+  Erstellt (oder ergänzt) eine benutzerdefinierte Liste mit den Spalten, die das Webpart schreibt,
+  und eine Standardansicht. Das Skript ist idempotent – vorhandene Spalten werden nicht verändert.
+
+  Anmeldung: PnP.PowerShell, interaktiv, mit deiner bestehenden Azure-App-Registrierung (Client ID).
+
+.PARAMETER SiteUrl
+  URL der SharePoint-Site, auf der das Webpart liegt.
+
+.PARAMETER ClientId
+  Client ID deiner Azure-App-Registrierung für PnP.PowerShell. Wird abgefragt, wenn nicht angegeben.
+
+.PARAMETER ListTitle
+  Titel der Liste (Standard: "Solution Transfers").
+
+.EXAMPLE
+  .\New-SolutionTransferLogList.ps1 -SiteUrl https://contoso.sharepoint.com/sites/powerplatform
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [string] $SiteUrl,
+    [string] $ClientId,
+    [string] $ListTitle = 'Solution Transfers'
+)
+
+$ErrorActionPreference = 'Stop'
+
+if (-not $ClientId) {
+    $ClientId = Read-Host 'Client ID der Azure-App-Registrierung (PnP)'
+}
+if (-not (Get-Module -ListAvailable -Name PnP.PowerShell)) {
+    Write-Host "Installiere PnP.PowerShell ..." -ForegroundColor Yellow
+    Install-Module PnP.PowerShell -Scope CurrentUser -Force
+}
+Import-Module PnP.PowerShell
+
+Connect-PnPOnline -Url $SiteUrl -ClientId $ClientId -Interactive
+
+$list = Get-PnPList -Identity $ListTitle -ErrorAction SilentlyContinue
+if (-not $list) {
+    Write-Host "Lege Liste '$ListTitle' an ..." -ForegroundColor Cyan
+    $list = New-PnPList -Title $ListTitle -Template GenericList -Url 'Lists/SolutionTransfers' -EnableVersioning
+}
+else {
+    Write-Host "Liste '$ListTitle' existiert bereits – ergänze fehlende Spalten." -ForegroundColor Cyan
+}
+
+Set-PnPField -List $list -Identity 'Title' -Values @{ Title = 'Solution' } | Out-Null
+
+# Interne Namen müssen zu src/webparts/solutionTransfer/services/LogService.ts (LOG_FIELDS) passen
+$fields = @(
+    @{ Name = 'PPLFSolutionName';      Display = 'Solution (Uniquename)'; Type = 'Text' },
+    @{ Name = 'PPLFSolutionVersion';   Display = 'Version';               Type = 'Text' },
+    @{ Name = 'PPLFSourceEnvironment'; Display = 'Quelle';                Type = 'Text' },
+    @{ Name = 'PPLFTargetEnvironment'; Display = 'Ziel';                  Type = 'Text' },
+    @{ Name = 'PPLFManaged';           Display = 'Verwaltet';             Type = 'Boolean' },
+    @{ Name = 'PPLFStatus';            Display = 'Status';                Type = 'Choice'; Choices = @('Erfolgreich', 'Fehlgeschlagen', 'Nur Export') },
+    @{ Name = 'PPLFMessage';           Display = 'Meldung';               Type = 'Note' },
+    @{ Name = 'PPLFDurationSec';       Display = 'Dauer (s)';             Type = 'Number' }
+)
+
+foreach ($f in $fields) {
+    $existing = Get-PnPField -List $list -Identity $f.Name -ErrorAction SilentlyContinue
+    if ($existing) {
+        Write-Host "  Spalte $($f.Name) vorhanden" -ForegroundColor DarkGray
+        continue
+    }
+    if ($f.Type -eq 'Choice') {
+        Add-PnPField -List $list -InternalName $f.Name -DisplayName $f.Display -Type Choice -Choices $f.Choices -AddToDefaultView | Out-Null
+    }
+    else {
+        Add-PnPField -List $list -InternalName $f.Name -DisplayName $f.Display -Type $f.Type -AddToDefaultView | Out-Null
+    }
+    Write-Host "  Spalte $($f.Name) angelegt" -ForegroundColor Green
+}
+
+# Standardansicht: neueste zuerst
+$viewFields = @('Title', 'PPLFSolutionVersion', 'PPLFSourceEnvironment', 'PPLFTargetEnvironment', 'PPLFManaged', 'PPLFStatus', 'PPLFDurationSec', 'Author', 'Created')
+$view = Get-PnPView -List $list | Where-Object { $_.DefaultView } | Select-Object -First 1
+Set-PnPView -List $list -Identity $view.Id -Fields $viewFields -Values @{
+    ViewQuery = '<OrderBy><FieldRef Name="Created" Ascending="FALSE" /></OrderBy>'
+    RowLimit  = 100
+} | Out-Null
+
+# Fehlgeschlagene Transfers als eigene Ansicht
+if (-not (Get-PnPView -List $list -Identity 'Fehlgeschlagen' -ErrorAction SilentlyContinue)) {
+    Add-PnPView -List $list -Title 'Fehlgeschlagen' -Fields ($viewFields + 'PPLFMessage') `
+        -Query '<Where><Eq><FieldRef Name="PPLFStatus" /><Value Type="Choice">Fehlgeschlagen</Value></Eq></Where><OrderBy><FieldRef Name="Created" Ascending="FALSE" /></OrderBy>' | Out-Null
+    Write-Host "  Ansicht 'Fehlgeschlagen' angelegt" -ForegroundColor Green
+}
+
+Write-Host "`nFertig. Wähle die Liste '$ListTitle' in den Webpart-Einstellungen unter 'Protokoll-Liste' aus." -ForegroundColor Yellow
+Write-Host "Benutzer des Webparts brauchen auf dieser Liste mindestens 'Beitragen'." -ForegroundColor Yellow

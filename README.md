@@ -1,0 +1,85 @@
+# PPLF Solution Transfer – SharePoint-Webpart
+
+Mit diesem SPFx-Webpart (React, Fluent UI) überträgst du eine **Power Platform Solution von einem Environment in ein anderes**.
+Es läuft direkt auf einer SharePoint-Seite und arbeitet immer **im Kontext des angemeldeten Benutzers**: kein Client Secret, keine eigene App-Registrierung.
+
+![Auswahl](preview/screenshots/01-auswahl.png)
+
+## Funktionen
+
+| Bereich | Was passiert |
+|---|---|
+| **Quelle** | Durchsuchbare Environment-Auswahl (virtualisiert, ausgelegt auf ~600 Environments), Liste der nicht verwalteten Solutions mit Suche |
+| **Ziel** | Prüft, ob die Solution im Ziel schon existiert (Version, verwaltet/nicht verwaltet), und blockiert ungültige Kombinationen (Downgrade, managed ↔ unmanaged) |
+| **Optionen** | Export verwaltet oder nicht verwaltet, Version vor dem Export erhöhen, alle Anpassungen veröffentlichen, Flows aktivieren, nicht verwaltete Anpassungen überschreiben, **Upgrade** (Holding-Solution + DeleteAndPromote), **Backup** der nicht verwalteten Ziel-Solution |
+| **Umgebungsvariablen** | Zeigt die Werte aus Quelle und Ziel. Neue Werte für das Ziel gibst du direkt ein, sie werden beim Import gesetzt |
+| **Verbindungsreferenzen** | Ordnet jede Referenz einer Verbindung im Ziel zu, mit Auswahlliste der Verbindungen des passenden Connectors |
+| **Ausführung** | `ExportSolutionAsync` → `ImportSolutionAsync` mit Fortschritt in %, Live-Protokoll, Fehlerdetails aus dem Import-Job (fehlende Abhängigkeiten) |
+| **Downloads** | Die exportierte Solution-Datei und das Backup kannst du herunterladen |
+| **Nur exportieren** | Exportiert die Solution nur als Datei, ohne Ziel |
+| **Sicherheit** | Bei Produktions-Zielen ist eine zusätzliche Bestätigung nötig. Import in Produktion und „unmanaged in Produktion“ sind in den Webpart-Einstellungen sperrbar |
+| **Verlauf** | Optionale SharePoint-Liste, in die jeder Transfer geschrieben wird. Der Tab „Verlauf“ zeigt die letzten 200 Einträge |
+
+### Verwendete Schnittstellen
+
+Das Webpart greift **nicht** auf die CoE-Starter-Kit-Tabellen zu. Es verwendet nur:
+
+- **Power Platform Admin API (BAP)**: Liste der Environments. Ein Aufruf mit Paging, 30 Minuten im Browser zwischengespeichert. Für Nicht-Admins wird automatisch die Benutzer-Sicht verwendet.
+- **Dataverse Web API** von Quelle und Ziel: `solutions`, `solutioncomponents`, `environmentvariabledefinitions`, `connectionreferences`, `ExportSolutionAsync`, `DownloadSolutionExportData`, `ImportSolutionAsync`, `DeleteAndPromoteAsync`, `asyncoperations`, `importjobs`. Bei älteren Environments greift automatisch ein Fallback auf die synchronen Aktionen.
+- **PowerApps API**: Verbindungen im Ziel-Environment für die Verbindungsreferenzen.
+
+Auch bei großen Tenants gibt es keine Schleifen pro Benutzer, Gruppe oder Environment. Pro Transfer laufen nur wenige, gezielt gefilterte Abfragen.
+
+## Installation
+
+1. **Paket bereitstellen:** `sppkg/pplf-solution-transfer.sppkg` in den App-Katalog hochladen und *mandantenweit bereitstellen* auswählen.
+2. **API-Zugriff genehmigen.** Dafür gibt es zwei Wege:
+   - SharePoint Admin Center → *Erweitert → API-Zugriff* → die Anfragen **Dynamics CRM / user_impersonation** und **PowerApps Service / User** genehmigen, **oder**
+   - `scripts/Grant-SolutionTransferPermissions.ps1` ausführen. Das Skript läuft über Microsoft Graph im Kontext des angemeldeten Benutzers.
+3. **Protokoll-Liste (optional):**
+   ```powershell
+   .\scripts\New-SolutionTransferLogList.ps1 -SiteUrl https://<tenant>.sharepoint.com/sites/<site>
+   ```
+   Das Skript fragt die Client ID deiner PnP-App-Registrierung ab und meldet sich interaktiv an.
+4. Das Webpart **„Solution Transfer“** auf einer Seite einfügen und in den Einstellungen die Protokoll-Liste auswählen.
+
+### Berechtigungen der Benutzer
+
+- In **Quelle und Ziel** brauchst du die Rolle **System Customizer** oder **System Administrator**.
+- Für die vollständige Environment-Liste brauchst du die Rolle **Power Platform Administrator**. Ohne diese Rolle siehst du nur die Environments, auf die du selbst Zugriff hast.
+- Für die Verbindungsreferenzen werden nur Verbindungen angeboten, die dir gehören oder mit dir geteilt sind. Fehlt eine Verbindung, kannst du sie über den Link „Verbindung im Ziel anlegen“ erstellen.
+
+## Webpart-Einstellungen
+
+| Einstellung | Standard |
+|---|---|
+| Titel | Solution Transfer |
+| Standardmäßig als verwaltet exportieren | Ja |
+| Import in Produktions-Environments erlauben | Ja (mit Bestätigung) |
+| Nicht verwaltete Solutions in Produktion erlauben | Nein |
+| Protokoll-Liste | Auswahl aus den Listen der Site |
+
+## Hinweise und Grenzen
+
+- **Verwaltete Solutions lassen sich nicht exportieren.** In der Quelle werden deshalb nur nicht verwaltete Solutions angezeigt, und ein Backup ist nur für nicht verwaltete Ziel-Solutions möglich. Bewahre die heruntergeladene Datei jedes Transfers als Versionsstand auf.
+- **Upgrade** setzt voraus, dass die Solution im Ziel verwaltet installiert ist und die neue Version höher ist. Komponenten, die in der neuen Version fehlen, werden im Ziel gelöscht.
+- **Lange Importe** (bis 90 Minuten) überwacht das Webpart per Polling. Wird die Seite geschlossen, läuft der Import im Ziel trotzdem weiter. Den Stand siehst du im Maker-Portal unter *Solutions → Verlauf*.
+- **Abhängigkeiten:** Fehlt im Ziel eine benötigte Solution, zeigt das Protokoll die fehlende Komponente und die zugehörige Solution an.
+
+## Entwicklung
+
+```bash
+npm install
+npm run build                    # Lint + Build + .sppkg (sharepoint/solution/)
+npm start                        # Hosted Workbench
+node preview/build-preview.mjs   # Vorschau mit Testdaten -> preview/index.html
+```
+
+- SPFx 1.24.2 (Heft), React 18, Fluent UI 8, Node 22
+- Code: `src/webparts/solutionTransfer/`
+  - `services/PowerPlatformService.ts`: BAP-API und Verbindungen
+  - `services/DataverseService.ts`: Export, Import, Polling, Umgebungsvariablen, Verbindungsreferenzen
+  - `services/TransferService.ts`: Ablaufsteuerung
+  - `services/LogService.ts`: SharePoint-Protokoll
+  - `components/`: Oberfläche
+- `preview/`: Vorschau mit simulierten Daten (600 Environments). Es gibt keine echten Aufrufe.

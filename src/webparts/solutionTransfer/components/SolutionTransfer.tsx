@@ -1,0 +1,630 @@
+import * as React from 'react';
+import {
+  Checkbox, ChoiceGroup, DefaultButton, Dialog, DialogFooter, DialogType, Link, MessageBar, MessageBarType, Pivot,
+  PivotItem, PrimaryButton, Spinner, Stack, Text, TextField, TooltipHost, IconButton
+} from '@fluentui/react';
+import styles from './SolutionTransfer.module.scss';
+import type { ISolutionTransferProps } from './ISolutionTransferProps';
+import {
+  IConnection, IConnectionReference, IEnvironment, IEnvironmentVariable, ILogLine, ISolution, ISolutionFile,
+  ITransferOptions, ITransferStep, StepStatus
+} from '../models/types';
+import { DataverseService } from '../services/DataverseService';
+import { PowerPlatformService } from '../services/PowerPlatformService';
+import { buildSteps, ITransferPlan, runTransfer } from '../services/TransferService';
+import { compareVersions, errorMessage, incrementVersion, isValidVersion } from '../services/utils';
+import { EnvironmentPicker, skuLabel } from './EnvironmentPicker';
+import { SolutionPicker } from './SolutionPicker';
+import { ParametersSection } from './ParametersSection';
+import { ProgressSection } from './ProgressSection';
+import { HistoryView } from './HistoryView';
+
+interface IIssue {
+  level: 'error' | 'warning' | 'info';
+  text: string;
+}
+
+const Section: React.FC<{ n: number; title: string; extra?: React.ReactNode; children?: React.ReactNode }> = ({ n, title, extra, children }) => (
+  <div className={styles.card}>
+    <Stack horizontal horizontalAlign="space-between" verticalAlign="start">
+      <h3 className={styles.cardTitle}><span className={styles.stepNumber}>{n}</span>{title}</h3>
+      {extra}
+    </Stack>
+    {children}
+  </div>
+);
+
+const SolutionTransfer: React.FC<ISolutionTransferProps> = (props) => {
+  const { powerPlatform, aadHttpClientFactory, logService } = props;
+
+  // Environments
+  const [environments, setEnvironments] = React.useState<IEnvironment[]>([]);
+  const [envLoading, setEnvLoading] = React.useState(true);
+  const [envError, setEnvError] = React.useState<string>();
+  const [adminScope, setAdminScope] = React.useState(true);
+  const [source, setSource] = React.useState<IEnvironment>();
+  const [target, setTarget] = React.useState<IEnvironment>();
+
+  // Solutions
+  const [solutions, setSolutions] = React.useState<ISolution[]>([]);
+  const [solLoading, setSolLoading] = React.useState(false);
+  const [solError, setSolError] = React.useState<string>();
+  const [solution, setSolution] = React.useState<ISolution>();
+  const [solReload, setSolReload] = React.useState(0);
+
+  // Ziel-Analyse
+  const [analyzing, setAnalyzing] = React.useState(false);
+  const [analysisError, setAnalysisError] = React.useState<string>();
+  const [targetSolution, setTargetSolution] = React.useState<ISolution | null>();
+  const [envVars, setEnvVars] = React.useState<IEnvironmentVariable[]>([]);
+  const [connRefs, setConnRefs] = React.useState<IConnectionReference[]>([]);
+  const [connections, setConnections] = React.useState<IConnection[]>([]);
+  const [connectionsError, setConnectionsError] = React.useState<string>();
+  const [envVarValues, setEnvVarValues] = React.useState<Record<string, string>>({});
+  const [connectionSelection, setConnectionSelection] = React.useState<Record<string, string>>({});
+  const [analysisReload, setAnalysisReload] = React.useState(0);
+
+  // Optionen
+  const [options, setOptions] = React.useState<ITransferOptions>({
+    managed: props.defaultManaged,
+    overwriteUnmanaged: false,
+    publishWorkflows: true,
+    upgrade: false,
+    backupTarget: true,
+    publishBeforeExport: false,
+    newVersion: ''
+  });
+  const [bumpVersion, setBumpVersion] = React.useState(false);
+
+  // Ausführung
+  const [confirmOpen, setConfirmOpen] = React.useState<'transfer' | 'export' | undefined>();
+  const [prodConfirmed, setProdConfirmed] = React.useState(false);
+  const [running, setRunning] = React.useState(false);
+  const [steps, setSteps] = React.useState<ITransferStep[]>([]);
+  const [log, setLog] = React.useState<ILogLine[]>([]);
+  const [result, setResult] = React.useState<{ succeeded: boolean; message: string }>();
+  const [exportFile, setExportFile] = React.useState<ISolutionFile>();
+  const [backupFile, setBackupFile] = React.useState<ISolutionFile>();
+  const [historyToken, setHistoryToken] = React.useState(0);
+  const [lastTarget, setLastTarget] = React.useState<IEnvironment>();
+
+  // ------------------------------------------------------------ Laden
+
+  const loadEnvironments = React.useCallback((force: boolean) => {
+    setEnvLoading(true);
+    setEnvError(undefined);
+    powerPlatform.getEnvironments(force)
+      .then(r => {
+        setEnvironments(r.environments);
+        setAdminScope(r.adminScope);
+      })
+      .catch(e => setEnvError(errorMessage(e)))
+      .then(() => setEnvLoading(false), () => undefined);
+  }, [powerPlatform]);
+
+  React.useEffect(() => loadEnvironments(false), [loadEnvironments]);
+
+  // Solutions der Quelle
+  React.useEffect(() => {
+    setSolution(undefined);
+    setSolutions([]);
+    setSolError(undefined);
+    if (!source) {
+      return;
+    }
+    let cancelled = false;
+    setSolLoading(true);
+    DataverseService.get(aadHttpClientFactory, source.instanceUrl).getSolutions(true)
+      .then(r => { if (!cancelled) { setSolutions(r); } })
+      .catch(e => { if (!cancelled) { setSolError(errorMessage(e)); } })
+      .then(() => { if (!cancelled) { setSolLoading(false); } }, () => undefined);
+    return () => { cancelled = true; };
+  }, [source?.id, solReload]);
+
+  // Neue Version vorschlagen
+  React.useEffect(() => {
+    setOptions(o => ({ ...o, newVersion: solution ? incrementVersion(solution.version) : '' }));
+  }, [solution?.solutionid]);
+
+  // Analyse: Ziel-Solution, Umgebungsvariablen, Verbindungsreferenzen, Verbindungen
+  React.useEffect(() => {
+    setTargetSolution(undefined);
+    setEnvVars([]);
+    setConnRefs([]);
+    setConnections([]);
+    setConnectionsError(undefined);
+    setAnalysisError(undefined);
+    setEnvVarValues({});
+    setConnectionSelection({});
+    if (!source || !solution) {
+      return;
+    }
+    let cancelled = false;
+    setAnalyzing(true);
+
+    const run = async (): Promise<void> => {
+      const src = DataverseService.get(aadHttpClientFactory, source.instanceUrl);
+      const [vars, refs] = await Promise.all([
+        src.getSolutionEnvironmentVariables(solution.solutionid),
+        src.getSolutionConnectionReferences(solution.solutionid)
+      ]);
+      if (!target) {
+        if (!cancelled) {
+          setEnvVars(vars);
+          setConnRefs(refs);
+        }
+        return;
+      }
+      const tgt = DataverseService.get(aadHttpClientFactory, target.instanceUrl);
+      const [tSol, tVars, tBindings, conns] = await Promise.all([
+        tgt.getSolutionByUniqueName(solution.uniquename),
+        vars.length > 0 ? tgt.getEnvironmentVariableValues(vars.map(v => v.schemaname)) : Promise.resolve(new Map<string, IEnvironmentVariable>()),
+        refs.length > 0 ? tgt.getConnectionReferenceBindings(refs.map(r => r.logicalName)) : Promise.resolve(new Map<string, string>()),
+        refs.length > 0
+          ? powerPlatform.getConnections(target.id).catch(e => { if (!cancelled) { setConnectionsError(errorMessage(e)); } return [] as IConnection[]; })
+          : Promise.resolve([] as IConnection[])
+      ]);
+      if (cancelled) {
+        return;
+      }
+      const mergedVars = vars.map(v => {
+        const t = tVars.get(v.schemaname.toLowerCase());
+        return { ...v, targetValue: t ? t.sourceValue : undefined };
+      });
+      const mergedRefs = refs.map(r => ({ ...r, targetConnectionId: tBindings.get(r.logicalName.toLowerCase()) }));
+
+      // Vorbelegung: bestehender Zielwert, sonst aktueller Quellwert
+      const values: Record<string, string> = {};
+      mergedVars.forEach(v => {
+        values[v.schemaname.toLowerCase()] = v.targetValue ?? v.sourceValue ?? '';
+      });
+      // Vorbelegung Verbindungen: bestehende Zuordnung, sonst eindeutige Verbindung
+      const selection: Record<string, string> = {};
+      mergedRefs.forEach(r => {
+        const apiName = PowerPlatformService.apiNameFromConnectorId(r.connectorId).toLowerCase();
+        const matching = conns.filter(c => c.apiName.toLowerCase() === apiName);
+        if (r.targetConnectionId && matching.some(c => c.id === r.targetConnectionId)) {
+          selection[r.logicalName.toLowerCase()] = r.targetConnectionId;
+        } else if (!r.targetConnectionId && matching.length === 1) {
+          selection[r.logicalName.toLowerCase()] = matching[0].id;
+        }
+      });
+
+      setTargetSolution(tSol || null);
+      setEnvVars(mergedVars);
+      setConnRefs(mergedRefs);
+      setConnections(conns);
+      setEnvVarValues(values);
+      setConnectionSelection(selection);
+    };
+
+    run()
+      .catch(e => { if (!cancelled) { setAnalysisError(errorMessage(e)); } })
+      .then(() => { if (!cancelled) { setAnalyzing(false); } }, () => undefined);
+    return () => { cancelled = true; };
+  }, [source?.id, target?.id, solution?.solutionid, analysisReload]);
+
+  // Optionen an Zielzustand anpassen
+  React.useEffect(() => {
+    setOptions(o => ({
+      ...o,
+      upgrade: o.upgrade && !!targetSolution && targetSolution.ismanaged && o.managed
+    }));
+  }, [targetSolution, options.managed]);
+
+  // ------------------------------------------------------------ Prüfungen
+
+  const effectiveVersion = bumpVersion && options.newVersion ? options.newVersion : solution?.version || '';
+  const isProd = target?.sku === 'Production';
+
+  const issues: IIssue[] = React.useMemo(() => {
+    const list: IIssue[] = [];
+    if (!solution || !target) {
+      return list;
+    }
+    if (isProd && !props.allowProductionTarget) {
+      list.push({ level: 'error', text: 'Import in Produktions-Environments ist in den Webpart-Einstellungen deaktiviert.' });
+    }
+    if (isProd && !options.managed && !props.allowUnmanagedToProduction) {
+      list.push({ level: 'error', text: 'Nicht verwaltete Solutions dürfen nicht in Produktion importiert werden. Bitte "Verwaltet" wählen.' });
+    }
+    if (bumpVersion && !isValidVersion(options.newVersion)) {
+      list.push({ level: 'error', text: `"${options.newVersion}" ist keine gültige Versionsnummer (z. B. 1.0.0.1).` });
+    }
+    if (targetSolution) {
+      if (targetSolution.ismanaged && !options.managed) {
+        list.push({ level: 'error', text: `Im Ziel ist die Solution verwaltet installiert (${targetSolution.version}). Ein nicht verwalteter Import ist nicht möglich.` });
+      }
+      if (!targetSolution.ismanaged && options.managed) {
+        list.push({ level: 'error', text: `Im Ziel existiert die Solution nicht verwaltet (${targetSolution.version}). Ein verwalteter Import ist erst nach dem Löschen der nicht verwalteten Solution möglich.` });
+      }
+      const cmp = compareVersions(effectiveVersion, targetSolution.version);
+      if (targetSolution.ismanaged && options.managed && cmp < 0) {
+        list.push({ level: 'error', text: `Die Version ${effectiveVersion} ist älter als die installierte Version ${targetSolution.version}. Ein Downgrade ist nicht möglich – Version erhöhen.` });
+      } else if (targetSolution.ismanaged && options.managed && cmp === 0) {
+        list.push({
+          level: options.upgrade ? 'error' : 'warning',
+          text: `Die Version ${effectiveVersion} ist bereits im Ziel installiert.${options.upgrade ? ' Ein Upgrade benötigt eine höhere Version.' : ' Tipp: Version vor dem Export erhöhen.'}`
+        });
+      } else {
+        list.push({ level: 'info', text: `Im Ziel installiert: ${targetSolution.version} (${targetSolution.ismanaged ? 'verwaltet' : 'nicht verwaltet'}) → wird auf ${effectiveVersion} aktualisiert.` });
+      }
+    } else if (targetSolution === null) {
+      list.push({ level: 'info', text: `Die Solution ist im Ziel noch nicht vorhanden – Neuinstallation von ${effectiveVersion}.` });
+    }
+    const missingVars = envVars.filter(v => !(envVarValues[v.schemaname.toLowerCase()] || v.targetValue || v.defaultValue));
+    if (missingVars.length > 0) {
+      list.push({ level: 'warning', text: `${missingVars.length} Umgebungsvariable(n) ohne Wert im Ziel: ${missingVars.map(v => v.displayname).join(', ')}` });
+    }
+    const unbound = connRefs.filter(r => !connectionSelection[r.logicalName.toLowerCase()] && !r.targetConnectionId);
+    if (unbound.length > 0) {
+      list.push({ level: 'warning', text: `${unbound.length} Verbindungsreferenz(en) ohne Verbindung – betroffene Flows bleiben nach dem Import aus.` });
+    }
+    return list;
+  }, [solution, target, targetSolution, options, bumpVersion, envVars, envVarValues, connRefs, connectionSelection, effectiveVersion]);
+
+  const hasErrors = issues.some(i => i.level === 'error');
+  const canTransfer = !!source && !!target && !!solution && !analyzing && !running && !hasErrors && targetSolution !== undefined && !analysisError;
+  const canExport = !!source && !!solution && !running && !(bumpVersion && !isValidVersion(options.newVersion));
+
+  // ------------------------------------------------------------ Ausführen
+
+  const updateStep = (key: string, status: StepStatus, detail?: string, progress?: number): void => {
+    setSteps(prev => prev.map(s => s.key === key ? { ...s, status, detail: detail !== undefined ? detail : (status === 'running' ? s.detail : undefined), progress } : s));
+  };
+
+  const addLog = (level: ILogLine['level'], text: string): void => {
+    setLog(prev => [...prev, { time: new Date(), level, text }]);
+  };
+
+  const start = async (exportOnly: boolean): Promise<void> => {
+    if (!source || !solution) {
+      return;
+    }
+    setConfirmOpen(undefined);
+    setProdConfirmed(false);
+    const plan: ITransferPlan = {
+      source,
+      target: exportOnly ? undefined : target,
+      solution,
+      targetSolution: targetSolution || undefined,
+      options: {
+        ...options,
+        newVersion: bumpVersion ? options.newVersion.trim() : '',
+        upgrade: exportOnly ? false : options.upgrade,
+        backupTarget: exportOnly ? false : options.backupTarget
+      },
+      envVarValues: exportOnly ? [] : envVars
+        .map(v => ({ schemaname: v.schemaname, value: envVarValues[v.schemaname.toLowerCase()] || '' }))
+        .filter(v => v.value !== ''),
+      connectionBindings: exportOnly ? [] : connRefs
+        .map(r => ({
+          logicalName: r.logicalName,
+          displayName: r.displayName,
+          connectorId: r.connectorId,
+          connectionId: connectionSelection[r.logicalName.toLowerCase()] || ''
+        }))
+        .filter(c => c.connectionId !== '')
+    };
+    setSteps(buildSteps(plan));
+    setLog([]);
+    setResult(undefined);
+    setExportFile(undefined);
+    setBackupFile(undefined);
+    setLastTarget(plan.target);
+    setRunning(true);
+    try {
+      const r = await runTransfer(aadHttpClientFactory, plan, {
+        onStep: updateStep,
+        onLog: addLog,
+        onFile: (kind, file) => kind === 'export' ? setExportFile(file) : setBackupFile(file)
+      }, props.logListId ? { service: logService, listId: props.logListId } : undefined);
+      setResult({ succeeded: r.succeeded, message: r.message });
+      if (r.succeeded && plan.options.newVersion) {
+        // Neue Version in der Liste übernehmen
+        setSolution(s => s ? { ...s, version: plan.options.newVersion } : s);
+        setSolutions(list => list.map(s => s.solutionid === solution.solutionid ? { ...s, version: plan.options.newVersion } : s));
+        setBumpVersion(false);
+      }
+    } catch (e) {
+      addLog('error', errorMessage(e));
+      setResult({ succeeded: false, message: errorMessage(e) });
+    } finally {
+      setRunning(false);
+      setHistoryToken(t => t + 1);
+      if (!exportOnly) {
+        setAnalysisReload(x => x + 1);
+      }
+    }
+  };
+
+  // ------------------------------------------------------------ Render
+
+  const unmanagedAllowed = !(isProd && !props.allowUnmanagedToProduction);
+
+  return (
+    <section className={styles.solutionTransfer}>
+      <div className={styles.header}>
+        <h2 className={styles.title}>{props.title || 'Solution Transfer'}</h2>
+        <Stack horizontal verticalAlign="center" tokens={{ childrenGap: 8 }}>
+          {!envLoading && <Text variant="small" className={styles.muted}>{environments.length} Environments mit Dataverse</Text>}
+          <TooltipHost content="Environment-Liste neu laden (wird sonst 30 Minuten zwischengespeichert)">
+            <IconButton iconProps={{ iconName: 'Refresh' }} onClick={() => loadEnvironments(true)} disabled={envLoading || running} ariaLabel="Environments neu laden" />
+          </TooltipHost>
+        </Stack>
+      </div>
+
+      <Pivot>
+        <PivotItem headerText="Transfer" itemIcon="Switch">
+          {envError && (
+            <MessageBar messageBarType={MessageBarType.error} isMultiline>
+              Environments konnten nicht geladen werden: {envError}
+              <br />Prüfe, ob die API-Berechtigungen („PowerApps Service“ und „Dynamics CRM“) im SharePoint Admin Center genehmigt sind.
+            </MessageBar>
+          )}
+          {!adminScope && !envLoading && (
+            <MessageBar messageBarType={MessageBarType.info}>
+              Du bist kein Power Platform Administrator – es werden nur Environments angezeigt, auf die du Zugriff hast.
+            </MessageBar>
+          )}
+          {envLoading ? <Spinner label="Environments werden geladen …" styles={{ root: { marginTop: 16 } }} /> : (
+            <>
+              <Section n={1} title="Quelle">
+                <div className={styles.columns}>
+                  <EnvironmentPicker
+                    label="Quell-Environment"
+                    environments={environments}
+                    selectedId={source?.id}
+                    disabled={running}
+                    onChange={env => {
+                      setSource(env);
+                      if (env && target && env.id === target.id) {
+                        setTarget(undefined);
+                      }
+                    }}
+                  />
+                  <div />
+                </div>
+                {source && (
+                  <div style={{ marginTop: 12 }}>
+                    <SolutionPicker
+                      solutions={solutions}
+                      loading={solLoading}
+                      error={solError}
+                      selectedId={solution?.solutionid}
+                      onSelect={s => { if (!running) { setSolution(s); } }}
+                      onRefresh={() => setSolReload(x => x + 1)}
+                    />
+                  </div>
+                )}
+              </Section>
+
+              <Section n={2} title="Ziel">
+                <div className={styles.columns}>
+                  <EnvironmentPicker
+                    label="Ziel-Environment"
+                    environments={environments}
+                    selectedId={target?.id}
+                    excludeId={source?.id}
+                    disabled={running}
+                    onChange={setTarget}
+                  />
+                  <Stack tokens={{ childrenGap: 6 }} styles={{ root: { paddingTop: 28 } }}>
+                    {target && solution && analyzing && <Spinner label="Ziel wird geprüft …" labelPosition="right" />}
+                    {target && isProd && (
+                      <MessageBar messageBarType={MessageBarType.severeWarning}>
+                        Ziel ist ein <strong>Produktions</strong>-Environment.
+                      </MessageBar>
+                    )}
+                  </Stack>
+                </div>
+                {analysisError && (
+                  <MessageBar messageBarType={MessageBarType.error} isMultiline styles={{ root: { marginTop: 8 } }}>
+                    Analyse fehlgeschlagen: {analysisError}
+                    <br />Du benötigst in beiden Environments die Rolle „System Customizer“ oder „System Administrator“.
+                  </MessageBar>
+                )}
+                {!analyzing && issues.length > 0 && (
+                  <Stack tokens={{ childrenGap: 4 }} styles={{ root: { marginTop: 8 } }}>
+                    {issues.map((i, idx) => (
+                      <MessageBar
+                        key={idx}
+                        messageBarType={i.level === 'error' ? MessageBarType.error : i.level === 'warning' ? MessageBarType.warning : MessageBarType.info}
+                        isMultiline
+                      >
+                        {i.text}
+                      </MessageBar>
+                    ))}
+                  </Stack>
+                )}
+              </Section>
+
+              <Section n={3} title="Optionen">
+                <div className={styles.columns}>
+                  <Stack tokens={{ childrenGap: 10 }}>
+                    <ChoiceGroup
+                      label="Exportieren als"
+                      selectedKey={options.managed ? 'managed' : 'unmanaged'}
+                      disabled={running}
+                      options={[
+                        { key: 'managed', text: 'Verwaltet (managed) – empfohlen für Test/Produktion' },
+                        { key: 'unmanaged', text: 'Nicht verwaltet (unmanaged) – für Entwicklung', disabled: !unmanagedAllowed }
+                      ]}
+                      onChange={(_, o) => setOptions({ ...options, managed: o?.key === 'managed' })}
+                    />
+                    <Checkbox
+                      label="Version in der Quelle vor dem Export erhöhen"
+                      checked={bumpVersion}
+                      disabled={running || !solution}
+                      onChange={(_, c) => setBumpVersion(!!c)}
+                    />
+                    {bumpVersion && (
+                      <TextField
+                        label="Neue Version"
+                        value={options.newVersion}
+                        disabled={running}
+                        onChange={(_, v) => setOptions({ ...options, newVersion: v || '' })}
+                        description={solution ? `Aktuell: ${solution.version}` : undefined}
+                        styles={{ root: { maxWidth: 200 } }}
+                      />
+                    )}
+                    <Checkbox
+                      label="Alle Anpassungen in der Quelle vor dem Export veröffentlichen"
+                      checked={options.publishBeforeExport}
+                      disabled={running}
+                      onChange={(_, c) => setOptions({ ...options, publishBeforeExport: !!c })}
+                    />
+                  </Stack>
+                  <Stack tokens={{ childrenGap: 10 }}>
+                    <Text styles={{ root: { fontWeight: 600 } }}>Import</Text>
+                    <Checkbox
+                      label="Flows und Plug-in-Schritte nach dem Import aktivieren"
+                      checked={options.publishWorkflows}
+                      disabled={running}
+                      onChange={(_, c) => setOptions({ ...options, publishWorkflows: !!c })}
+                    />
+                    <Checkbox
+                      label="Nicht verwaltete Anpassungen im Ziel überschreiben"
+                      checked={options.overwriteUnmanaged}
+                      disabled={running}
+                      onChange={(_, c) => setOptions({ ...options, overwriteUnmanaged: !!c })}
+                    />
+                    <Checkbox
+                      label="Als Upgrade importieren (im Ziel entfernte Komponenten werden gelöscht)"
+                      checked={options.upgrade}
+                      disabled={running || !targetSolution || !targetSolution.ismanaged || !options.managed}
+                      onChange={(_, c) => setOptions({ ...options, upgrade: !!c })}
+                    />
+                    <Checkbox
+                      label="Backup der Ziel-Solution vor dem Import erstellen"
+                      checked={options.backupTarget && !!targetSolution && !targetSolution.ismanaged}
+                      disabled={running || !targetSolution || targetSolution.ismanaged}
+                      onChange={(_, c) => setOptions({ ...options, backupTarget: !!c })}
+                    />
+                    {targetSolution && targetSolution.ismanaged && (
+                      <Text variant="small" className={styles.muted}>
+                        Verwaltete Solutions können nicht exportiert werden – ein Backup ist nur bei nicht verwalteten Ziel-Solutions möglich.
+                        Bewahre die heruntergeladene Datei jedes Transfers als Versionsstand auf.
+                      </Text>
+                    )}
+                  </Stack>
+                </div>
+              </Section>
+
+              {solution && (
+                <Section n={4} title="Umgebungsvariablen & Verbindungsreferenzen">
+                  {!target ? (
+                    <Text className={styles.muted}>Wähle ein Ziel-Environment, um die Werte festzulegen.</Text>
+                  ) : (
+                    <ParametersSection
+                      loading={analyzing}
+                      error={analysisError ? 'Analyse fehlgeschlagen.' : undefined}
+                      connectionsError={connectionsError}
+                      targetEnvironmentId={target.id}
+                      envVars={envVars}
+                      connRefs={connRefs}
+                      connections={connections}
+                      envVarValues={envVarValues}
+                      connectionSelection={connectionSelection}
+                      disabled={running}
+                      onEnvVarChange={(k, v) => setEnvVarValues(prev => ({ ...prev, [k]: v }))}
+                      onConnectionChange={(k, v) => setConnectionSelection(prev => ({ ...prev, [k]: v }))}
+                      onReloadConnections={() => {
+                        powerPlatform.invalidateConnections(target.id);
+                        setAnalysisReload(x => x + 1);
+                      }}
+                    />
+                  )}
+                </Section>
+              )}
+
+              <Section n={5} title="Ausführen">
+                <Stack horizontal wrap tokens={{ childrenGap: 8 }}>
+                  <PrimaryButton
+                    iconProps={{ iconName: 'Switch' }}
+                    text="Transfer starten"
+                    disabled={!canTransfer}
+                    onClick={() => setConfirmOpen('transfer')}
+                  />
+                  <DefaultButton
+                    iconProps={{ iconName: 'Download' }}
+                    text="Nur exportieren"
+                    disabled={!canExport}
+                    onClick={() => setConfirmOpen('export')}
+                  />
+                  {target && (
+                    <Link href={PowerPlatformService.makerSolutionsUrl(target.id)} target="_blank" styles={{ root: { alignSelf: 'center' } }}>
+                      Solutions im Ziel öffnen
+                    </Link>
+                  )}
+                </Stack>
+                {steps.length > 0 && (
+                  <div style={{ marginTop: 16 }}>
+                    <ProgressSection
+                      steps={steps}
+                      log={log}
+                      running={running}
+                      result={result}
+                      exportFile={exportFile}
+                      backupFile={backupFile}
+                      targetSolutionsUrl={lastTarget ? PowerPlatformService.makerSolutionsUrl(lastTarget.id) : undefined}
+                    />
+                  </div>
+                )}
+              </Section>
+            </>
+          )}
+        </PivotItem>
+        <PivotItem headerText="Verlauf" itemIcon="History">
+          <HistoryView logService={logService} listId={props.logListId} refreshToken={historyToken} />
+        </PivotItem>
+      </Pivot>
+
+      <Dialog
+        hidden={!confirmOpen}
+        onDismiss={() => { setConfirmOpen(undefined); setProdConfirmed(false); }}
+        dialogContentProps={{
+          type: DialogType.normal,
+          title: confirmOpen === 'export' ? 'Solution exportieren?' : 'Transfer starten?'
+        }}
+        minWidth={460}
+      >
+        {solution && source && (
+          <Stack tokens={{ childrenGap: 6 }}>
+            <Text><strong>Solution:</strong> {solution.friendlyname} ({solution.uniquename}) {effectiveVersion}</Text>
+            <Text><strong>Quelle:</strong> {source.displayName} ({skuLabel(source.sku)})</Text>
+            {confirmOpen === 'transfer' && target && (
+              <>
+                <Text><strong>Ziel:</strong> {target.displayName} ({skuLabel(target.sku)})</Text>
+                <Text><strong>Typ:</strong> {options.managed ? 'verwaltet' : 'nicht verwaltet'}{options.upgrade ? ', Upgrade' : ''}</Text>
+                {issues.filter(i => i.level === 'warning').map((i, idx) => (
+                  <MessageBar key={idx} messageBarType={MessageBarType.warning} isMultiline>{i.text}</MessageBar>
+                ))}
+                {isProd && (
+                  <Checkbox
+                    label={`Ich bestätige den Import in das Produktions-Environment "${target.displayName}".`}
+                    checked={prodConfirmed}
+                    onChange={(_, c) => setProdConfirmed(!!c)}
+                  />
+                )}
+              </>
+            )}
+            {confirmOpen === 'export' && (
+              <Text variant="small" className={styles.muted}>Die Solution wird exportiert und steht danach zum Download bereit.</Text>
+            )}
+          </Stack>
+        )}
+        <DialogFooter>
+          <PrimaryButton
+            text={confirmOpen === 'export' ? 'Exportieren' : 'Starten'}
+            disabled={confirmOpen === 'transfer' && isProd && !prodConfirmed}
+            onClick={() => { start(confirmOpen === 'export').catch(() => undefined); }}
+          />
+          <DefaultButton text="Abbrechen" onClick={() => { setConfirmOpen(undefined); setProdConfirmed(false); }} />
+        </DialogFooter>
+      </Dialog>
+    </section>
+  );
+};
+
+export default SolutionTransfer;
