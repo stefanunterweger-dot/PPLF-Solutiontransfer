@@ -98,7 +98,9 @@ export const HistoryView: React.FC<IHistoryViewProps> = ({ logService, listId, r
         {error && <MessageBar messageBarType={MessageBarType.error}>{error}</MessageBar>}
         {!loading && !error && (
           <>
-            <Text variant="small" className={styles.muted}>{filtered.length} von {items.length} Transfers</Text>
+            <Text variant="small" className={styles.muted}>
+              {filtered.length} von {items.length} Transfers · Du siehst deine eigenen Transfers (Site-Besitzer sehen alle).
+            </Text>
             <div className={styles.tableFrame}>
               <DetailsList
                 items={filtered}

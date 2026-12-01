@@ -58,6 +58,7 @@ Auch bei großen Tenants gibt es keine Schleifen pro Benutzer, Gruppe oder Envir
    .\scripts\New-SolutionTransferLogList.ps1 -SiteUrl https://<tenant>.sharepoint.com/sites/<site>
    ```
    Das Skript fragt die Client ID deiner PnP-App-Registrierung ab und meldet sich interaktiv an.
+   Es stellt die Liste so ein, dass **jeder Benutzer nur seine eigenen Einträge sieht und bearbeitet** (Zugriff auf Elementebene). Site-Besitzer sehen alle Einträge. Indizes auf „Erstellt von“ und „Erstellt“ halten die Liste auch bei mehr als 5.000 Einträgen schnell.
 4. Das Webpart **„Solution Transfer“** auf einer Seite einfügen und in den Einstellungen die Protokoll-Liste auswählen.
 
 ### Berechtigungen der Benutzer

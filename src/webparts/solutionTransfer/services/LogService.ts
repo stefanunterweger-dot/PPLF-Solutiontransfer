@@ -69,7 +69,7 @@ export class LogService {
     const f = LOG_FIELDS;
     const select = ['Id', 'Title', 'Created', 'Author/Title', f.solutionName, f.version, f.sourceEnv, f.targetEnv,
       f.managed, f.status, f.message, f.duration].join(',');
-    const url = `${this._webUrl}/_api/web/lists(guid'${listId}')/items?$select=${select}&$expand=Author&$orderby=Created desc&$top=${top}`;
+    const url = `${this._webUrl}/_api/web/lists(guid'${listId}')/items?$select=${select}&$expand=Author&$orderby=Id desc&$top=${top}`;
     const response = await this._spHttp.get(url, SPHttpClient.configurations.v1, { headers: { Accept: NOMETA } });
     if (!response.ok) {
       throw await toApiError(response);

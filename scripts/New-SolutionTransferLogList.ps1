@@ -6,6 +6,10 @@
   Erstellt (oder ergänzt) eine benutzerdefinierte Liste mit den Spalten, die das Webpart schreibt,
   und eine Standardansicht. Das Skript ist idempotent – vorhandene Spalten werden nicht verändert.
 
+  Datenschutz: Jeder Benutzer sieht und bearbeitet NUR seine eigenen Einträge (Zugriff auf Elementebene).
+  Site-Besitzer bzw. Benutzer mit "Listenverhalten außer Kraft setzen" (Vollzugriff) sehen weiterhin alle Einträge.
+  Wird auch auf eine bereits bestehende Liste angewendet.
+
   Anmeldung: PnP.PowerShell, interaktiv, mit deiner bestehenden Azure-App-Registrierung (Client ID).
 
 .PARAMETER SiteUrl
@@ -78,6 +82,24 @@ foreach ($f in $fields) {
     Write-Host "  Spalte $($f.Name) angelegt" -ForegroundColor Green
 }
 
+# Zugriff auf Elementebene: Jeder liest und bearbeitet nur selbst erstellte Einträge
+# ReadSecurity: 1 = alle Elemente, 2 = nur eigene | WriteSecurity: 1 = alle, 2 = nur eigene, 4 = keine
+$list = Get-PnPList -Identity $ListTitle
+$list.ReadSecurity  = 2
+$list.WriteSecurity = 2
+$list.Update()
+Invoke-PnPQuery
+Write-Host "  Zugriff auf Elementebene: nur eigene Einträge lesen/bearbeiten" -ForegroundColor Green
+
+# Indizes für große Listen (> 5.000 Einträge): Filter nach Ersteller (Elementebene) und Sortierung
+foreach ($indexField in @('Author', 'Created')) {
+    $fld = Get-PnPField -List $list -Identity $indexField
+    if (-not $fld.Indexed) {
+        Set-PnPField -List $list -Identity $indexField -Values @{ Indexed = $true } | Out-Null
+        Write-Host "  Index auf '$indexField' angelegt" -ForegroundColor Green
+    }
+}
+
 # Standardansicht: neueste zuerst
 $viewFields = @('Title', 'PPLFSolutionVersion', 'PPLFSourceEnvironment', 'PPLFTargetEnvironment', 'PPLFManaged', 'PPLFStatus', 'PPLFDurationSec', 'Author', 'Created')
 $view = Get-PnPView -List $list | Where-Object { $_.DefaultView } | Select-Object -First 1
@@ -94,4 +116,4 @@ if (-not (Get-PnPView -List $list -Identity 'Fehlgeschlagen' -ErrorAction Silent
 }
 
 Write-Host "`nFertig. Wähle die Liste '$ListTitle' in den Webpart-Einstellungen unter 'Protokoll-Liste' aus." -ForegroundColor Yellow
-Write-Host "Benutzer des Webparts brauchen auf dieser Liste mindestens 'Beitragen'." -ForegroundColor Yellow
+Write-Host "Benutzer des Webparts brauchen auf dieser Liste mindestens 'Beitragen' (sie sehen nur ihre eigenen Einträge)." -ForegroundColor Yellow
