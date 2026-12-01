@@ -18,6 +18,7 @@ import { compareVersions, errorMessage, incrementVersion, isValidVersion } from 
 import { EnvironmentPicker, skuLabel } from './EnvironmentPicker';
 import { SolutionPicker } from './SolutionPicker';
 import { ParametersSection } from './ParametersSection';
+import { ConnectionsCheck } from './ConnectionsCheck';
 import { ProgressSection } from './ProgressSection';
 import { HistoryView } from './HistoryView';
 
@@ -65,6 +66,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const [envVarValues, setEnvVarValues] = React.useState<Record<string, string>>({});
   const [connectionSelection, setConnectionSelection] = React.useState<Record<string, string>>({});
   const [analysisReload, setAnalysisReload] = React.useState(0);
+  const [waitingForConnection, setWaitingForConnection] = React.useState(false);
+  const [connRefreshing, setConnRefreshing] = React.useState(false);
 
   // Optionen
   const [options, setOptions] = React.useState<ITransferOptions>({
@@ -142,6 +145,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     setAnalysisError(undefined);
     setEnvVarValues({});
     setConnectionSelection({});
+    setWaitingForConnection(false);
     if (!source || !solution) {
       return;
     }
@@ -188,7 +192,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       const selection: Record<string, string> = {};
       mergedRefs.forEach(r => {
         const apiName = PowerPlatformService.apiNameFromConnectorId(r.connectorId).toLowerCase();
-        const matching = conns.filter(c => c.apiName.toLowerCase() === apiName);
+        const matching = conns.filter(c => c.apiName.toLowerCase() === apiName && PowerPlatformService.isUsable(c));
         if (r.targetConnectionId && matching.some(c => c.id === r.targetConnectionId)) {
           selection[r.logicalName.toLowerCase()] = r.targetConnectionId;
         } else if (!r.targetConnectionId && matching.length === 1) {
@@ -209,6 +213,81 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       .then(() => { if (!cancelled) { setAnalyzing(false); } }, () => undefined);
     return () => { cancelled = true; };
   }, [source?.id, target?.id, solution?.solutionid, analysisReload]);
+
+  // Nur die Verbindungen im Ziel neu laden – Eingaben (Umgebungsvariablen, Zuordnungen) bleiben erhalten.
+  // Neu angelegte, verwendbare Verbindungen werden offenen Verbindungsreferenzen automatisch zugeordnet.
+  const connectionsRef = React.useRef<IConnection[]>([]);
+  connectionsRef.current = connections;
+  const refreshConnections = React.useCallback(async (): Promise<void> => {
+    if (!target || connRefs.length === 0) {
+      return;
+    }
+    const envId = target.id;
+    setConnRefreshing(true);
+    try {
+      powerPlatform.invalidateConnections(envId);
+      const conns = await powerPlatform.getConnections(envId);
+      if (target?.id !== envId) {
+        return;
+      }
+      const previousIds = new Set(connectionsRef.current.map(c => c.id));
+      setConnections(conns);
+      setConnectionsError(undefined);
+      setConnectionSelection(prev => {
+        const next = { ...prev };
+        let added = false;
+        connRefs.forEach(r => {
+          const key = r.logicalName.toLowerCase();
+          if (next[key] || r.targetConnectionId) {
+            return;
+          }
+          const api = PowerPlatformService.apiNameFromConnectorId(r.connectorId).toLowerCase();
+          const usable = conns.filter(c => c.apiName.toLowerCase() === api && PowerPlatformService.isUsable(c));
+          const fresh = usable.filter(c => !previousIds.has(c.id));
+          const pick = fresh.length > 0 ? fresh[0] : usable.length === 1 ? usable[0] : undefined;
+          if (pick) {
+            next[key] = pick.id;
+            added = true;
+          }
+        });
+        return added ? next : prev;
+      });
+    } catch (e) {
+      setConnectionsError(errorMessage(e));
+    } finally {
+      setConnRefreshing(false);
+    }
+  }, [target?.id, connRefs, powerPlatform]);
+
+  // Nach "Verbindung anlegen": beim Zurückkehren in den Tab und alle 15 s erneut prüfen (max. 10 Minuten)
+  React.useEffect(() => {
+    if (!waitingForConnection || !target) {
+      return;
+    }
+    const check = (): void => {
+      if (document.visibilityState === 'visible') {
+        refreshConnections().catch(() => undefined);
+      }
+    };
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    const interval = window.setInterval(check, 15000);
+    const stop = window.setTimeout(() => setWaitingForConnection(false), 10 * 60 * 1000);
+    return () => {
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
+      window.clearInterval(interval);
+      window.clearTimeout(stop);
+    };
+  }, [waitingForConnection, target?.id, refreshConnections]);
+
+  // Warten beenden, sobald jede Verbindungsreferenz eine Verbindung hat
+  React.useEffect(() => {
+    if (waitingForConnection && connRefs.length > 0 &&
+      connRefs.every(r => !!connectionSelection[r.logicalName.toLowerCase()] || !!r.targetConnectionId)) {
+      setWaitingForConnection(false);
+    }
+  }, [waitingForConnection, connRefs, connectionSelection]);
 
   // Optionen an Zielzustand anpassen
   React.useEffect(() => {
@@ -264,7 +343,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     const unbound = connRefs.filter(r => !connectionSelection[r.logicalName.toLowerCase()] && !r.targetConnectionId);
     if (unbound.length > 0) {
-      list.push({ level: 'warning', text: `${unbound.length} Verbindungsreferenz(en) ohne Verbindung – betroffene Flows bleiben nach dem Import aus.` });
+      list.push({ level: 'warning', text: `${unbound.length} Verbindungsreferenz(en) ohne Verbindung – betroffene Flows bleiben nach dem Import aus. Siehe „Prüfung → Benötigte Verbindungen“.` });
     }
     return list;
   }, [solution, target, targetSolution, options, bumpVersion, envVars, envVarValues, connRefs, connectionSelection, effectiveVersion]);
@@ -465,7 +544,37 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                 )}
               </Section>
 
-              <Section n={3} title="Optionen">
+              {solution && (
+                <Section n={3} title="Prüfung">
+                  <Stack tokens={{ childrenGap: 16 }}>
+                    <MessageBar messageBarType={MessageBarType.info} isMultiline>
+                      <strong>Übertragen wird nur, was in der Solution enthalten ist – als Kopie.</strong> In der Quelle bleibt alles
+                      unverändert. Nicht übertragen werden u. a. Daten (Datensätze), SharePoint-Listen, Verbindungen (nur die
+                      Verweise darauf), Freigaben von Apps und Flows sowie Apps, Flows oder Tabellen, die nicht in die Solution
+                      aufgenommen wurden. Prüfe vor dem Transfer im Maker-Portal, ob alles Benötigte in der Solution ist.
+                    </MessageBar>
+                    <div>
+                      <h4 className={styles.sectionLabel}>Benötigte Verbindungen</h4>
+                      <ConnectionsCheck
+                        loading={analyzing}
+                        connRefs={connRefs}
+                        targetEnvironmentId={target?.id}
+                        targetName={target?.displayName}
+                        connections={connections}
+                        connectionSelection={connectionSelection}
+                        connectionsError={connectionsError}
+                        waitingForConnection={waitingForConnection}
+                        refreshing={connRefreshing}
+                        disabled={running}
+                        onCreateClicked={() => setWaitingForConnection(true)}
+                        onRefresh={() => { refreshConnections().catch(() => undefined); }}
+                      />
+                    </div>
+                  </Stack>
+                </Section>
+              )}
+
+              <Section n={4} title="Optionen">
                 <div className={styles.columns}>
                   <Stack tokens={{ childrenGap: 10 }}>
                     <ChoiceGroup
@@ -538,7 +647,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
               </Section>
 
               {solution && (
-                <Section n={4} title="Umgebungsvariablen & Verbindungsreferenzen">
+                <Section n={5} title="Werte für das Ziel: Umgebungsvariablen & Verbindungen">
                   {!target ? (
                     <Text className={styles.muted}>Wähle ein Ziel-Environment, um die Werte festzulegen.</Text>
                   ) : (
@@ -555,16 +664,14 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       disabled={running}
                       onEnvVarChange={(k, v) => setEnvVarValues(prev => ({ ...prev, [k]: v }))}
                       onConnectionChange={(k, v) => setConnectionSelection(prev => ({ ...prev, [k]: v }))}
-                      onReloadConnections={() => {
-                        powerPlatform.invalidateConnections(target.id);
-                        setAnalysisReload(x => x + 1);
-                      }}
+                      onReloadConnections={() => { refreshConnections().catch(() => undefined); }}
+                      onCreateClicked={() => setWaitingForConnection(true)}
                     />
                   )}
                 </Section>
               )}
 
-              <Section n={5} title="Ausführen">
+              <Section n={6} title="Ausführen">
                 <Stack horizontal wrap tokens={{ childrenGap: 8 }}>
                   <PrimaryButton
                     iconProps={{ iconName: 'Switch' }}

@@ -1,0 +1,205 @@
+import * as React from 'react';
+import { DefaultButton, Icon, Link, MessageBar, MessageBarType, Spinner, SpinnerSize, Stack, Text } from '@fluentui/react';
+import { IConnection, IConnectionReference } from '../models/types';
+import { PowerPlatformService } from '../services/PowerPlatformService';
+import styles from './SolutionTransfer.module.scss';
+
+export interface IConnectionsCheckProps {
+  loading: boolean;
+  connRefs: IConnectionReference[];
+  /** undefined = noch kein Ziel gewählt */
+  targetEnvironmentId?: string;
+  targetName?: string;
+  connections: IConnection[];
+  connectionSelection: Record<string, string>;
+  connectionsError?: string;
+  /** Der Benutzer hat "Verbindung anlegen" geklickt – das Webpart prüft automatisch erneut */
+  waitingForConnection: boolean;
+  refreshing: boolean;
+  disabled: boolean;
+  onCreateClicked: (apiName: string) => void;
+  onRefresh: () => void;
+}
+
+type GroupStatus = 'ok' | 'assign' | 'missing' | 'unknown';
+
+interface IConnectorGroup {
+  apiName: string;
+  label: string;
+  refs: IConnectionReference[];
+  usable: IConnection[];
+  unresolved: number;
+  status: GroupStatus;
+}
+
+/** Gruppiert die Verbindungsreferenzen nach Connector und bewertet den Zustand im Ziel. */
+export function buildConnectorGroups(
+  connRefs: IConnectionReference[],
+  connections: IConnection[],
+  selection: Record<string, string>,
+  hasTarget: boolean
+): IConnectorGroup[] {
+  const byApi = new Map<string, IConnectionReference[]>();
+  connRefs.forEach(r => {
+    const api = PowerPlatformService.apiNameFromConnectorId(r.connectorId).toLowerCase();
+    const list = byApi.get(api) || [];
+    list.push(r);
+    byApi.set(api, list);
+  });
+  const groups: IConnectorGroup[] = [];
+  byApi.forEach((refs, apiName) => {
+    const usable = connections.filter(c => c.apiName.toLowerCase() === apiName && PowerPlatformService.isUsable(c));
+    const unresolved = refs.filter(r => !selection[r.logicalName.toLowerCase()] && !r.targetConnectionId).length;
+    let status: GroupStatus = 'unknown';
+    if (hasTarget) {
+      status = unresolved === 0 ? 'ok' : usable.length > 0 ? 'assign' : 'missing';
+    }
+    groups.push({ apiName, label: PowerPlatformService.connectorLabel(apiName), refs, usable, unresolved, status });
+  });
+  return groups.sort((a, b) => a.label.localeCompare(b.label, 'de'));
+}
+
+const STATUS_ICON: Record<GroupStatus, { icon: string; className: string; label: string }> = {
+  ok: { icon: 'CompletedSolid', className: styles.done, label: 'in Ordnung' },
+  assign: { icon: 'WarningSolid', className: styles.warning, label: 'zuordnen' },
+  missing: { icon: 'StatusErrorFull', className: styles.error, label: 'fehlt' },
+  unknown: { icon: 'PlugConnected', className: styles.info, label: 'benötigt' }
+};
+
+/**
+ * Check "Benötigte Verbindungen": welche Connectoren die Solution braucht und ob es im Ziel
+ * passende Verbindungen gibt. Fehlende Verbindungen legt der Benutzer über den Direktlink im
+ * Maker-Portal an; danach erkennt das Webpart sie automatisch.
+ */
+export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
+  const {
+    loading, connRefs, targetEnvironmentId, targetName, connections, connectionSelection, connectionsError,
+    waitingForConnection, refreshing, disabled, onCreateClicked, onRefresh
+  } = props;
+  const hasTarget = !!targetEnvironmentId;
+
+  if (loading) {
+    return <Spinner label="Verbindungen werden geprüft …" />;
+  }
+  if (connRefs.length === 0) {
+    return (
+      <Text className={styles.muted} block>
+        <Icon iconName="CompletedSolid" className={styles.done} ariaLabel="in Ordnung" /> Die Solution enthält keine
+        Verbindungsreferenzen – im Ziel werden keine Verbindungen benötigt.
+      </Text>
+    );
+  }
+
+  const groups = buildConnectorGroups(connRefs, connections, connectionSelection, hasTarget);
+  const missing = groups.filter(g => g.status === 'missing').length;
+  const assign = groups.filter(g => g.status === 'assign').length;
+
+  return (
+    <Stack tokens={{ childrenGap: 10 }}>
+      <Text block>
+        Die Solution enthält <strong>{connRefs.length} Verbindungsreferenz{connRefs.length === 1 ? '' : 'en'}</strong> für{' '}
+        <strong>{groups.length} Connector{groups.length === 1 ? '' : 'en'}</strong>.
+        {hasTarget
+          ? <> Für jeden Connector muss es in <strong>{targetName}</strong> eine Verbindung geben, die dir gehört oder mit dir geteilt ist.</>
+          : <> Nach Auswahl des Ziels wird geprüft, ob dort passende Verbindungen vorhanden sind.</>}
+      </Text>
+
+      {connectionsError && (
+        <MessageBar messageBarType={MessageBarType.warning} isMultiline>
+          Verbindungen im Ziel konnten nicht geladen werden: {connectionsError}
+        </MessageBar>
+      )}
+
+      <table className={styles.paramTable}>
+        <thead>
+          <tr>
+            <th style={{ width: '34%' }}>Connector</th>
+            <th style={{ width: '30%' }}>Status im Ziel</th>
+            <th>Aktion</th>
+          </tr>
+        </thead>
+        <tbody>
+          {groups.map(g => {
+            const st = STATUS_ICON[g.status];
+            return (
+              <tr key={g.apiName}>
+                <td>
+                  <Text block><strong>{g.label}</strong></Text>
+                  <Text variant="small" className={styles.muted} block>
+                    {g.refs.map(r => r.displayName).join(', ')}
+                  </Text>
+                </td>
+                <td data-label="Status im Ziel">
+                  <Text block>
+                    <Icon iconName={st.icon} className={st.className} ariaLabel={st.label} />{' '}
+                    {g.status === 'ok' && 'Verbindung vorhanden'}
+                    {g.status === 'assign' && `Verbindung vorhanden – ${g.unresolved} Referenz${g.unresolved === 1 ? '' : 'en'} unten zuordnen`}
+                    {g.status === 'missing' && 'Keine Verbindung im Ziel'}
+                    {g.status === 'unknown' && 'Ziel noch nicht gewählt'}
+                  </Text>
+                  {hasTarget && g.usable.length > 0 && (
+                    <Text variant="small" className={styles.muted} block>
+                      {g.usable.length} verwendbare Verbindung{g.usable.length === 1 ? '' : 'en'}
+                    </Text>
+                  )}
+                </td>
+                <td data-label="Aktion">
+                  {hasTarget && targetEnvironmentId && (
+                    g.status === 'missing' ? (
+                      <DefaultButton
+                        iconProps={{ iconName: 'Add' }}
+                        text="Verbindung anlegen"
+                        href={PowerPlatformService.makerNewConnectionUrl(targetEnvironmentId, g.apiName)}
+                        target="_blank"
+                        rel="noreferrer"
+                        disabled={disabled}
+                        onClick={() => onCreateClicked(g.apiName)}
+                      />
+                    ) : (
+                      <Link
+                        href={PowerPlatformService.makerNewConnectionUrl(targetEnvironmentId, g.apiName)}
+                        target="_blank"
+                        rel="noreferrer"
+                        underline
+                        disabled={disabled}
+                        onClick={() => onCreateClicked(g.apiName)}
+                      >
+                        Weitere Verbindung anlegen
+                      </Link>
+                    )
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+
+      {hasTarget && (
+        <Stack horizontal wrap verticalAlign="center" tokens={{ childrenGap: 12 }}>
+          {(waitingForConnection || refreshing) && (
+            <Spinner size={SpinnerSize.small} label={refreshing ? 'Verbindungen werden geprüft …' : 'Warte auf neue Verbindung – wird automatisch erkannt, sobald du zurückkehrst.'} labelPosition="right" />
+          )}
+          <Link onClick={onRefresh} disabled={disabled || refreshing} underline>Jetzt erneut prüfen</Link>
+          <Link href={targetEnvironmentId ? PowerPlatformService.makerConnectionsUrl(targetEnvironmentId) : undefined} target="_blank" rel="noreferrer" underline>
+            Alle Verbindungen im Ziel öffnen
+          </Link>
+        </Stack>
+      )}
+
+      {hasTarget && (missing > 0 || assign > 0) && (
+        <MessageBar messageBarType={missing > 0 ? MessageBarType.warning : MessageBarType.info} isMultiline>
+          {missing > 0
+            ? <>Für {missing} Connector{missing === 1 ? '' : 'en'} fehlt im Ziel eine Verbindung. Klicke auf <strong>„Verbindung anlegen“</strong>, melde dich im neuen Tab an und komm hierher zurück – die Verbindung wird automatisch erkannt und zugeordnet. Ohne Verbindung bleiben betroffene Flows nach dem Import ausgeschaltet.</>
+            : <>Ordne die vorhandenen Verbindungen unten bei den Verbindungsreferenzen zu.</>}
+        </MessageBar>
+      )}
+
+      <Text variant="small" className={styles.muted} block>
+        Hinweis: Eine Verbindung gehört immer dem, der sie anlegt – Flows im Ziel laufen dann mit diesem Konto
+        (für Produktion ggf. ein Service-Konto verwenden). Microsoft-365-Verbindungen wie SharePoint oder Outlook
+        lassen sich nicht mit anderen Benutzern teilen.
+      </Text>
+    </Stack>
+  );
+};

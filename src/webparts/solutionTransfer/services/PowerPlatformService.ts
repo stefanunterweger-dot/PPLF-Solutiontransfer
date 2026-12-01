@@ -8,6 +8,34 @@ const POWERAPPS = 'https://api.powerapps.com/providers/Microsoft.PowerApps';
 const CACHE_KEY = 'pplf-solutiontransfer-environments-v1';
 const CACHE_MINUTES = 30;
 
+const CONNECTOR_LABELS: Record<string, string> = {
+  shared_sharepointonline: 'SharePoint',
+  shared_office365: 'Office 365 Outlook',
+  shared_office365users: 'Office 365-Benutzer',
+  shared_office365groups: 'Office 365-Gruppen',
+  shared_teams: 'Microsoft Teams',
+  shared_commondataserviceforapps: 'Microsoft Dataverse',
+  shared_onedriveforbusiness: 'OneDrive for Business',
+  shared_excelonlinebusiness: 'Excel Online (Business)',
+  shared_wordonlinebusiness: 'Word Online (Business)',
+  shared_planner: 'Planner',
+  shared_approvals: 'Genehmigungen',
+  shared_flowpush: 'Benachrichtigungen',
+  shared_microsoftforms: 'Microsoft Forms',
+  shared_sql: 'SQL Server',
+  shared_azuread: 'Microsoft Entra ID',
+  shared_webcontents: 'HTTP mit Microsoft Entra ID',
+  shared_powerplatformforadmins: 'Power Platform for Admins',
+  shared_powerappsforappmakers: 'Power Apps for Makers',
+  shared_flowmanagement: 'Power Automate Management',
+  shared_outlook: 'Outlook.com',
+  shared_sendmail: 'Mail',
+  shared_todo: 'Microsoft To Do (Business)',
+  shared_onenote: 'OneNote (Business)',
+  shared_kusto: 'Azure Data Explorer',
+  shared_azureblob: 'Azure Blob Storage'
+};
+
 interface IBapEnvironment {
   name: string;
   location: string;
@@ -121,6 +149,25 @@ export class PowerPlatformService {
   /** Link zum Anlegen einer Verbindung im Maker-Portal. */
   public static makerConnectionsUrl(environmentId: string): string {
     return `https://make.powerapps.com/environments/${encodeURIComponent(environmentId)}/connections`;
+  }
+
+  /**
+   * Direktlink "Neue Verbindung" für einen Connector im Maker-Portal (nicht offiziell dokumentiert,
+   * in der Praxis stabil). Fallback ist die Verbindungsübersicht (makerConnectionsUrl).
+   */
+  public static makerNewConnectionUrl(environmentId: string, apiName: string): string {
+    return `https://make.powerapps.com/environments/${encodeURIComponent(environmentId)}/connections/available/${encodeURIComponent(apiName)}`;
+  }
+
+  /** Nur Verbindungen mit Status "Connected" sind für Verbindungsreferenzen verwendbar. */
+  public static isUsable(connection: IConnection): boolean {
+    return !connection.status || connection.status.toLowerCase() === 'connected';
+  }
+
+  /** Lesbarer Name eines Connectors (häufige Microsoft-Connectoren fest hinterlegt). */
+  public static connectorLabel(apiName: string): string {
+    const key = (apiName || '').toLowerCase();
+    return CONNECTOR_LABELS[key] || key.replace(/^shared_/, '').replace(/^\w/, c => c.toUpperCase());
   }
 
   public static makerSolutionsUrl(environmentId: string): string {

@@ -17,9 +17,16 @@ export class PowerPlatformService {
     await wait(700);
     return { environments: [...named, ...generated].sort((a, b) => a.displayName.localeCompare(b.displayName, 'de')), adminScope: true };
   }
+  private _calls = 0;
   public async getConnections(): Promise<IConnection[]> {
     await wait(400);
+    this._calls++;
+    // Ab dem zweiten Abruf: simuliert eine soeben im Maker-Portal angelegte Teams-Verbindung
+    const created: IConnection[] = this._calls > 1
+      ? [{ id: 'conn-teams-new', displayName: 'max.muster@contoso.com', apiName: 'shared_teams', connectorDisplayName: 'Teams', status: 'Connected', createdBy: 'Max Muster' }]
+      : [];
     return [
+      ...created,
       { id: 'conn-sp-1', displayName: 'svc-powerplatform@contoso.com', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy: 'Service Account' },
       { id: 'conn-sp-2', displayName: 'max.muster@contoso.com', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy: 'Max Muster' },
       { id: 'conn-o365', displayName: 'svc-powerplatform@contoso.com', apiName: 'shared_office365', connectorDisplayName: 'Office 365 Outlook', status: 'Connected', createdBy: 'Service Account' }
@@ -28,5 +35,11 @@ export class PowerPlatformService {
   public invalidateConnections(): void { /* */ }
   public static apiNameFromConnectorId(id: string): string { const p = (id || '').split('/'); return p[p.length - 1]; }
   public static makerConnectionsUrl(id: string): string { return `https://make.powerapps.com/environments/${id}/connections`; }
+  public static makerNewConnectionUrl(id: string, api: string): string { return `https://make.powerapps.com/environments/${id}/connections/available/${api}`; }
+  public static isUsable(c: IConnection): boolean { return !c.status || c.status.toLowerCase() === 'connected'; }
+  public static connectorLabel(api: string): string {
+    const m: Record<string, string> = { shared_sharepointonline: 'SharePoint', shared_office365: 'Office 365 Outlook', shared_teams: 'Microsoft Teams' };
+    return m[api.toLowerCase()] || api.replace(/^shared_/, '');
+  }
   public static makerSolutionsUrl(id: string): string { return `https://make.powerapps.com/environments/${id}/solutions`; }
 }

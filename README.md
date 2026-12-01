@@ -13,6 +13,8 @@ Es läuft direkt auf einer SharePoint-Seite und arbeitet immer **im Kontext des 
 | **Ziel** | Prüft, ob die Solution im Ziel schon existiert (Version, verwaltet/nicht verwaltet), und blockiert ungültige Kombinationen (Downgrade, managed ↔ unmanaged) |
 | **Optionen** | Export verwaltet oder nicht verwaltet, Version vor dem Export erhöhen, alle Anpassungen veröffentlichen, Flows aktivieren, nicht verwaltete Anpassungen überschreiben, **Upgrade** (Holding-Solution + DeleteAndPromote), **Backup** der nicht verwalteten Ziel-Solution |
 | **Umgebungsvariablen** | Zeigt die Werte aus Quelle und Ziel. Neue Werte für das Ziel gibst du direkt ein, sie werden beim Import gesetzt |
+| **Prüfung: benötigte Verbindungen** | Nach Auswahl der Solution zeigt das Webpart, welche Connectoren sie braucht, und mit Ziel, ob es dort passende Verbindungen gibt (✓ vorhanden / ✗ fehlt). Fehlende Verbindungen legt der Benutzer über „Verbindung anlegen“ an: Der Button öffnet den passenden Connector im Maker-Portal des Ziels. Kehrt er ins Webpart zurück, wird die neue Verbindung automatisch erkannt und zugeordnet. Eine offizielle API zum direkten Anlegen gibt es nicht. |
+| **Hinweis zum Umfang** | Übertragen wird nur, was in der Solution enthalten ist, und zwar als Kopie. Daten, Verbindungen, Freigaben und Komponenten außerhalb der Solution werden nicht übertragen. |
 | **Verbindungsreferenzen** | Ordnet jede Referenz einer Verbindung im Ziel zu, mit Auswahlliste der Verbindungen des passenden Connectors |
 | **Ausführung** | `ExportSolutionAsync` → `ImportSolutionAsync` mit Fortschritt in %, Live-Protokoll, Fehlerdetails aus dem Import-Job (fehlende Abhängigkeiten) |
 | **Downloads** | Die exportierte Solution-Datei und das Backup kannst du herunterladen |

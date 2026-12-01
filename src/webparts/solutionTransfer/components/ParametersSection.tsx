@@ -20,6 +20,7 @@ export interface IParametersSectionProps {
   onEnvVarChange: (schemaName: string, value: string) => void;
   onConnectionChange: (logicalName: string, connectionId: string) => void;
   onReloadConnections: () => void;
+  onCreateClicked: () => void;
 }
 
 const TYPE_LABELS: Record<number, string> = {
@@ -34,7 +35,7 @@ const TYPE_LABELS: Record<number, string> = {
 export const ParametersSection: React.FC<IParametersSectionProps> = (props) => {
   const {
     loading, error, connectionsError, envVars, connRefs, connections, envVarValues, connectionSelection,
-    disabled, onEnvVarChange, onConnectionChange, onReloadConnections, targetEnvironmentId
+    disabled, onEnvVarChange, onConnectionChange, onReloadConnections, onCreateClicked, targetEnvironmentId
   } = props;
 
   if (loading) {
@@ -134,8 +135,8 @@ export const ParametersSection: React.FC<IParametersSectionProps> = (props) => {
             </Text>
             <div className={styles.paramLinks}>
               <Link onClick={onReloadConnections} disabled={disabled} underline>Verbindungen neu laden</Link>
-              <Link href={PowerPlatformService.makerConnectionsUrl(targetEnvironmentId)} target="_blank" rel="noreferrer" underline>
-                Verbindung im Ziel anlegen
+              <Link href={PowerPlatformService.makerConnectionsUrl(targetEnvironmentId)} target="_blank" rel="noreferrer" underline onClick={onCreateClicked}>
+                Verbindungen im Ziel öffnen
               </Link>
             </div>
           </div>
@@ -160,6 +161,7 @@ export const ParametersSection: React.FC<IParametersSectionProps> = (props) => {
                   { key: '', text: r.targetConnectionId ? '(bestehende Zuordnung beibehalten)' : '(nicht zuordnen)' },
                   ...matching.map(c => ({
                     key: c.id,
+                    disabled: !PowerPlatformService.isUsable(c),
                     text: `${c.displayName}${c.createdBy ? ` – ${c.createdBy}` : ''}${c.status && c.status !== 'Connected' ? ` (${c.status})` : ''}`
                   }))
                 ];
@@ -169,7 +171,7 @@ export const ParametersSection: React.FC<IParametersSectionProps> = (props) => {
                   <tr key={r.logicalName}>
                     <td>
                       <Text block>{r.displayName}</Text>
-                      <Text variant="small" className={styles.muted} block>{apiName.replace(/^shared_/, '')} · {r.logicalName}</Text>
+                      <Text variant="small" className={styles.muted} block>{PowerPlatformService.connectorLabel(apiName)} · {r.logicalName}</Text>
                     </td>
                     <td data-label="Verbindung im Ziel">
                       <Dropdown
@@ -181,7 +183,10 @@ export const ParametersSection: React.FC<IParametersSectionProps> = (props) => {
                       />
                       {matching.length === 0 && (
                         <Text variant="small" className={styles.warning} block>
-                          <Icon iconName="Warning" /> Keine Verbindung für diesen Connector im Ziel vorhanden (oder nicht mit dir geteilt).
+                          <Icon iconName="Warning" /> Keine Verbindung für diesen Connector im Ziel vorhanden (oder nicht mit dir geteilt).{' '}
+                          <Link href={PowerPlatformService.makerNewConnectionUrl(targetEnvironmentId, apiName)} target="_blank" rel="noreferrer" underline onClick={onCreateClicked}>
+                            Verbindung anlegen
+                          </Link>
                         </Text>
                       )}
                       {unresolved && matching.length > 0 && (
