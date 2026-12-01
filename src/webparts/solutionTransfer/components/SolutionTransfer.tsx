@@ -747,6 +747,10 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     : undefined;
   const stationOf = (done: boolean, error?: boolean, warning?: boolean): StationStatus =>
     error ? 'error' : done ? (warning ? 'warning' : 'done') : 'todo';
+  const missingVarCount = envVars.filter(v => !(envVarValues[v.schemaname.toLowerCase()] || v.targetValue || v.defaultValue)).length;
+  const unboundRefCount = connRefs.filter(r => !connectionSelection[r.logicalName.toLowerCase()] && !r.targetConnectionId).length;
+  const werteOpen = missingVarCount + unboundRefCount;
+  const werteStatus: SectionStatus = pruefungActive && !pruefungPending ? (werteOpen > 0 ? 'warning' : 'done') : undefined;
   const optionNote = isObjectMode ? (options.managed ? 'schreibgeschützt' : 'bearbeitbare Kopie') : (options.managed ? 'verwaltet' : 'nicht verwaltet');
   const stations: IStation[] = [
     { key: 'quelle', label: 'Quelle', status: stationOf(quelleDone, sourceBlocked), targetId: secId(1), note: quelleDone && source ? source.displayName : undefined },
@@ -763,6 +767,11 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
           : undefined
     },
     { key: 'optionen', label: 'Optionen', status: pruefungActive && !pruefungPending ? 'done' : 'todo', targetId: secId(4), note: pruefungActive && !pruefungPending ? optionNote : undefined },
+    {
+      key: 'werte', label: 'Werte', targetId: secId(5),
+      status: pruefungActive && !pruefungPending ? stationOf(true, false, werteOpen > 0) : 'todo',
+      note: pruefungActive && !pruefungPending ? (werteOpen > 0 ? `${werteOpen} offen` : 'vollständig') : undefined
+    },
     {
       key: 'ausfuehren', label: 'Ausführen', targetId: secId(6),
       status: result && !running ? stationOf(result.succeeded, !result.succeeded, !!result.warning) : 'todo',
@@ -783,9 +792,10 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   }
 
   const activeKey = (stations.filter(x => x.status === 'current')[0] || { key: '' }).key;
-  const activeSec = activeKey === 'quelle' ? 1 : activeKey === 'ziel' ? 2 : activeKey === 'pruefung' ? 3 : activeKey === 'optionen' ? 4 : activeKey === 'ausfuehren' ? 6 : 0;
+  const activeSec = activeKey === 'quelle' ? 1 : activeKey === 'ziel' ? 2 : activeKey === 'pruefung' ? 3 : activeKey === 'optionen' ? 4
+    : activeKey === 'werte' ? 5 : activeKey === 'ausfuehren' ? 6 : 0;
 
-  const unboundRefs = connRefs.filter(r => !connectionSelection[r.logicalName.toLowerCase()] && !r.targetConnectionId).length;
+  const unboundRefs = unboundRefCount;
   const missingTargetSolutions = depReport ? depReport.requiredSolutions.filter(x => x.presentInTarget === false).length : 0;
   const checkTiles: ICheckTile[] = [
     {
@@ -1117,7 +1127,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     disabled={running}
                     onChange={setTarget}
                   />
-                  <Stack tokens={{ childrenGap: 6 }} styles={{ root: { paddingTop: 28 } }}>
+                  <Stack tokens={{ childrenGap: 6 }} className={styles.alignToField}>
                     {target && solution && analyzing && <Spinner label="Ziel wird geprüft …" labelPosition="right" />}
                     {target && isProd && (
                       <MessageBar messageBarType={MessageBarType.severeWarning}>
@@ -1151,6 +1161,17 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                   </Stack>
                 )}
               </Section>
+
+              {!solution && (
+                <Section n={3} id={secId(3)} title="Prüfung: Passt alles?">
+                  <p className={styles.placeholderText}>
+                    <Icon iconName="ProcessMetaTask" aria-hidden="true" />
+                    {isObjectMode
+                      ? 'Sobald das Transfer-Paket vorbereitet und ein Ziel gewählt ist, prüft das Webpart hier automatisch Inhalt, Rechte und Verbindungen.'
+                      : 'Sobald Solution und Ziel gewählt sind, prüft das Webpart hier automatisch Inhalt, Rechte und Verbindungen.'}
+                  </p>
+                </Section>
+              )}
 
               {solution && (
                 <Section n={3} id={secId(3)} active={activeSec === 3} title="Prüfung: Passt alles?" status={pruefungStatus}>
@@ -1186,11 +1207,11 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     </div>
 
                     <div className={styles.subsection} id={secId(33)}>
-                      <Stack horizontal wrap verticalAlign="baseline" tokens={{ childrenGap: 12 }}>
+                      <div className={styles.subsectionHead}>
                         <h4 className={styles.subsectionTitle}>Deine Rechte</h4>
                         <Link onClick={() => setRightsHelpOpen(true)} underline>Welche Rechte brauche ich?</Link>
                         <Link onClick={recheckAccess} disabled={running || sourceAccessLoading || targetAccessLoading} underline>Rechte erneut prüfen</Link>
-                      </Stack>
+                      </div>
                       <div className={styles.columns}>
                         <AccessCheckView
                           title="Quelle"
@@ -1325,8 +1346,18 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                 </div>
               </Section>
 
-              {solution && (
+              {!solution && (
                 <Section n={5} id={secId(5)} title="Werte für das Ziel: Umgebungsvariablen & Verbindungen">
+                  <p className={styles.placeholderText}>
+                    <Icon iconName="Variable" aria-hidden="true" />
+                    Hier legst du fest, welche Werte und Verbindungen im Ziel verwendet werden – sobald die Quelle gewählt ist.
+                  </p>
+                </Section>
+              )}
+
+              {solution && (
+                <Section n={5} id={secId(5)} active={activeSec === 5} title="Werte für das Ziel: Umgebungsvariablen & Verbindungen"
+                  status={werteStatus}>
                   {!target ? (
                     <Text className={styles.muted}>Wähle eine Ziel-Umgebung, um die Werte festzulegen.</Text>
                   ) : (
@@ -1530,7 +1561,13 @@ const SolutionTransfer: React.FC<ISolutionTransferProps> = (props) => {
     <DesignContext.Provider value={ctx}>
       <ThemeProvider theme={design.theme} applyTo="none" className={`${styles.root} ${scopeClass}`}>
         <DesignStyle scopeClass={scopeClass} vars={design.vars} />
-        {pageArt && <div className={styles.pageArt} style={pageArt} aria-hidden="true" />}
+        {pageArt && (
+          <div
+            className={isCustomImage(design.settings.pageImage) ? styles.pageArt : `${styles.pageArt} ${styles.pageArtMotif}`}
+            style={pageArt}
+            aria-hidden="true"
+          />
+        )}
         <SolutionTransferApp {...props} />
       </ThemeProvider>
     </DesignContext.Provider>

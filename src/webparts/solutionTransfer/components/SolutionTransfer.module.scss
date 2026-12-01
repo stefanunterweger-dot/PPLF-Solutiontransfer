@@ -5,6 +5,8 @@ $primary: var(--pplf-primary, #e2002a);
 $primary-hover: var(--pplf-primary-hover, #cb0026);
 $on-primary: var(--pplf-on-primary, #ffffff);
 $primary-text: var(--pplf-primary-text, #e2002a);
+// Hauptfarbe für Rahmen/Ringe/Markierungen auf Weiß (mind. 3:1, auch bei sehr hellen Hauptfarben)
+$primary-strong: var(--pplf-primary-strong, #e2002a);
 $primary-soft: var(--pplf-primary-soft, #fdebee);
 $primary-tint: var(--pplf-primary-tint, #f9ccd4);
 $accent: var(--pplf-accent, #111b42);
@@ -41,6 +43,7 @@ $warning-soft: var(--pplf-warning-soft, #fff4ce);
 $error: var(--pplf-error, #a4262c);
 $error-soft: var(--pplf-error-soft, #fde7e9);
 $focus: var(--pplf-focus, #111b42);
+$focus-page: var(--pplf-focus-page, #111b42);
 
 // Alte Namen (Übergang) → Tokens
 $oebb-red: $primary;
@@ -105,7 +108,7 @@ $oebb-font: $font;
   background: $card-bg;
   color: $text;
   border-bottom: 1px solid $line;
-  box-shadow: inset 0 4px 0 $primary;
+  box-shadow: inset 0 4px 0 $primary-strong;
 }
 
 .appHeaderDark {
@@ -197,14 +200,25 @@ $oebb-font: $font;
   min-width: 0;
   flex: 1 1 auto;
 
+  // Schmal: Logo über dem Titel statt daneben
   @container pplf (max-width: 640px) {
-    gap: 12px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
   }
 }
 
 .headerLogo {
   display: inline-flex;
   flex: 0 0 auto;
+
+  @container pplf (max-width: 640px) {
+    svg,
+    img {
+      height: 24px !important;
+      width: auto !important;
+    }
+  }
 }
 
 .headerDivider {
@@ -213,6 +227,10 @@ $oebb-font: $font;
   min-height: 34px;
   background: currentColor;
   opacity: 0.35;
+
+  @container pplf (max-width: 640px) {
+    display: none;
+  }
 }
 
 .headerText {
@@ -273,6 +291,13 @@ $oebb-font: $font;
   @container pplf (min-width: 900px) {
     flex: 0 0 auto;
     flex-wrap: nowrap;
+  }
+
+  // Schmal: Aktionen linksbündig unter dem Titel
+  @container pplf (max-width: 640px) {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-start;
   }
 }
 
@@ -382,7 +407,7 @@ $oebb-font: $font;
       text-shadow: none;
 
       &::before {
-        background-color: $primary;
+        background-color: $primary-strong;
         border-radius: $radius-lg $radius-lg 0 0;
       }
     }
@@ -418,7 +443,7 @@ $oebb-font: $font;
         background: transparent;
 
         &::before {
-          background-color: $primary;
+          background-color: $primary-strong;
           border-radius: 0;
         }
       }
@@ -450,7 +475,7 @@ $oebb-font: $font;
 }
 
 .cardActive {
-  box-shadow: inset 4px 0 0 $primary, $card-shadow;
+  box-shadow: inset 4px 0 0 $primary-strong, $card-shadow;
 }
 
 .cardHead {
@@ -554,6 +579,21 @@ $oebb-font: $font;
   background: $primary-soft;
   color: $primary-text;
   font-size: 15px;
+}
+
+.columns > :empty {
+  @container pplf (max-width: 800px) {
+    display: none;
+  }
+}
+
+// Inhalt neben einem Eingabefeld auf Höhe des Feldes (nicht der Beschriftung) ausrichten
+.alignToField {
+  padding-top: 28px;
+
+  @container pplf (max-width: 800px) {
+    padding-top: 0;
+  }
 }
 
 .columns {
@@ -881,17 +921,33 @@ $oebb-font: $font;
   color: $text;
   background: $card-bg;
   border: 1px solid $card-border;
-  border-bottom: 4px solid transparent;
   border-radius: $radius-lg;
   box-shadow: $card-shadow;
   cursor: pointer;
-  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+
+  // Markierung unten beim Überfahren/Fokus (unabhängig vom Kartenstil)
+  &::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 4px;
+    background: $primary-strong;
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 0.18s ease;
+  }
 
   &:hover,
   &:focus-visible {
     transform: translateY(-3px);
     box-shadow: $card-shadow-hover;
-    border-bottom-color: $primary;
+
+    &::after {
+      transform: scaleX(1);
+    }
 
     .tileIcon {
       background: $primary;
@@ -899,13 +955,18 @@ $oebb-font: $font;
     }
   }
 
+  // Fokusrahmen liegt außerhalb der Kachel auf der Seite
   &:focus-visible {
-    outline: 3px solid $focus;
+    outline: 3px solid $focus-page;
     outline-offset: 3px;
   }
 
   @media (prefers-reduced-motion: reduce) {
     transition: none;
+
+    &::after {
+      transition: none;
+    }
 
     &:hover,
     &:focus-visible {
@@ -1325,7 +1386,13 @@ $oebb-font: $font;
   font-weight: 600;
   line-height: 1.3;
   text-align: center;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  max-width: 100%;
+
+  // Schmal: nur Stationspunkte, der aktuelle Schritt steht als eigene Zeile darüber
+  @container pplf (max-width: 520px) {
+    display: none;
+  }
 
   @container pplf (max-width: 520px) {
     font-size: 11px;
@@ -1337,6 +1404,14 @@ $oebb-font: $font;
   font-size: 11px;
   font-weight: 400;
   color: $text-muted;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  // Schmal: Quelle/Ziel stehen ohnehin in der Route darüber
+  @container pplf (max-width: 520px) {
+    display: none;
+  }
 }
 
 .stationDone {
@@ -1383,7 +1458,7 @@ $oebb-font: $font;
 
 .stationCurrent {
   .stationDot {
-    border-color: $primary;
+    border-color: $primary-strong;
     background: $primary-soft;
     color: $primary-text;
     box-shadow: 0 0 0 4px $primary-soft;
@@ -1768,12 +1843,12 @@ $oebb-font: $font;
   width: 18px;
   height: 18px;
   margin: 0;
-  accent-color: var(--pplf-primary, #e2002a);
+  accent-color: var(--pplf-primary-strong, #e2002a);
   cursor: inherit;
 }
 
 .optionSelected {
-  border: 2px solid $primary;
+  border: 2px solid $primary-strong;
   padding: 13px 13px 13px 43px;
   background: $primary-soft;
 
@@ -1962,5 +2037,66 @@ $oebb-font: $font;
   i {
     color: $primary-text;
     font-size: 15px;
+  }
+}
+
+// Zwischenüberschrift mit Links daneben (ohne Fluent-Stack, damit nichts verrutscht)
+.subsectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  margin-bottom: 8px;
+
+  h4 {
+    margin: 0;
+  }
+}
+
+// Tabellen: letzte Spalte nicht am Rand kleben lassen
+.tableFrame {
+  :global(.ms-DetailsRow-cell:last-child),
+  :global(.ms-DetailsHeader-cell:last-child) {
+    padding-right: 16px;
+  }
+}
+
+// Seiten-Motive hinter Überschrift und Einleitung ausblenden (bessere Lesbarkeit)
+.pageArtMotif {
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, transparent 260px, rgba(0, 0, 0, 0.6) 380px, #000 520px);
+  mask-image: linear-gradient(180deg, transparent 0, transparent 260px, rgba(0, 0, 0, 0.6) 380px, #000 520px);
+}
+
+// Platzhalter für Abschnitte, die erst nach einer Auswahl Inhalt haben
+.placeholderText {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px dashed $line;
+  border-radius: $radius;
+  color: $text-muted;
+  font-size: 14px;
+
+  i {
+    font-size: 18px;
+    color: $accent-text;
+  }
+}
+
+// "Schritt 3 von 6: Prüfung" – nur in schmalen Spalten/Handy sichtbar
+.trackCurrent {
+  display: none;
+  margin: 0 0 10px 0;
+  font-size: 13px;
+  color: $text-muted;
+
+  strong {
+    color: $text;
+  }
+
+  @container pplf (max-width: 520px) {
+    display: block;
   }
 }

@@ -107,10 +107,12 @@ export const HistoryView: React.FC<IHistoryViewProps> = ({ logService, listId, r
 
   return (
     <div className={styles.card}>
-      <Stack horizontal horizontalAlign="space-between" verticalAlign="start">
+      <div className={styles.cardHead}>
         <h3 className={styles.cardTitle}>Transfer-Verlauf</h3>
-        <IconButton iconProps={{ iconName: 'Refresh' }} title="Neu laden" ariaLabel="Verlauf neu laden" onClick={() => setReload(r => r + 1)} />
-      </Stack>
+        <div className={styles.cardHeadRight}>
+          <IconButton iconProps={{ iconName: 'Refresh' }} title="Neu laden" ariaLabel="Verlauf neu laden" onClick={() => setReload(r => r + 1)} />
+        </div>
+      </div>
       <Stack tokens={{ childrenGap: 8 }}>
         <SearchBox placeholder="Verlauf durchsuchen …" value={search} onChange={(_, v) => setSearch(v || '')} />
         {loading && <Spinner label="Verlauf wird geladen …" />}

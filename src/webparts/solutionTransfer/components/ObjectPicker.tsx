@@ -73,7 +73,7 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
 
   const columns: IColumn[] = [
     {
-      key: 'name', name: 'Name', minWidth: 180, isResizable: true,
+      key: 'name', name: 'Name', minWidth: 140, isResizable: true, isMultiline: true,
       onRender: (o: ITransferObject) => (
         <Stack>
           <Text>{o.name}</Text>
@@ -81,7 +81,7 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
         </Stack>
       )
     },
-    { key: 'modified', name: 'Zuletzt geändert', minWidth: 110, maxWidth: 140, onRender: (o: ITransferObject) => formatDate(o.modifiedon) }
+    { key: 'modified', name: 'Geändert', minWidth: 118, maxWidth: 150, onRender: (o: ITransferObject) => formatDate(o.modifiedon) }
   ];
 
   const portalLink = kind === 'flow'

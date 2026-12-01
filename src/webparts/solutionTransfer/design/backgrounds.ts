@@ -10,7 +10,7 @@
  * fremdes CSS eingeschleust werden kann.
  */
 import * as React from 'react';
-import { rgba } from './color';
+import { contrast, mix, rgba } from './color';
 
 export type MotifName = 'gleise' | 'netz' | 'tempo' | 'raster' | 'verlauf';
 
@@ -180,17 +180,23 @@ export function motifStyle(name: MotifName, c: IMotifColors): React.CSSPropertie
     }
     case 'raster':
       return {
-        backgroundImage: svgUrl(`<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22"><circle cx="2" cy="2" r="1.6" fill="${l2}"/></svg>`),
+        backgroundImage: svgUrl(`<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22"><circle cx="2" cy="2" r="1.3" fill="${l1}"/></svg>`),
         backgroundSize: '22px 22px',
         backgroundRepeat: 'repeat'
       };
     case 'verlauf':
-    default:
+    default: {
+      // Deckkraft der Hauptfarbe so weit senken, dass Text in Linienfarbe (meist Weiß) am Ende noch ≥ 4,5:1 hat
+      let alpha = 0.55;
+      while (alpha > 0.05 && contrast(mix(c.base, c.accent, alpha), c.line) < 4.5) {
+        alpha -= 0.05;
+      }
       return {
-        backgroundImage: `linear-gradient(120deg, ${rgba(c.base, 0)} 0%, ${rgba(c.base, 0)} 35%, ${rgba(c.accent, 0.55)} 100%), ` +
+        backgroundImage: `linear-gradient(120deg, ${rgba(c.base, 0)} 0%, ${rgba(c.base, 0)} 35%, ${rgba(c.accent, alpha)} 100%), ` +
           `radial-gradient(circle at 85% 0%, ${rgba(c.line, 0.18)} 0, ${rgba(c.line, 0)} 45%)`,
         backgroundRepeat: 'no-repeat'
       };
+    }
   }
 }
 

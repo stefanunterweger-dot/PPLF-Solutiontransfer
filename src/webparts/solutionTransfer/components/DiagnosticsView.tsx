@@ -56,7 +56,9 @@ export const DiagnosticsView: React.FC<IDiagnosticsViewProps> = ({ environments,
 
   return (
     <div className={styles.card}>
-      <h3 className={styles.cardTitle}>Diagnose (für Admins)</h3>
+      <div className={styles.cardHead}>
+        <h3 className={styles.cardTitle}>Diagnose (für Admins)</h3>
+      </div>
       <Stack tokens={{ childrenGap: 12 }}>
         <Text block>
           Prüft, welche Microsoft-Schnittstellen in eurem Tenant aus SharePoint funktionieren – Grundlage für die nächsten

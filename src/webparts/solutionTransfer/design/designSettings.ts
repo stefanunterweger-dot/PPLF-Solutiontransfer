@@ -181,9 +181,10 @@ export function resolveDesign(input: IDesignSettings | undefined): IResolvedDesi
 
   const radius = Math.round(s.cornerRadius);
   const compact = s.density === 'kompakt';
+  // nie "none": der Schatten wird mit anderen Schatten kombiniert (z. B. Markierung des aktiven Abschnitts)
   const shadow = s.cardStyle === 'schatten'
     ? '0 1px 2px rgba(17, 27, 66, 0.06), 0 6px 20px rgba(17, 27, 66, 0.08)'
-    : 'none';
+    : '0 0 0 transparent';
   const cardBorder = s.cardStyle === 'rahmen' ? '#D6D9E0' : (s.cardStyle === 'flach' ? 'transparent' : 'rgba(17, 27, 66, 0.06)');
   const fontFamily = s.fontFamily ? `${s.fontFamily}, ${DEFAULT_FONT_FAMILY}` : DEFAULT_FONT_FAMILY;
 
@@ -193,6 +194,7 @@ export function resolveDesign(input: IDesignSettings | undefined): IResolvedDesi
     '--pplf-primary-pressed': shade(primary, 0.22),
     '--pplf-on-primary': onPrimary,
     '--pplf-primary-text': primaryText,
+    '--pplf-primary-strong': ensureContrast(primary, WHITE, 3),
     '--pplf-primary-soft': tint(primary, 0.92),
     '--pplf-primary-tint': tint(primary, 0.8),
     '--pplf-accent': accent,
@@ -211,7 +213,7 @@ export function resolveDesign(input: IDesignSettings | undefined): IResolvedDesi
     '--pplf-card-bg': WHITE,
     '--pplf-card-border': cardBorder,
     '--pplf-card-shadow': shadow,
-    '--pplf-card-shadow-hover': s.cardStyle === 'flach' ? 'none' : '0 2px 4px rgba(17, 27, 66, 0.08), 0 12px 32px rgba(17, 27, 66, 0.14)',
+    '--pplf-card-shadow-hover': s.cardStyle === 'flach' ? '0 0 0 transparent' : '0 2px 4px rgba(17, 27, 66, 0.08), 0 12px 32px rgba(17, 27, 66, 0.14)',
     '--pplf-radius': `${radius}px`,
     '--pplf-radius-sm': `${Math.min(radius, 4)}px`,
     '--pplf-radius-lg': `${radius === 0 ? 0 : radius + 4}px`,
@@ -229,7 +231,9 @@ export function resolveDesign(input: IDesignSettings | undefined): IResolvedDesi
     '--pplf-warning-soft': '#FFF4CE',
     '--pplf-error': '#A4262C',
     '--pplf-error-soft': '#FDE7E9',
-    '--pplf-focus': darkPage ? WHITE : accentText
+    // Fokusrahmen: in Karten (weiß) immer dunkel; direkt auf einer dunklen Seite weiß
+    '--pplf-focus': accentText,
+    '--pplf-focus-page': darkPage ? WHITE : accentText
   };
 
   const theme = createTheme({

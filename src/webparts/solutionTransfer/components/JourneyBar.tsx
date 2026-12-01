@@ -75,6 +75,14 @@ const EnvStop: React.FC<{ role: string; env?: IEnvironment }> = ({ role, env }) 
 export const JourneyBar: React.FC<IJourneyBarProps> = (props) => {
   const { kindLabel, kindIcon, backDisabled, onBack, source, target, objectName, stations, showStepper } = props;
 
+  let currentIndex = -1;
+  for (let i = 0; i < stations.length; i++) {
+    if (stations[i].status === 'current') {
+      currentIndex = i;
+      break;
+    }
+  }
+
   const jump = (id?: string): void => {
     if (!id) {
       return;
@@ -112,6 +120,12 @@ export const JourneyBar: React.FC<IJourneyBarProps> = (props) => {
 
       {showStepper && (
         <nav className={styles.track} aria-label="Fortschritt">
+          {currentIndex >= 0 && (
+            <p className={styles.trackCurrent} aria-hidden="true">
+              Schritt {currentIndex + 1} von {stations.length}: <strong>{stations[currentIndex].label}</strong>
+              {stations[currentIndex].note ? ` – ${stations[currentIndex].note}` : ''}
+            </p>
+          )}
           <ol className={styles.trackList}>
             {stations.map((s, i) => (
               <li key={s.key} className={`${styles.station} ${STATION_CLASS[s.status]}`}>

@@ -7,7 +7,7 @@ import styles from './SolutionTransfer.module.scss';
  * Design-Einstellungen (Haupt- und Zweitfarbe) – nach einem Entwurf der Design-Runde ("Premium hell & klar").
  */
 const SolutionArt: React.FC = () => (
-  <svg viewBox="0 0 240 128" preserveAspectRatio="xMidYMid slice" focusable="false">
+  <svg viewBox="0 0 240 128" preserveAspectRatio="xMidYMid meet" focusable="false">
   <g opacity=".9">
   <path className={styles.fAt} d="M28 44 l10 5 -10 5 -10 -5z"/><path className={styles.fAs} d="M28 54 l10 -5 v4 l-10 5z"/>
   <path className={styles.fPt} d="M206 90 l8 4 -8 4 -8 -4z"/>
@@ -29,7 +29,7 @@ const SolutionArt: React.FC = () => (
 );
 
 const FlowArt: React.FC = () => (
-  <svg viewBox="0 0 240 128" preserveAspectRatio="xMidYMid slice" focusable="false">
+  <svg viewBox="0 0 240 128" preserveAspectRatio="xMidYMid meet" focusable="false">
   <path className={styles.sAt} strokeWidth="2" d="M8 112 H232"/>
   <path className={styles.sA} strokeWidth="2" d="M86 86 C102 86 98 44 106 44"/>
   <path className={styles.sA} strokeWidth="2" strokeDasharray="4 5" d="M134 44 C150 44 142 84 154 84"/>
@@ -46,7 +46,7 @@ const FlowArt: React.FC = () => (
 );
 
 const AppArt: React.FC = () => (
-  <svg viewBox="0 0 240 128" preserveAspectRatio="xMidYMid slice" focusable="false">
+  <svg viewBox="0 0 240 128" preserveAspectRatio="xMidYMid meet" focusable="false">
   <rect className={styles.fAt} x="62" y="34" width="70" height="54" rx="8"/>
   <rect className={styles.fW} x="68" y="40" width="58" height="8" rx="3" opacity=".8"/>
   <rect className={styles.fW} x="68" y="54" width="26" height="26" rx="4" opacity=".6"/>
@@ -64,7 +64,7 @@ const AppArt: React.FC = () => (
 );
 
 const AgentArt: React.FC = () => (
-  <svg viewBox="0 0 240 128" preserveAspectRatio="xMidYMid slice" focusable="false">
+  <svg viewBox="0 0 240 128" preserveAspectRatio="xMidYMid meet" focusable="false">
   <rect className={styles.fA} x="62" y="22" width="86" height="56" rx="16"/>
   <path className={styles.fA} d="M82 74 l-8 18 l24 -18z"/>
   <circle className={styles.fW} cx="89" cy="50" r="5"/><circle className={styles.fW} cx="105" cy="50" r="5"/><circle className={styles.fW} cx="121" cy="50" r="5" opacity=".55"/>

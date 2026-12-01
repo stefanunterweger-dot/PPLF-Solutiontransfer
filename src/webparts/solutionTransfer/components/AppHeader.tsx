@@ -3,7 +3,7 @@ import { ActionButton, Icon, IconButton, TooltipHost } from '@fluentui/react';
 import { OebbLogo } from '../design/OebbLogo';
 import { backgroundStyle, isCustomImage, isSafeImageUrl } from '../design/backgrounds';
 import { useDesign } from '../design/DesignScope';
-import { greetingText } from '../design/designSettings';
+import { greetingText, OEBB_RED } from '../design/designSettings';
 import styles from './SolutionTransfer.module.scss';
 
 export interface IAppHeaderProps {
@@ -39,7 +39,8 @@ export const AppHeader: React.FC<IAppHeaderProps> = ({ title, firstName, environ
   const overlay = photo
     ? `linear-gradient(90deg, rgba(0,0,0,${Math.min(0.85, 0.45 + shade)}) 0%, rgba(0,0,0,${Math.min(0.8, 0.12 + shade)}) 70%, rgba(0,0,0,${shade}) 100%)`
     : shade > 0 ? `rgba(0,0,0,${shade})` : undefined;
-  const logoColor = light ? s.primaryColor : (design.darkHeader || photo ? '#FFFFFF' : s.primaryColor);
+  // Offizielles Logo nur in ÖBB-Rot (hell) oder Weiß (dunkel/Foto) – nie in einer frei gewählten Farbe
+  const logoColor = !light && (design.darkHeader || photo) ? '#FFFFFF' : OEBB_RED;
   const logoHeight = s.headerSize === 'gross' ? 40 : s.headerSize === 'kompakt' ? 26 : 32;
 
   const greeting = s.greeting ? greetingText(s.greeting, firstName) : '';
