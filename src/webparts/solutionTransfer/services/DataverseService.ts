@@ -1,6 +1,6 @@
 import { AadHttpClient, AadHttpClientFactory } from '@microsoft/sp-http';
 import { IAccessCheck, IConnectionReference, IEnvironmentVariable, ISolution, ISolutionContent } from '../models/types';
-import { ApiError, chunk, delay, odataString, requestJson } from './http';
+import { ApiError, chunk, delay, isApiError, odataString, requestJson } from './http';
 
 interface IODataList<T> {
   value: T[];
@@ -63,6 +63,8 @@ export interface IStageResult {
   ok: boolean;
   missing: string[];
   validationErrors: string[];
+  /** Kennung des im Ziel bereitgestellten Pakets – Import ohne erneuten Upload */
+  uploadId?: string;
 }
 
 export interface IOrganizationInfo {
@@ -105,7 +107,7 @@ const COMPONENT_TYPES: Record<number, [string, string]> = {
   90: ['Plug-in-Typen', 'Plug-in-Typ'],
   91: ['Plug-in-Assemblies', 'Plug-in-Assembly'],
   92: ['Plug-in-Schritte', 'Plug-in-Schritt'],
-  93: ['Dienstendpunkte', 'Dienstendpunkt'],
+  93: ['Plug-in-Schritt-Images', 'Plug-in-Schritt-Image'],
   95: ['Dienstendpunkte', 'Dienstendpunkt'],
   150: ['Routing-Regeln', 'Routing-Regel'],
   300: ['Canvas-Apps', 'Canvas-App'],
@@ -183,8 +185,27 @@ export class DataverseService {
     await requestJson(await this._clientPromise, 'PATCH', `${this._api}solutions(${solutionId})`, { version });
   }
 
-  public async publishAll(): Promise<void> {
-    await this._post('PublishAllXml', {});
+  /**
+   * Veröffentlicht alle Anpassungen. Bevorzugt PublishAllXmlAsync (kein Timeout des synchronen Requests in
+   * großen Environments), Rückfall auf PublishAllXml, wenn die Action unbekannt ist.
+   */
+  public async publishAll(onProgress?: ProgressCallback): Promise<void> {
+    let started: { AsyncOperationId?: string } | undefined;
+    try {
+      started = await this._post<{ AsyncOperationId?: string }>('PublishAllXmlAsync', {});
+    } catch (e) {
+      if (!DataverseService._isUnknownAction(e)) {
+        throw e;
+      }
+    }
+    if (!started || !started.AsyncOperationId) {
+      await this._post('PublishAllXml', {});
+      return;
+    }
+    const result = await this.waitForAsyncOperation(started.AsyncOperationId, onProgress || (() => undefined), 'Veröffentlichen');
+    if (!result.succeeded) {
+      throw new Error(`Veröffentlichen fehlgeschlagen: ${result.message}`);
+    }
   }
 
   // ------------------------------------------- Umgebungsvariablen / Verbindungsreferenzen
@@ -288,20 +309,38 @@ export class DataverseService {
   public async importSolutionAsync(
     customizationFile: string,
     options: { overwriteUnmanaged: boolean; publishWorkflows: boolean; holdingSolution: boolean },
-    componentParameters: unknown[]
+    componentParameters: unknown[],
+    stageSolutionUploadId?: string
   ): Promise<{ asyncOperationId: string; importJobId: string }> {
-    const body: Record<string, unknown> = {
-      OverwriteUnmanagedCustomizations: options.overwriteUnmanaged,
-      PublishWorkflows: options.publishWorkflows,
-      HoldingSolution: options.holdingSolution,
-      SkipProductUpdateDependencies: false,
-      ConvertToManaged: false,
-      CustomizationFile: customizationFile
+    const build = (useUploadId: boolean): Record<string, unknown> => {
+      const body: Record<string, unknown> = {
+        OverwriteUnmanagedCustomizations: options.overwriteUnmanaged,
+        PublishWorkflows: options.publishWorkflows,
+        HoldingSolution: options.holdingSolution,
+        SkipProductUpdateDependencies: false,
+        ConvertToManaged: false
+      };
+      if (useUploadId && stageSolutionUploadId) {
+        // Paket wurde per StageSolution bereits hochgeladen – nicht erneut senden
+        body.SolutionParameters = { StageSolutionUploadId: stageSolutionUploadId };
+      } else {
+        body.CustomizationFile = customizationFile;
+      }
+      if (componentParameters.length > 0) {
+        body.ComponentParameters = componentParameters;
+      }
+      return body;
     };
-    if (componentParameters.length > 0) {
-      body.ComponentParameters = componentParameters;
+    let result: { AsyncOperationId: string; ImportJobKey: string };
+    try {
+      result = await this._post<{ AsyncOperationId: string; ImportJobKey: string }>('ImportSolutionAsync', build(true));
+    } catch (e) {
+      // Wird die Upload-ID nicht akzeptiert, mit der Datei erneut versuchen
+      if (!stageSolutionUploadId || !isApiError(e) || e.status !== 400) {
+        throw e;
+      }
+      result = await this._post<{ AsyncOperationId: string; ImportJobKey: string }>('ImportSolutionAsync', build(false));
     }
-    const result = await this._post<{ AsyncOperationId: string; ImportJobKey: string }>('ImportSolutionAsync', body);
     return { asyncOperationId: result.AsyncOperationId, importJobId: result.ImportJobKey };
   }
 
@@ -448,7 +487,7 @@ export class DataverseService {
       userId = who.UserId;
     } catch (e) {
       const err = e as ApiError;
-      if (err.status === 401 || err.status === 403 || (err.code || '').toLowerCase() === '0x80072560') {
+      if (isApiError(err) && (err.status === 401 || err.status === 403 || (err.code || '').toLowerCase() === '0x80072560')) {
         return {
           status: 'noAccess',
           message: 'Du hast in diesem Environment keinen Zugriff (kein Dataverse-Benutzer oder keine Sicherheitsrolle).',
@@ -507,14 +546,10 @@ export class DataverseService {
 
   /** Übersicht über die Root-Komponenten einer Solution (Apps, Flows, Tabellen …). */
   public async getSolutionContent(solutionId: string): Promise<ISolutionContent> {
-    let rows: { componenttype: number; objectid: string }[];
-    try {
-      rows = await this._getAll<{ componenttype: number; objectid: string }>(
-        `solutioncomponents?$select=componenttype,objectid&$filter=${encodeURIComponent(`_solutionid_value eq ${solutionId} and _rootsolutioncomponentid_value eq null`)}`);
-    } catch {
-      rows = await this._getAll<{ componenttype: number; objectid: string }>(
-        `solutioncomponents?$select=componenttype,objectid&$filter=${encodeURIComponent(`_solutionid_value eq ${solutionId}`)}`);
-    }
+    // Nur Root-Komponenten (ohne Spalten/Formulare/Ansichten einer Tabelle).
+    // rootsolutioncomponentid ist ein Uniqueidentifier (kein Lookup) → kein _..._value
+    const rows = await this._getAll<{ componenttype: number; objectid: string }>(
+      `solutioncomponents?$select=componenttype,objectid&$filter=${encodeURIComponent(`_solutionid_value eq ${solutionId} and rootsolutioncomponentid eq null`)}`);
     const connRefType = await this._getConnectionReferenceTypeCode();
     const groups = new Map<string, { key: string; label: string; count: number; names?: string[] }>();
     const add = (key: string, label: string, name?: string): void => {
@@ -528,6 +563,7 @@ export class DataverseService {
     };
 
     const workflowIds: string[] = [];
+    const wfFlags = { br: false, bpf: false, rt: false };
     rows.forEach(r => {
       const type = Number(r.componenttype);
       if (type === 29) {
@@ -544,9 +580,13 @@ export class DataverseService {
     for (const part of chunk(workflowIds, 40)) {
       try {
         const filter = part.map(id => `workflowid eq ${id}`).join(' or ');
-        const wfs = await this._getAll<{ workflowid: string; name: string; category: number }>(
-          `workflows?$select=workflowid,name,category&$filter=${encodeURIComponent(filter)}`);
+        const wfs = await this._getAll<{ workflowid: string; name: string; category: number; mode?: number }>(
+          `workflows?$select=workflowid,name,category,mode&$filter=${encodeURIComponent(filter)}`);
         wfs.forEach(w => {
+          const c = Number(w.category);
+          wfFlags.br = wfFlags.br || c === 2;
+          wfFlags.bpf = wfFlags.bpf || c === 4;
+          wfFlags.rt = wfFlags.rt || c === 3 || (c === 0 && Number(w.mode) === 1);
           const cat = WORKFLOW_CATEGORIES[w.category] || { key: 'wf', label: 'Prozesse' };
           add(cat.key, cat.label, w.name);
         });
@@ -561,7 +601,11 @@ export class DataverseService {
       groups: list,
       total: rows.length,
       hasPlugins: rows.some(r => [90, 91, 92, 93].indexOf(Number(r.componenttype)) >= 0),
-      hasSecurityRoles: rows.some(r => Number(r.componenttype) === 20)
+      hasSecurityRoles: rows.some(r => Number(r.componenttype) === 20),
+      hasTables: rows.some(r => [1, 2].indexOf(Number(r.componenttype)) >= 0),
+      hasBusinessRules: wfFlags.br,
+      hasBusinessProcessFlows: wfFlags.bpf,
+      hasRealtimeProcesses: wfFlags.rt
     };
   }
 
@@ -652,6 +696,7 @@ export class DataverseService {
     interface IMissing { [key: string]: unknown }
     const res = await this._post<{ StageSolutionResults?: {
       StageSolutionStatus?: number | string;
+      StageSolutionUploadId?: string;
       MissingDependencies?: IMissing[];
       SolutionValidationResults?: { SolutionValidationResultType?: number | string; Message?: string; ErrorCode?: number }[];
     } }>('StageSolution', { CustomizationFile: customizationFile });
@@ -674,12 +719,12 @@ export class DataverseService {
     const validationErrors = (r.SolutionValidationResults || [])
       .filter(v => String(v.SolutionValidationResultType).toLowerCase() === 'error' || v.SolutionValidationResultType === 2)
       .map(v => v.Message || `Fehler ${v.ErrorCode || ''}`);
-    return { ok: missing.length === 0 && validationErrors.length === 0, missing, validationErrors };
+    return { ok: missing.length === 0 && validationErrors.length === 0, missing, validationErrors, uploadId: r.StageSolutionUploadId };
   }
 
   /** Veröffentlicht alle Anpassungen (z. B. nach einem nicht verwalteten Import im Ziel). */
-  public async publishAllCustomizations(): Promise<void> {
-    await this._post('PublishAllXml', {});
+  public publishAllCustomizations(onProgress?: ProgressCallback): Promise<void> {
+    return this.publishAll(onProgress);
   }
 
   /** Lesbarer Name eines Komponententyps (solutioncomponent.componenttype). */
@@ -735,7 +780,7 @@ export class DataverseService {
   private static _isUnknownAction(e: unknown): boolean {
     const err = e as ApiError;
     const msg = (err && err.message ? err.message : '').toLowerCase();
-    return err instanceof ApiError &&
+    return isApiError(err) &&
       (err.status === 404 || msg.indexOf('resource not found for the segment') >= 0 || msg.indexOf('not found for the segment') >= 0);
   }
 

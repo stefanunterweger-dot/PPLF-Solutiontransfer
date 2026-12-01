@@ -131,6 +131,12 @@ export interface ISolutionContent {
   total: number;
   hasPlugins: boolean;
   hasSecurityRoles: boolean;
+  /** Tabellen/Spalten (componenttype 1/2) enthalten */
+  hasTables: boolean;
+  /** Prozesse, die beim Import mit PublishWorkflows aktiviert werden und ein Aktivierungsrecht brauchen */
+  hasBusinessRules: boolean;
+  hasBusinessProcessFlows: boolean;
+  hasRealtimeProcesses: boolean;
 }
 
 /** Fehlende Abhängigkeit einer Solution (aus RetrieveMissingDependencies). */
@@ -147,11 +153,13 @@ export interface IDependencyReport {
     uniqueName: string;
     friendlyName: string;
     version: string;
-    /** true = im Ziel vorhanden (Version ausreichend), false = fehlt/zu alt, undefined = Ziel nicht geprüft */
+    /** true = im Ziel installiert, false = im Ziel nicht installiert, undefined = Ziel nicht geprüft */
     presentInTarget?: boolean;
+    /** true = im Ziel installiert, aber älter als in der Quelle (kein sicherer Fehler – das Ziel prüft beim Transfer genau) */
+    olderInTarget?: boolean;
     targetVersion?: string;
     components: string[];
   }[];
-  /** Anzahl ausgeblendeter Plattform-Abhängigkeiten (System/Basic) */
+  /** Anzahl ausgeblendeter Plattform-Abhängigkeiten (System/Basic, im Ziel immer vorhanden) */
   ignored: number;
 }

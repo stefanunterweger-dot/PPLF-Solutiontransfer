@@ -21,8 +21,9 @@ export const RightsHelpPanel: React.FC<IRightsHelpPanelProps> = ({ isOpen, helpU
     <Stack tokens={{ childrenGap: 16 }} styles={{ root: { paddingTop: 8 } }}>
       <Text block>
         Das Webpart arbeitet immer mit <strong>deinem</strong> Konto. Es kann nur, was du selbst in den
-        Environments darfst. Ob deine Rechte reichen, prüft das Webpart automatisch, sobald du Quelle und Ziel
-        auswählst (Abschnitt „Prüfung → Deine Rechte“).
+        Environments darfst. Die wichtigsten Rechte prüft das Webpart vorab, sobald du Quelle und Ziel auswählst
+        (Abschnitt „Prüfung → Deine Rechte“). Die Prüfung ist keine Garantie: Rechte für einzelne Bausteine
+        (z. B. Key Vault, Verbindungen) zeigen sich ggf. erst beim Import.
       </Text>
 
       <div>
@@ -50,8 +51,8 @@ export const RightsHelpPanel: React.FC<IRightsHelpPanelProps> = ({ isOpen, helpU
         <h4 className={styles.sectionLabel}>Damit ein Environment in der Auswahl erscheint</h4>
         <ul className={styles.helpList}>
           <li>
-            Zusätzlich die Rolle <strong>Environment Maker</strong> (oder System Administrator). Ein reiner
-            System Customizer wird von Microsoft nicht in der Environment-Liste geliefert.
+            Zusätzlich die Rolle <strong>Environment Maker</strong> (oder System Administrator) – dann erscheint das
+            Environment sicher in der Liste. Bist du nur System Customizer, fehlt es dort unter Umständen.
           </li>
           <li>
             Fehlt ein Environment, nutze <strong>„Environment fehlt?“</strong> unter der Auswahl und gib die

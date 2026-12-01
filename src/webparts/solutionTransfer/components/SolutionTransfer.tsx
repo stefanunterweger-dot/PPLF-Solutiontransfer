@@ -113,6 +113,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const [rightsHelpOpen, setRightsHelpOpen] = React.useState(false);
   const [addEnvFor, setAddEnvFor] = React.useState<'source' | 'target'>();
   const [scopeDetails, setScopeDetails] = React.useState(false);
+  const [accessReload, setAccessReload] = React.useState(0);
   const idBase = React.useId();
   const tabIdOf = (key: string): string => `${idBase}-tab-${key}`;
   const panelId = `${idBase}-panel`;
@@ -132,9 +133,20 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
 
   React.useEffect(() => loadEnvironments(false), [loadEnvironments]);
 
-  // Solutions der Quelle
+  // Rechte erneut prüfen (z. B. nachdem der Admin eine Rolle vergeben hat): Cache leeren, Prüfung neu auslösen
+  const recheckAccess = (): void => {
+    [source, target].forEach(e => { if (e) { DataverseService.get(aadHttpClientFactory, e.instanceUrl).clearAccessCache(); } });
+    setAccessReload(x => x + 1);
+  };
+
+  // Solutions der Quelle – bei „Solutions neu laden“ (gleiche Quelle) bleibt die Auswahl erhalten
+  const solSourceRef = React.useRef<string | undefined>();
   React.useEffect(() => {
-    setSolution(undefined);
+    const sameSource = !!source && solSourceRef.current === source.id;
+    solSourceRef.current = source?.id;
+    if (!sameSource) {
+      setSolution(undefined);
+    }
     setSolutions([]);
     setSolError(undefined);
     if (!source) {
@@ -143,7 +155,12 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     let cancelled = false;
     setSolLoading(true);
     DataverseService.get(aadHttpClientFactory, source.instanceUrl).getSolutions(true)
-      .then(r => { if (!cancelled) { setSolutions(r); } })
+      .then(r => {
+        if (!cancelled) {
+          setSolutions(r);
+          setSolution(prev => prev ? r.filter(x => x.solutionid === prev.solutionid)[0] : prev);
+        }
+      })
       .catch(e => { if (!cancelled) { setSolError(errorMessage(e)); } })
       .then(() => { if (!cancelled) { setSolLoading(false); } }, () => undefined);
     return () => { cancelled = true; };
@@ -154,16 +171,31 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     setOptions(o => ({ ...o, newVersion: solution ? incrementVersion(solution.version) : '' }));
   }, [solution?.solutionid]);
 
-  // Analyse: Ziel-Solution, Umgebungsvariablen, Verbindungsreferenzen, Verbindungen
+  // Analyse: Ziel-Solution, Umgebungsvariablen, Verbindungsreferenzen, Verbindungen.
+  // Bei erneuter Analyse derselben Kombination (nach Transfer / „neu laden“) bleiben Eingaben erhalten.
+  const analysisGenRef = React.useRef(0);
+  const analysisKeyRef = React.useRef('');
+  const envVarValuesRef = React.useRef<Record<string, string>>({});
+  envVarValuesRef.current = envVarValues;
+  const connectionSelectionRef = React.useRef<Record<string, string>>({});
+  connectionSelectionRef.current = connectionSelection;
   React.useEffect(() => {
+    analysisGenRef.current++;
+    const key = `${source?.id}|${target?.id}|${solution?.solutionid}`;
+    const sameKey = analysisKeyRef.current === key;
+    analysisKeyRef.current = key;
+    const keepValues = sameKey ? envVarValuesRef.current : {};
+    const keepSelection = sameKey ? connectionSelectionRef.current : {};
     setTargetSolution(undefined);
     setEnvVars([]);
     setConnRefs([]);
     setConnections([]);
     setConnectionsError(undefined);
     setAnalysisError(undefined);
-    setEnvVarValues({});
-    setConnectionSelection({});
+    if (!sameKey) {
+      setEnvVarValues({});
+      setConnectionSelection({});
+    }
     setWaitingForConnection(false);
     if (!source || !solution) {
       return;
@@ -205,14 +237,18 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       // Vorbelegung: bestehender Zielwert, sonst aktueller Quellwert
       const values: Record<string, string> = {};
       mergedVars.forEach(v => {
-        values[v.schemaname.toLowerCase()] = v.targetValue ?? v.sourceValue ?? '';
+        const k = v.schemaname.toLowerCase();
+        values[k] = keepValues[k] !== undefined ? keepValues[k] : (v.targetValue ?? v.sourceValue ?? '');
       });
       // Vorbelegung Verbindungen: bestehende Zuordnung, sonst eindeutige Verbindung
       const selection: Record<string, string> = {};
       mergedRefs.forEach(r => {
         const apiName = PowerPlatformService.apiNameFromConnectorId(r.connectorId).toLowerCase();
         const matching = conns.filter(c => c.apiName.toLowerCase() === apiName && PowerPlatformService.isUsable(c));
-        if (r.targetConnectionId && matching.some(c => c.id === r.targetConnectionId)) {
+        const kept = keepSelection[r.logicalName.toLowerCase()];
+        if (kept && matching.some(c => c.id === kept)) {
+          selection[r.logicalName.toLowerCase()] = kept;
+        } else if (r.targetConnectionId && matching.some(c => c.id === r.targetConnectionId)) {
           selection[r.logicalName.toLowerCase()] = r.targetConnectionId;
         } else if (!r.targetConnectionId && matching.length === 1) {
           selection[r.logicalName.toLowerCase()] = matching[0].id;
@@ -242,12 +278,13 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       return;
     }
     const envId = target.id;
+    const gen = analysisGenRef.current;
     setConnRefreshing(true);
     try {
       powerPlatform.invalidateConnections(envId);
       const conns = await powerPlatform.getConnections(envId);
-      if (target?.id !== envId) {
-        return;
+      if (analysisGenRef.current !== gen) {
+        return; // Ziel/Quelle/Solution wurde inzwischen gewechselt oder neu analysiert
       }
       const previousIds = new Set(connectionsRef.current.map(c => c.id));
       setConnections(conns);
@@ -272,7 +309,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         return added ? next : prev;
       });
     } catch (e) {
-      setConnectionsError(errorMessage(e));
+      if (analysisGenRef.current === gen) {
+        setConnectionsError(errorMessage(e));
+      }
     } finally {
       setConnRefreshing(false);
     }
@@ -321,7 +360,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       .catch(e => { if (!cancelled) { setSourceAccess({ status: 'error', message: errorMessage(e), privileges: {} }); } })
       .then(() => { if (!cancelled) { setSourceAccessLoading(false); } }, () => undefined);
     return () => { cancelled = true; };
-  }, [source?.id]);
+  }, [source?.id, accessReload]);
 
   // Rechte im Ziel-Environment
   React.useEffect(() => {
@@ -336,7 +375,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       .catch(e => { if (!cancelled) { setTargetAccess({ status: 'error', message: errorMessage(e), privileges: {} }); } })
       .then(() => { if (!cancelled) { setTargetAccessLoading(false); } }, () => undefined);
     return () => { cancelled = true; };
-  }, [target?.id]);
+  }, [target?.id, accessReload]);
 
   // Inhalt der Solution
   React.useEffect(() => {
@@ -390,13 +429,20 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     upgrade: options.upgrade,
     backup: options.backupTarget && !!targetSolution && !targetSolution.ismanaged,
     hasPlugins: !!content?.hasPlugins,
-    hasSecurityRoles: !!content?.hasSecurityRoles
+    hasSecurityRoles: !!content?.hasSecurityRoles,
+    hasTables: !!content?.hasTables,
+    activateBusinessRules: options.publishWorkflows && !!content?.hasBusinessRules,
+    activateBusinessProcessFlows: options.publishWorkflows && !!content?.hasBusinessProcessFlows,
+    activateRealtimeProcesses: options.publishWorkflows && !!content?.hasRealtimeProcesses
   });
   const sourceMissing = missingRequired(sourceAccess, srcReqs);
   const targetMissing = missingRequired(targetAccess, tgtReqs);
   const sourceBlocked = sourceAccess?.status === 'noAccess' || sourceMissing.length > 0;
   const targetBlocked = targetAccess?.status === 'noAccess' || targetMissing.length > 0;
-  const isProd = target?.sku === 'Production';
+  // Fail-closed: Ziel mit unbekanntem Typ (per URL hinzugefügt) wird wie Produktion behandelt
+  const targetSkuUnknown = !!target && (target.sku === 'Unbekannt' || !target.sku);
+  const isProd = !!target && (target.sku === 'Production' || targetSkuUnknown);
+  const prodSuffix = targetSkuUnknown ? ' (Typ des Ziel-Environments unbekannt – wird wie Produktion behandelt)' : '';
 
   const issues: IIssue[] = React.useMemo(() => {
     const list: IIssue[] = [];
@@ -404,10 +450,10 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       return list;
     }
     if (isProd && !props.allowProductionTarget) {
-      list.push({ level: 'error', text: 'Import in Produktions-Environments ist in den Webpart-Einstellungen deaktiviert.' });
+      list.push({ level: 'error', text: `Import in Produktions-Environments ist in den Webpart-Einstellungen deaktiviert${prodSuffix}.` });
     }
     if (isProd && !options.managed && !props.allowUnmanagedToProduction) {
-      list.push({ level: 'error', text: 'Nicht verwaltete Solutions dürfen nicht in Produktion importiert werden. Bitte "Verwaltet" wählen.' });
+      list.push({ level: 'error', text: `Nicht verwaltete Solutions dürfen nicht in Produktion importiert werden${prodSuffix}. Bitte "Verwaltet" wählen.` });
     }
     if (bumpVersion && !isValidVersion(options.newVersion)) {
       list.push({ level: 'error', text: `"${options.newVersion}" ist keine gültige Versionsnummer (z. B. 1.0.0.1).` });
@@ -446,6 +492,10 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     if (missingSolutions.length > 0) {
       list.push({ level: 'warning', text: `Im Ziel fehlen benötigte Solutions: ${missingSolutions.map(x => x.friendlyName).join(', ')}. Der Import wird voraussichtlich scheitern.` });
     }
+    const olderSolutions = depReport ? depReport.requiredSolutions.filter(x => x.olderInTarget) : [];
+    if (olderSolutions.length > 0) {
+      list.push({ level: 'info', text: `Im Ziel sind benötigte Solutions in älterer Version installiert (${olderSolutions.map(x => x.friendlyName).join(', ')}). Das Ziel prüft beim Transfer, ob das reicht.` });
+    }
     const missingVars = envVars.filter(v => !(envVarValues[v.schemaname.toLowerCase()] || v.targetValue || v.defaultValue));
     if (missingVars.length > 0) {
       list.push({ level: 'warning', text: `${missingVars.length} Umgebungsvariable(n) ohne Wert im Ziel: ${missingVars.map(v => v.displayname).join(', ')}` });
@@ -459,8 +509,12 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content]);
 
   const hasErrors = issues.some(i => i.level === 'error');
-  const canTransfer = !!source && !!target && !!solution && !analyzing && !running && !hasErrors && targetSolution !== undefined && !analysisError;
-  const canExport = !!source && !!solution && !running && !sourceBlocked && !(bumpVersion && !isValidVersion(options.newVersion));
+  // Erst starten, wenn alle Prüfungen fertig sind (Rechte, Inhalt → Plug-ins/Rollen, Abhängigkeiten)
+  const checksPending = sourceAccessLoading || targetAccessLoading || contentLoading || depLoading;
+  const canTransfer = !!source && !!target && !!solution && !analyzing && !checksPending && !running && !hasErrors &&
+    targetSolution !== undefined && !analysisError;
+  const canExport = !!source && !!solution && !sourceAccessLoading && !running && !sourceBlocked &&
+    !(bumpVersion && !isValidVersion(options.newVersion));
 
   // ------------------------------------------------------------ Ausführen
 
@@ -473,7 +527,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   };
 
   const start = async (exportOnly: boolean): Promise<void> => {
-    if (!source || !solution) {
+    if (!source || !solution || (exportOnly ? !canExport : !canTransfer)) {
       return;
     }
     setConfirmOpen(undefined);
@@ -529,6 +583,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       setHistoryToken(t => t + 1);
       if (!exportOnly) {
         setAnalysisReload(x => x + 1);
+        recheckAccess();
       }
     }
   };
@@ -609,7 +664,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       error={solError}
                       selectedId={solution?.solutionid}
                       onSelect={s => { if (!running) { setSolution(s); } }}
-                      onRefresh={() => { setSolReload(x => x + 1); setAnalysisReload(x => x + 1); }}
+                      onRefresh={() => { setSolReload(x => x + 1); setAnalysisReload(x => x + 1); recheckAccess(); }}
                     />
                   </div>
                 )}
@@ -629,7 +684,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     {target && solution && analyzing && <Spinner label="Ziel wird geprüft …" labelPosition="right" />}
                     {target && isProd && (
                       <MessageBar messageBarType={MessageBarType.severeWarning}>
-                        Ziel ist ein <strong>Produktions</strong>-Environment.
+                        {targetSkuUnknown
+                          ? <>Typ des Ziel-Environments ist unbekannt – es wird wie ein <strong>Produktions</strong>-Environment behandelt.</>
+                          : <>Ziel ist ein <strong>Produktions</strong>-Environment.</>}
                       </MessageBar>
                     )}
                   </Stack>
@@ -663,13 +720,16 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                   <Stack tokens={{ childrenGap: 16 }}>
                     <MessageBar messageBarType={MessageBarType.info} isMultiline>
                       <strong>Übertragen wird nur, was in der Solution enthalten ist – als Kopie.</strong> In der Quelle bleibt alles
-                      unverändert. Nicht übertragen werden u. a. Daten (Datensätze), SharePoint-Listen, Verbindungen (nur die
+                      unverändert (außer der Versionsnummer, wenn du sie erhöhst). Nicht übertragen werden u. a. Daten (Datensätze), SharePoint-Listen, Verbindungen (nur die
                       Verweise darauf), Freigaben von Apps und Flows sowie alles, was nicht in der Solution liegt.{' '}
-                      <Link onClick={() => setScopeDetails(v => !v)} underline>{scopeDetails ? 'Weniger' : 'Mehr dazu'}</Link>
+                      <Link onClick={() => setScopeDetails(v => !v)} underline
+                        aria-expanded={scopeDetails} aria-controls={scopeDetails ? `${idBase}-scope` : undefined}>
+                        {scopeDetails ? 'Weniger' : 'Mehr dazu'}
+                      </Link>
                       {scopeDetails && (
-                        <ul className={styles.helpList}>
+                        <ul id={`${idBase}-scope`} className={styles.helpList}>
                           <li><strong>Kopieren statt Verschieben:</strong> Willst du verschieben, lösche die Teile in der Quelle erst, wenn im Ziel alles getestet ist – einzeln, denn das Löschen einer nicht verwalteten Solution entfernt nur den „Container“, Apps und Flows bleiben bestehen.</li>
-                          <li><strong>Nicht verwaltet importieren</strong> überschreibt vorhandene Anpassungen im Ziel unwiderruflich.</li>
+                          <li><strong>Nicht verwaltet importieren</strong> überschreibt vorhandene Anpassungen im Ziel unwiderruflich. Danach werden im Ziel <strong>alle</strong> Anpassungen veröffentlicht – auch noch unveröffentlichte Änderungen anderer Personen.</li>
                           <li><strong>Im Ziel gehören dir</strong> danach alle importierten Teile. Apps und Flows dort neu freigeben und prüfen, ob die Flows eingeschaltet sind.</li>
                           <li><strong>Umgebungsvariablen:</strong> Aktuelle Werte reisen mit, wenn sie in der Solution sind – Werte für das Ziel legst du unten fest.</li>
                           <li><strong>Nicht enthalten:</strong> Flow-Verläufe, ältere App-Versionen, Flows unter „Meine Flows“, Power-BI-Berichte, Dataflow-Daten, Custom Connectors außerhalb der Solution.</li>
@@ -688,10 +748,11 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     </div>
 
                     <div className={styles.subsection}>
-                      <h4 className={styles.subsectionTitle}>
-                        Deine Rechte
-                        <Link onClick={() => setRightsHelpOpen(true)} underline styles={{ root: { fontWeight: 400, fontSize: 13 } }}>Welche Rechte brauche ich?</Link>
-                      </h4>
+                      <Stack horizontal wrap verticalAlign="baseline" tokens={{ childrenGap: 12 }}>
+                        <h4 className={styles.subsectionTitle}>Deine Rechte</h4>
+                        <Link onClick={() => setRightsHelpOpen(true)} underline>Welche Rechte brauche ich?</Link>
+                        <Link onClick={recheckAccess} disabled={running || sourceAccessLoading || targetAccessLoading} underline>Rechte erneut prüfen</Link>
+                      </Stack>
                       <div className={styles.columns}>
                         <AccessCheckView
                           title="Quelle"
@@ -701,6 +762,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                           requirements={srcReqs}
                           helpUrl={props.helpUrl}
                           onShowHelp={() => setRightsHelpOpen(true)}
+                          onRecheck={running ? undefined : recheckAccess}
                         />
                         <AccessCheckView
                           title="Ziel"
@@ -710,6 +772,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                           requirements={tgtReqs}
                           helpUrl={props.helpUrl}
                           onShowHelp={() => setRightsHelpOpen(true)}
+                          onRecheck={running ? undefined : recheckAccess}
                         />
                       </div>
                     </div>
@@ -892,12 +955,20 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
               <>
                 <Text><strong>Ziel:</strong> {target.displayName} ({skuLabel(target.sku)})</Text>
                 <Text><strong>Typ:</strong> {options.managed ? 'verwaltet' : 'nicht verwaltet'}{options.upgrade ? ', Upgrade' : ''}</Text>
-                {issues.filter(i => i.level === 'warning').map((i, idx) => (
-                  <MessageBar key={idx} messageBarType={MessageBarType.warning} isMultiline>{i.text}</MessageBar>
+                {!options.managed && (
+                  <Text variant="small" className={styles.muted}>
+                    Nach dem Import werden im Ziel alle offenen Anpassungen veröffentlicht – auch die anderer Personen.
+                  </Text>
+                )}
+                {checksPending && <Text variant="small" className={styles.muted}>Prüfungen laufen noch …</Text>}
+                {issues.filter(i => i.level !== 'info').map((i, idx) => (
+                  <MessageBar key={idx} messageBarType={i.level === 'error' ? MessageBarType.error : MessageBarType.warning} isMultiline>{i.text}</MessageBar>
                 ))}
                 {isProd && (
                   <Checkbox
-                    label={`Ich bestätige den Import in das Produktions-Environment "${target.displayName}".`}
+                    label={targetSkuUnknown
+                      ? `Ich bestätige den Import in "${target.displayName}" (Typ unbekannt – möglicherweise Produktion).`
+                      : `Ich bestätige den Import in das Produktions-Environment "${target.displayName}".`}
                     checked={prodConfirmed}
                     onChange={(_, c) => setProdConfirmed(!!c)}
                   />
@@ -912,7 +983,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         <DialogFooter>
           <PrimaryButton
             text={confirmOpen === 'export' ? 'Exportieren' : 'Starten'}
-            disabled={confirmOpen === 'transfer' && isProd && !prodConfirmed}
+            disabled={confirmOpen === 'export' ? !canExport : (!canTransfer || (isProd && !prodConfirmed))}
             onClick={() => { start(confirmOpen === 'export').catch(() => undefined); }}
           />
           <DefaultButton text="Abbrechen" onClick={() => { setConfirmOpen(undefined); setProdConfirmed(false); }} />

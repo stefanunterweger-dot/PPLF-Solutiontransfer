@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { IComboBox, IComboBoxOption, SelectableOptionMenuItemType, VirtualizedComboBox, Stack, Text } from '@fluentui/react';
+import { IComboBox, IComboBoxOption, VirtualizedComboBox, Stack, Text } from '@fluentui/react';
 import { IEnvironment } from '../models/types';
 import styles from './SolutionTransfer.module.scss';
 
@@ -34,24 +34,20 @@ export const EnvironmentPicker: React.FC<IEnvironmentPickerProps> = (props) => {
   const [filter, setFilter] = React.useState<string>('');
   const comboRef = React.useRef<IComboBox>(null);
 
-  // Wichtig: Die Optionsliste behält IMMER dieselbe Länge und Reihenfolge – nicht passende Einträge werden nur
-  // versteckt (hidden). Ein Verkürzen der Liste während der Eingabe lässt die Fluent-ComboBox abstürzen
-  // (veralteter Index in componentDidUpdate).
+  // Gefilterte Liste + allowFreeInput: Fluent berechnet den Pending-Index bei geänderten Optionen über
+  // _processInputChangeWithFreeform neu (kein veralteter Index in componentDidUpdate). „hidden“-Optionen gehen nicht:
+  // Fluent memoisiert Optionen ohne hidden, und _getNextSelectableIndex läuft bei versteckten Rand-Optionen endlos.
   const baseList = React.useMemo(() => environments.filter(e => e.id !== excludeId), [environments, excludeId]);
   const options: IComboBoxOption[] = React.useMemo(() => {
     const f = filter.trim().toLowerCase();
-    const matches = (e: IEnvironment): boolean => !f ||
-      e.displayName.toLowerCase().indexOf(f) >= 0 ||
-      e.sku.toLowerCase().indexOf(f) >= 0 ||
-      skuLabel(e.sku).toLowerCase().indexOf(f) >= 0 ||
-      e.instanceUrl.toLowerCase().indexOf(f) >= 0 ||
-      e.region.toLowerCase().indexOf(f) >= 0;
-    const list: IComboBoxOption[] = baseList.map(e => ({ key: e.id, text: e.displayName, data: e, hidden: !matches(e) }));
-    const anyVisible = list.some(o => !o.hidden);
-    return [
-      { key: '__none__', text: 'Keine Treffer – „Environment fehlt?“ nutzen', itemType: SelectableOptionMenuItemType.Header, hidden: anyVisible },
-      ...list
-    ];
+    return baseList
+      .filter(e => !f ||
+        e.displayName.toLowerCase().indexOf(f) >= 0 ||
+        e.sku.toLowerCase().indexOf(f) >= 0 ||
+        skuLabel(e.sku).toLowerCase().indexOf(f) >= 0 ||
+        e.instanceUrl.toLowerCase().indexOf(f) >= 0 ||
+        e.region.toLowerCase().indexOf(f) >= 0)
+      .map(e => ({ key: e.id, text: e.displayName, data: e }));
   }, [baseList, filter]);
 
   const selected = environments.find(e => e.id === selectedId);
@@ -65,8 +61,11 @@ export const EnvironmentPicker: React.FC<IEnvironmentPickerProps> = (props) => {
         options={options}
         selectedKey={selectedId || null}
         disabled={disabled}
-        allowFreeform={false}
+        allowFreeInput
         autoComplete="off"
+        onRenderLowerContent={() => options.length === 0
+          ? <Text variant="small" className={styles.muted} styles={{ root: { display: 'block', padding: '8px 12px' } }}>Keine Treffer – „Environment fehlt?“ nutzen</Text>
+          : null}
         useComboBoxAsMenuWidth
         openOnKeyboardFocus
         text={filter || (selected ? selected.displayName : '')}
@@ -76,8 +75,10 @@ export const EnvironmentPicker: React.FC<IEnvironmentPickerProps> = (props) => {
         }}
         onChange={(_, option) => {
           setFilter('');
-          const env = option ? (option.data as IEnvironment) : undefined;
-          onChange(env);
+          // Freitext ohne Treffer (Enter) ändert die Auswahl nicht
+          if (option && option.data) {
+            onChange(option.data as IEnvironment);
+          }
         }}
         onMenuDismissed={() => setFilter('')}
         onRenderOption={option => {

@@ -68,7 +68,7 @@ export class DataverseService {
   public async getSolutionContent(): Promise<ISolutionContent> {
     await wait(700);
     return {
-      total: 15, hasPlugins: false, hasSecurityRoles: false,
+      total: 15, hasPlugins: false, hasSecurityRoles: false, hasTables: true, hasBusinessRules: true, hasBusinessProcessFlows: false, hasRealtimeProcesses: false,
       groups: [
         { key: 'env', label: 'Umgebungsvariablen', count: 4 },
         { key: 'flow', label: 'Cloud-Flows', count: 3, names: ['Urlaub – Antrag genehmigen', 'Urlaub – Erinnerung', 'Urlaub – Kalender eintragen'] },

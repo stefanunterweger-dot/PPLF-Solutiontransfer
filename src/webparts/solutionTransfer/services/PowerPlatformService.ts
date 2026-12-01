@@ -106,8 +106,20 @@ export class PowerPlatformService {
       this._getAll<IBapEnvironment>(client, `${BAP}/environments?api-version=2021-04-01`)
         .then(v => ({ ok: true as const, v }), (e: unknown) => ({ ok: false as const, e }))
     ]);
+    // 401/403 = Sicht nicht verfügbar → leer. Andere Fehler (429, 5xx, Netzwerk) nicht verschlucken:
+    // sonst fehlen Environments ohne Meldung, und die unvollständige Liste landet 30 Minuten im Cache.
+    const isAuthError = (e: unknown): boolean => {
+      const status = (e as { status?: number } | undefined)?.status;
+      return status === 401 || status === 403;
+    };
     if (!adminRes.ok && !userRes.ok) {
+      throw isAuthError(adminRes.e) ? userRes.e : adminRes.e;
+    }
+    if (!adminRes.ok && !isAuthError(adminRes.e)) {
       throw adminRes.e;
+    }
+    if (!userRes.ok && !isAuthError(userRes.e)) {
+      throw userRes.e;
     }
     const admin = adminRes.ok ? adminRes.v : [];
     const user = userRes.ok ? userRes.v : [];

@@ -14,6 +14,8 @@ export interface IAccessCheckViewProps {
   requirements: IRequirement[];
   helpUrl?: string;
   onShowHelp: () => void;
+  /** Rechte neu prüfen (z. B. nach Rollenvergabe durch den Admin) */
+  onRecheck?: () => void;
 }
 
 function stateOf(check: IAccessCheck | undefined, req: IRequirement): 'ok' | 'missing' | 'unknown' {
@@ -26,7 +28,7 @@ function stateOf(check: IAccessCheck | undefined, req: IRequirement): 'ok' | 'mi
 
 /** Ampel der eigenen Rechte in einem Environment (nur für den gewählten Ablauf relevante Rechte). */
 export const AccessCheckView: React.FC<IAccessCheckViewProps> = (props) => {
-  const { title, environmentName, loading, check, requirements, helpUrl, onShowHelp } = props;
+  const { title, environmentName, loading, check, requirements, helpUrl, onShowHelp, onRecheck } = props;
   const relevant = requirements.filter(r => r.required);
   const missing = relevant.filter(r => stateOf(check, r) === 'missing');
 
@@ -39,6 +41,7 @@ export const AccessCheckView: React.FC<IAccessCheckViewProps> = (props) => {
         <MessageBar messageBarType={MessageBarType.error} isMultiline>
           {check.message} Bitte beim Environment-Admin die Rolle <strong>System Customizer</strong> anfragen.
           {helpUrl && <> <Link href={helpUrl} target="_blank" rel="noreferrer" underline>Zugriff anfragen</Link></>}
+          {onRecheck && <> · <Link onClick={onRecheck} underline>Rechte erneut prüfen</Link></>}
         </MessageBar>
       )}
       {environmentName && !loading && check?.status === 'error' && (
@@ -81,6 +84,8 @@ export const AccessCheckView: React.FC<IAccessCheckViewProps> = (props) => {
               <strong>{missing.some(m => m.role === 'System Administrator') ? 'System Administrator' : 'System Customizer'}</strong>{' '}
               anfragen. <Link onClick={onShowHelp} underline>Welche Rechte brauche ich?</Link>
               {helpUrl && <> · <Link href={helpUrl} target="_blank" rel="noreferrer" underline>Zugriff anfragen</Link></>}
+              {onRecheck && <> · <Link onClick={onRecheck} underline>Rechte erneut prüfen</Link></>}
+              <br />Nach der Rollenvergabe hier erneut prüfen (Rollen über Entra-Gruppen wirken teils erst nach einigen Minuten).
             </MessageBar>
           )}
         </>
@@ -100,6 +105,7 @@ export interface IContentSummaryProps {
 /** Was steckt in der Solution? (Root-Komponenten nach Typ, Cloud-Flows mit Namen) */
 export const ContentSummary: React.FC<IContentSummaryProps> = ({ loading, error, content }) => {
   const [showNames, setShowNames] = React.useState(false);
+  const namesId = React.useId();
   if (loading) {
     return <Spinner label="Inhalt wird gelesen …" labelPosition="right" />;
   }
@@ -125,16 +131,20 @@ export const ContentSummary: React.FC<IContentSummaryProps> = ({ loading, error,
         ))}
       </div>
       {named.length > 0 && (
-        <Link onClick={() => setShowNames(v => !v)} underline>
+        <Link onClick={() => setShowNames(v => !v)} underline aria-expanded={showNames} aria-controls={showNames ? namesId : undefined}>
           {showNames ? 'Namen ausblenden' : 'Flows und Prozesse anzeigen'}
         </Link>
       )}
-      {showNames && named.map(g => (
-        <div key={g.key}>
-          <Text variant="small" block><strong>{g.label}:</strong></Text>
-          <Text variant="small" className={styles.muted} block>{(g.names || []).join(' · ')}</Text>
+      {showNames && (
+        <div id={namesId}>
+          {named.map(g => (
+            <div key={g.key}>
+              <Text variant="small" block><strong>{g.label}:</strong></Text>
+              <Text variant="small" className={styles.muted} block>{(g.names || []).join(' · ')}</Text>
+            </div>
+          ))}
         </div>
-      ))}
+      )}
       <Text variant="small" className={styles.muted} block>
         Fehlt hier etwas (z. B. eine App, ein Flow oder eine Tabelle)? Dann ist es nicht in der Solution und wird nicht
         übertragen – im Maker-Portal unter „Vorhandene hinzufügen“ ergänzen.
@@ -168,8 +178,9 @@ export const DependencyReportView: React.FC<IDependencyReportViewProps> = ({ loa
     return null;
   }
   const missingSolutions = report.requiredSolutions.filter(s => s.presentInTarget === false);
-  const okSolutions = report.requiredSolutions.filter(s => s.presentInTarget !== false);
-  if (report.notInSolution.length === 0 && missingSolutions.length === 0) {
+  const olderSolutions = report.requiredSolutions.filter(s => s.olderInTarget === true);
+  const okSolutions = report.requiredSolutions.filter(s => s.presentInTarget !== false && !s.olderInTarget);
+  if (report.notInSolution.length === 0 && missingSolutions.length === 0 && olderSolutions.length === 0) {
     return (
       <Text block>
         <Icon iconName="CompletedSolid" className={styles.done} ariaLabel="in Ordnung" /> Keine fehlenden Komponenten gefunden
@@ -198,12 +209,23 @@ export const DependencyReportView: React.FC<IDependencyReportViewProps> = ({ loa
           <ul className={styles.helpList}>
             {missingSolutions.map(s => (
               <li key={s.uniqueName}>
-                {s.friendlyName} ({s.uniqueName}) ab Version {s.version}
-                {s.targetVersion ? ` – im Ziel nur ${s.targetVersion}` : ' – im Ziel nicht installiert'}
+                {s.friendlyName} ({s.uniqueName}) – im Ziel nicht installiert (Quelle: Version {s.version})
+                {s.components.length > 0 && <span className={styles.muted}> – z. B. {s.components.slice(0, 3).join(', ')}</span>}
               </li>
             ))}
           </ul>
           Diese Solutions zuerst im Ziel installieren (bzw. übertragen), sonst scheitert der Import.
+        </MessageBar>
+      )}
+      {olderSolutions.length > 0 && (
+        <MessageBar messageBarType={MessageBarType.info} isMultiline>
+          <strong>Benötigte Solutions sind im Ziel in älterer Version installiert:</strong>
+          <ul className={styles.helpList}>
+            {olderSolutions.map(s => (
+              <li key={s.uniqueName}>{s.friendlyName} – Ziel {s.targetVersion}, Quelle {s.version}</li>
+            ))}
+          </ul>
+          Meist unkritisch. Beim Transfer prüft das Ziel genau, ob die Version reicht.
         </MessageBar>
       )}
     </Stack>

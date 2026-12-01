@@ -15,13 +15,19 @@ export const PRIVILEGE_LABELS: Record<string, string> = {
   prvImportCustomization: 'Anpassungen importieren',
   prvDeleteSolution: 'Solutions löschen (für Upgrade)',
   prvCreatePluginAssembly: 'Plug-in-Assemblies anlegen',
-  prvCreateRole: 'Sicherheitsrollen anlegen'
+  prvCreateRole: 'Sicherheitsrollen anlegen',
+  prvCreateEntity: 'Tabellen anlegen',
+  prvWriteEntity: 'Tabellen ändern',
+  prvActivateBusinessRule: 'Geschäftsregeln aktivieren',
+  prvActivateBusinessProcessFlow: 'Geschäftsprozessflüsse aktivieren',
+  prvActivateSynchronousWorkflow: 'Echtzeit-Prozesse aktivieren'
 };
 
 export const SOURCE_PRIVILEGES = ['prvReadSolution', 'prvExportCustomization', 'prvWriteSolution'];
 export const TARGET_PRIVILEGES = [
   'prvReadSolution', 'prvCreateSolution', 'prvWriteSolution', 'prvImportCustomization',
-  'prvDeleteSolution', 'prvExportCustomization', 'prvCreatePluginAssembly', 'prvCreateRole'
+  'prvDeleteSolution', 'prvExportCustomization', 'prvCreatePluginAssembly', 'prvCreateRole',
+  'prvCreateEntity', 'prvWriteEntity', 'prvActivateBusinessRule', 'prvActivateBusinessProcessFlow', 'prvActivateSynchronousWorkflow'
 ];
 
 export interface IRequirement {
@@ -50,16 +56,26 @@ export function targetRequirements(opts: {
   backup: boolean;
   hasPlugins: boolean;
   hasSecurityRoles: boolean;
+  hasTables: boolean;
+  /** PublishWorkflows aktiv und Prozess-Art enthalten */
+  activateBusinessRules: boolean;
+  activateBusinessProcessFlows: boolean;
+  activateRealtimeProcesses: boolean;
 }): IRequirement[] {
   return [
     { privilege: 'prvReadSolution', label: PRIVILEGE_LABELS.prvReadSolution, when: 'immer', required: true, role: 'System Customizer' },
     { privilege: 'prvImportCustomization', label: PRIVILEGE_LABELS.prvImportCustomization, when: 'immer', required: true, role: 'System Customizer' },
-    { privilege: 'prvCreateSolution', label: PRIVILEGE_LABELS.prvCreateSolution, when: 'Erstinstallation', required: !opts.solutionExists, role: 'System Customizer' },
+    { privilege: 'prvCreateSolution', label: PRIVILEGE_LABELS.prvCreateSolution, when: opts.upgrade ? 'Upgrade (legt Holding-Solution an)' : 'Erstinstallation', required: !opts.solutionExists || opts.upgrade, role: 'System Customizer' },
     { privilege: 'prvWriteSolution', label: PRIVILEGE_LABELS.prvWriteSolution, when: 'Update/Upgrade', required: opts.solutionExists, role: 'System Customizer' },
     { privilege: 'prvDeleteSolution', label: PRIVILEGE_LABELS.prvDeleteSolution, when: 'Upgrade', required: opts.upgrade, role: 'System Customizer' },
     { privilege: 'prvExportCustomization', label: 'Anpassungen exportieren (Backup)', when: 'Backup', required: opts.backup, role: 'System Customizer' },
     { privilege: 'prvCreatePluginAssembly', label: PRIVILEGE_LABELS.prvCreatePluginAssembly, when: 'Solution enthält Plug-ins', required: opts.hasPlugins, role: 'System Administrator' },
-    { privilege: 'prvCreateRole', label: PRIVILEGE_LABELS.prvCreateRole, when: 'Solution enthält Sicherheitsrollen', required: opts.hasSecurityRoles, role: 'System Administrator' }
+    { privilege: 'prvCreateRole', label: PRIVILEGE_LABELS.prvCreateRole, when: 'Solution enthält Sicherheitsrollen', required: opts.hasSecurityRoles, role: 'System Administrator' },
+    { privilege: 'prvCreateEntity', label: PRIVILEGE_LABELS.prvCreateEntity, when: 'Solution enthält Tabellen', required: opts.hasTables, role: 'System Customizer' },
+    { privilege: 'prvWriteEntity', label: PRIVILEGE_LABELS.prvWriteEntity, when: 'Solution enthält Tabellen', required: opts.hasTables, role: 'System Customizer' },
+    { privilege: 'prvActivateBusinessRule', label: PRIVILEGE_LABELS.prvActivateBusinessRule, when: 'Prozesse aktivieren', required: opts.activateBusinessRules, role: 'System Customizer' },
+    { privilege: 'prvActivateBusinessProcessFlow', label: PRIVILEGE_LABELS.prvActivateBusinessProcessFlow, when: 'Prozesse aktivieren', required: opts.activateBusinessProcessFlows, role: 'System Customizer' },
+    { privilege: 'prvActivateSynchronousWorkflow', label: PRIVILEGE_LABELS.prvActivateSynchronousWorkflow, when: 'Prozesse aktivieren', required: opts.activateRealtimeProcesses, role: 'System Customizer' }
   ];
 }
 
@@ -92,68 +108,107 @@ export async function analyzeDependencies(
   const baseSolutions = await source.getSolutionsByIds(baseIds);
 
   // Komponenten deduplizieren, Abhängige sammeln
-  const byComponent = new Map<string, { dep: typeof deps[0]; dependents: Set<string> }>();
+  interface IEntry { dep: typeof deps[0]; dependents: string[] }
+  const byComponent = new Map<string, IEntry>();
   deps.forEach(d => {
     const key = `${d.requiredcomponenttype}|${(d.requiredcomponentobjectid || '').toLowerCase()}`;
-    const entry = byComponent.get(key) || { dep: d, dependents: new Set<string>() };
-    entry.dependents.add(`${d.dependentcomponenttype}|${d.dependentcomponentobjectid}|${d.dependentcomponentparentid || ''}`);
+    const entry = byComponent.get(key) || { dep: d, dependents: [] };
+    const dependent = `${d.dependentcomponenttype}|${d.dependentcomponentobjectid}|${d.dependentcomponentparentid || ''}`;
+    if (entry.dependents.indexOf(dependent) < 0) {
+      entry.dependents.push(dependent);
+    }
     byComponent.set(key, entry);
   });
 
+  // 1) ALLE Einträge einordnen (ohne weitere Requests)
+  const active: IEntry[] = [];
+  const solutionGroups = new Map<string, { uniqueName: string; friendlyName: string; version: string; sample: IEntry[] }>();
+  byComponent.forEach(entry => {
+    const base = baseSolutions.get((entry.dep.requiredcomponentbasesolutionid || '').toLowerCase());
+    const baseName = base ? base.uniquename : '';
+    if (baseName === 'System' || baseName === 'Basic') {
+      report.ignored++;
+    } else if (!base || baseName === 'Active' || !base.ismanaged) {
+      active.push(entry);
+    } else {
+      const g = solutionGroups.get(base.uniquename) ||
+        { uniqueName: base.uniquename, friendlyName: base.friendlyname, version: base.version, sample: [] };
+      if (g.sample.length < 5) {
+        g.sample.push(entry);
+      }
+      solutionGroups.set(base.uniquename, g);
+    }
+  });
+
+  // 2) Namen begrenzt und gedrosselt auflösen (Dataverse lehnt > 52 parallele Requests je Benutzer mit 429 ab)
+  const MAX_PARALLEL = 6;
+  const MAX_NAMED = 30;
+  let running = 0;
+  const queue: (() => void)[] = [];
+  const limited = (fn: () => Promise<string>): Promise<string> => new Promise<string>((resolve, reject) => {
+    const run = (): void => {
+      running++;
+      fn().then(resolve, reject).then(() => {
+        running--;
+        const next = queue.shift();
+        if (next) {
+          next();
+        }
+      }, () => undefined);
+    };
+    if (running < MAX_PARALLEL) {
+      run();
+    } else {
+      queue.push(run);
+    }
+  });
   const nameCache = new Map<string, Promise<string>>();
   const nameOf = (type: number, id: string, parent?: string): Promise<string> => {
     const k = `${type}|${id}`;
     let p = nameCache.get(k);
     if (!p) {
-      p = source.getComponentName(type, id, parent);
+      p = limited(() => source.getComponentName(type, id, parent));
       nameCache.set(k, p);
     }
     return p;
   };
+  const fallbackName = (d: typeof deps[0]): string =>
+    `${DataverseService.componentTypeLabel(Number(d.requiredcomponenttype), true)} (${(d.requiredcomponentobjectid || '').substring(0, 8)}…)`;
 
-  const solutionGroups = new Map<string, { uniqueName: string; friendlyName: string; version: string; components: string[] }>();
-  const entries = Array.from(byComponent.values()).slice(0, 60);
-  await Promise.all(entries.map(async ({ dep, dependents }) => {
-    const base = baseSolutions.get((dep.requiredcomponentbasesolutionid || '').toLowerCase());
-    const baseName = base ? base.uniquename : '';
-    if (baseName === 'System' || baseName === 'Basic') {
-      report.ignored++;
-      return;
+  report.notInSolution = await Promise.all(active.map(async (entry, i): Promise<IMissingComponent> => {
+    if (i >= MAX_NAMED) {
+      return { label: fallbackName(entry.dep), neededBy: [] };
     }
-    const label = await nameOf(Number(dep.requiredcomponenttype), dep.requiredcomponentobjectid, dep.requiredcomponentparentid);
-    if (!base || baseName === 'Active' || !base.ismanaged) {
-      const neededBy = await Promise.all(Array.from(dependents).slice(0, 3).map(s => {
-        const [t, id, parent] = s.split('|');
-        return nameOf(Number(t), id, parent || undefined);
-      }));
-      const item: IMissingComponent = { label, neededBy };
-      report.notInSolution.push(item);
-    } else {
-      const g = solutionGroups.get(base.uniquename) ||
-        { uniqueName: base.uniquename, friendlyName: base.friendlyname, version: base.version, components: [] };
-      if (g.components.length < 5) {
-        g.components.push(label);
-      }
-      solutionGroups.set(base.uniquename, g);
-    }
+    const label = await nameOf(Number(entry.dep.requiredcomponenttype), entry.dep.requiredcomponentobjectid, entry.dep.requiredcomponentparentid);
+    const neededBy = await Promise.all(entry.dependents.slice(0, 2).map(s => {
+      const [t, id, parent] = s.split('|');
+      return nameOf(Number(t), id, parent || undefined);
+    }));
+    return { label, neededBy };
   }));
-  report.ignored += Math.max(0, byComponent.size - entries.length);
 
-  // Verwaltete Basis-Solutions im Ziel prüfen
+  // 3) Verwaltete Basis-Solutions im Ziel prüfen (installiert? Version?)
   const groups = Array.from(solutionGroups.values());
   await Promise.all(groups.map(async g => {
+    const components = await Promise.all(g.sample.map(e =>
+      nameOf(Number(e.dep.requiredcomponenttype), e.dep.requiredcomponentobjectid, e.dep.requiredcomponentparentid)));
     let presentInTarget: boolean | undefined;
+    let olderInTarget: boolean | undefined;
     let targetVersion: string | undefined;
     if (target) {
       try {
         const t = await target.getSolutionByUniqueName(g.uniqueName);
         targetVersion = t ? t.version : undefined;
-        presentInTarget = !!t && compareVersions(t.version, g.version) >= 0;
+        presentInTarget = !!t;
+        olderInTarget = !!t && compareVersions(t.version, g.version) < 0;
       } catch {
         presentInTarget = undefined;
       }
     }
-    report.requiredSolutions.push({ ...g, presentInTarget, targetVersion });
+    report.requiredSolutions.push({
+      uniqueName: g.uniqueName, friendlyName: g.friendlyName, version: g.version,
+      presentInTarget, olderInTarget, targetVersion, components
+    });
   }));
   report.notInSolution.sort((a, b) => a.label.localeCompare(b.label, 'de'));
   report.requiredSolutions.sort((a, b) => a.friendlyName.localeCompare(b.friendlyName, 'de'));

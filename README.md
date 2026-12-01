@@ -43,8 +43,12 @@ Technisch: `src/webparts/solutionTransfer/oebbTheme.ts` (Fluent-UI-Theme über `
 
 Das Webpart greift **nicht** auf die CoE-Starter-Kit-Tabellen zu. Es verwendet nur:
 
-- **Power Platform Admin API (BAP)**: Liste der Environments. Ein Aufruf mit Paging, 30 Minuten im Browser zwischengespeichert. Für Nicht-Admins wird automatisch die Benutzer-Sicht verwendet.
-- **Dataverse Web API** von Quelle und Ziel: `solutions`, `solutioncomponents`, `environmentvariabledefinitions`, `connectionreferences`, `ExportSolutionAsync`, `DownloadSolutionExportData`, `ImportSolutionAsync`, `DeleteAndPromoteAsync`, `asyncoperations`, `importjobs`. Bei älteren Environments greift automatisch ein Fallback auf die synchronen Aktionen.
+- **Power Platform Admin API (BAP)**: Liste der Environments. Admin-Sicht und Benutzer-Sicht werden je einmal mit Paging abgefragt, zusammengeführt und 30 Minuten im Browser zwischengespeichert.
+- **Dataverse Web API** von Quelle und Ziel:
+  - Lesen: `solutions`, `solutioncomponents`, `workflows`, `environmentvariabledefinitions`, `connectionreferences`
+  - Prüfungen: `WhoAmI`, `RetrieveUserSetOfPrivilegesByNames` (Rechte, inklusive Rollen aus Entra-Gruppen-Teams), `RetrieveMissingDependencies`, `StageSolution`
+  - Transfer: `ExportSolutionAsync`, `DownloadSolutionExportData`, `ImportSolutionAsync`, `DeleteAndPromoteAsync`, `PublishAllXmlAsync`, `asyncoperations`, `importjobs`
+  - Bei älteren Environments greift automatisch ein Fallback auf die synchronen Aktionen.
 - **PowerApps API**: Verbindungen im Ziel-Environment für die Verbindungsreferenzen.
 
 Auch bei großen Tenants gibt es keine Schleifen pro Benutzer, Gruppe oder Environment. Pro Transfer laufen nur wenige, gezielt gefilterte Abfragen.
@@ -65,9 +69,33 @@ Auch bei großen Tenants gibt es keine Schleifen pro Benutzer, Gruppe oder Envir
 
 ### Berechtigungen der Benutzer
 
-- In **Quelle und Ziel** brauchst du die Rolle **System Customizer** oder **System Administrator**.
-- Für die vollständige Environment-Liste brauchst du die Rolle **Power Platform Administrator**. Ohne diese Rolle siehst du nur die Environments, auf die du selbst Zugriff hast.
-- Für die Verbindungsreferenzen werden nur Verbindungen angeboten, die dir gehören oder mit dir geteilt sind. Fehlt eine Verbindung, kannst du sie über den Link „Verbindung im Ziel anlegen“ erstellen.
+Das Webpart erklärt das den Benutzern selbst (oben „Welche Rechte brauche ich?“) und prüft die Rechte live, sobald Quelle und Ziel gewählt sind.
+
+| Wo | Rolle | Wofür |
+|---|---|---|
+| Quelle | **System Customizer** (oder System Administrator) | Solutions lesen, exportieren, Version erhöhen |
+| Ziel | **System Customizer** (oder System Administrator) | Solutions importieren, Tabellen anlegen, Prozesse aktivieren |
+| Ziel | **System Administrator** | nur, wenn die Solution **Plug-ins** oder **Sicherheitsrollen** enthält |
+| Quelle und Ziel | zusätzlich **Environment Maker** | damit das Environment sicher in der Auswahl erscheint |
+| Azure Key Vault | „Key Vault Secrets User“ | nur für Umgebungsvariablen vom Typ „Geheimnis“ |
+
+- **Empfehlung für Admins:** je Environment eine Entra-Gruppe mit einem Gruppen-Team und den Rollen *System Customizer* und *Environment Maker*. Owner-Teams zählen für die Environment-Liste nicht.
+- **Environment-Liste:** Power-Platform-Admins sehen alle Environments. Alle anderen sehen die Environments, in denen sie Environment Maker oder System Administrator sind. Fehlt eines, z. B. bei einem reinen System Customizer, hilft „Environment fehlt?“: Die Benutzer geben die Environment-URL ein. Solche Environments gelten aus Sicherheitsgründen als **Produktion**, weil ihr Typ unbekannt ist.
+- **Verbindungen:** Angeboten werden nur Verbindungen, die dem Benutzer gehören oder mit ihm geteilt sind. Fehlende legt er über „Verbindung anlegen“ an.
+- **Link für Rechte-Anfrage:** In den Webpart-Einstellungen lässt sich ein Formular- oder Ticket-Link hinterlegen. Er wird Benutzern angezeigt, denen Rechte fehlen.
+
+### Prüfung vor dem Transfer
+
+Nach Auswahl der Solution zeigt der Abschnitt „Prüfung“:
+
+1. **Inhalt der Solution:** Apps, Cloud-Flows (mit Namen), Tabellen, Umgebungsvariablen usw.
+2. **Vollständigkeit:** Komponenten, die die Solution braucht, aber nicht enthält. Außerdem benötigte Solutions, die im Ziel fehlen.
+3. **Deine Rechte:** Ampel für Quelle und Ziel. Fehlt ein Pflichtrecht, ist „Transfer starten“ gesperrt. „Rechte erneut prüfen“ lädt die Rechte neu, z. B. nach einer Rollenvergabe.
+4. **Benötigte Verbindungen:** siehe oben.
+
+Beim Transfer prüft das Ziel das Paket zusätzlich vorab (`StageSolution`). Fehlen dort Abhängigkeiten, startet der Import gar nicht erst, und das Protokoll listet auf, was fehlt.
+
+![Prüfung](preview/screenshots/06-pruefung-verbindungen.png)
 
 ## Webpart-Einstellungen
 
@@ -78,13 +106,17 @@ Auch bei großen Tenants gibt es keine Schleifen pro Benutzer, Gruppe oder Envir
 | Import in Produktions-Environments erlauben | Ja (mit Bestätigung) |
 | Nicht verwaltete Solutions in Produktion erlauben | Nein |
 | Protokoll-Liste | Auswahl aus den Listen der Site |
+| Link für Rechte-Anfrage | leer (optional, z. B. Formular oder Ticket-Link) |
 
 ## Hinweise und Grenzen
 
 - **Verwaltete Solutions lassen sich nicht exportieren.** In der Quelle werden deshalb nur nicht verwaltete Solutions angezeigt, und ein Backup ist nur für nicht verwaltete Ziel-Solutions möglich. Bewahre die heruntergeladene Datei jedes Transfers als Versionsstand auf.
 - **Upgrade** setzt voraus, dass die Solution im Ziel verwaltet installiert ist und die neue Version höher ist. Komponenten, die in der neuen Version fehlen, werden im Ziel gelöscht.
 - **Lange Importe** (bis 90 Minuten) überwacht das Webpart per Polling. Wird die Seite geschlossen, läuft der Import im Ziel trotzdem weiter. Den Stand siehst du im Maker-Portal unter *Solutions → Verlauf*.
-- **Abhängigkeiten:** Fehlt im Ziel eine benötigte Solution, zeigt das Protokoll die fehlende Komponente und die zugehörige Solution an.
+- **Abhängigkeiten:** Fehlt im Ziel eine benötigte Solution, zeigt das Webpart das schon in der Prüfung an. Beim Transfer prüft das Ziel das Paket vorab, und das Protokoll nennt die fehlenden Komponenten.
+- **Nicht verwalteter Import:** Danach werden im Ziel *alle* Anpassungen veröffentlicht, auch noch unveröffentlichte Änderungen anderer Personen.
+- **Rechteprüfung ist keine Garantie:** Rechte für Key Vault, Verbindungen oder einzelne Komponenten zeigen sich unter Umständen erst beim Import. Das Webpart übersetzt bekannte Fehlercodes dann in verständliche Hinweise.
+- **Im Tenant zu testen:** Mehrere Dataverse-Funktionen haben einen automatischen Fallback, falls sie in eurer Umgebung nicht wie dokumentiert antworten: die Sammelabfrage der Rechte, `StageSolution` mit Upload-ID und `PublishAllXmlAsync`. Am besten einmal mit einem Konto testen, das nur System Customizer ist.
 
 ## Entwicklung
 

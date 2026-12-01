@@ -43,12 +43,16 @@ export const AddEnvironmentDialog: React.FC<IAddEnvironmentDialogProps> = ({ hid
   const [url, setUrl] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string>();
+  const [touched, setTouched] = React.useState(false);
+  const runRef = React.useRef(0);
 
   React.useEffect(() => {
+    runRef.current++; // Öffnen/Schließen verwirft eine noch laufende Prüfung
     if (!hidden) {
       setUrl('');
       setError(undefined);
       setBusy(false);
+      setTouched(false);
     }
   }, [hidden]);
 
@@ -56,12 +60,17 @@ export const AddEnvironmentDialog: React.FC<IAddEnvironmentDialogProps> = ({ hid
 
   const add = async (): Promise<void> => {
     if (!normalized) {
+      setTouched(true);
       return;
     }
+    const run = ++runRef.current;
     setBusy(true);
     setError(undefined);
     try {
       const info = await DataverseService.get(factory, normalized).getOrganizationInfo();
+      if (run !== runRef.current) {
+        return; // Dialog wurde inzwischen geschlossen oder neu geöffnet
+      }
       if (!info.environmentId) {
         throw new Error('Die Environment-ID konnte nicht ermittelt werden.');
       }
@@ -75,9 +84,13 @@ export const AddEnvironmentDialog: React.FC<IAddEnvironmentDialogProps> = ({ hid
         isManaged: false
       });
     } catch (e) {
-      setError(`Kein Zugriff auf dieses Environment oder URL falsch: ${errorMessage(e)}`);
+      if (run === runRef.current) {
+        setError(`Kein Zugriff auf dieses Environment oder URL falsch: ${errorMessage(e)}`);
+      }
     } finally {
-      setBusy(false);
+      if (run === runRef.current) {
+        setBusy(false);
+      }
     }
   };
 
@@ -90,11 +103,13 @@ export const AddEnvironmentDialog: React.FC<IAddEnvironmentDialogProps> = ({ hid
     >
       <Stack tokens={{ childrenGap: 10 }}>
         <Text block>
-          In der Liste erscheinen Environments, in denen du <strong>Environment Maker</strong> oder System Administrator
-          bist. Bist du nur <strong>System Customizer</strong>, gib hier die URL des Environments ein.
+          In der Liste erscheinen sicher die Environments, in denen du <strong>Environment Maker</strong> oder System
+          Administrator bist. Fehlt ein Environment (z. B. weil du dort nur <strong>System Customizer</strong> bist),
+          gib hier seine URL ein.
         </Text>
         <Text variant="small" block>
-          Die URL findest du im Maker-Portal unter Einstellungen (Zahnrad) → Sitzungsdetails → „Instanz-URL“.
+          Die URL bekommst du vom Environment-Admin (Power Platform Admin Center → Environment → „Environment-URL“) oder
+          aus der Adresszeile einer modellgesteuerten App dieses Environments – die komplette Adresse einfügen genügt.
         </Text>
         <TextField
           label="Environment-URL"
@@ -102,7 +117,8 @@ export const AddEnvironmentDialog: React.FC<IAddEnvironmentDialogProps> = ({ hid
           value={url}
           disabled={busy}
           onChange={(_, v) => setUrl(v || '')}
-          errorMessage={url && !normalized ? 'Bitte eine URL der Form https://<name>.crm<n>.dynamics.com eingeben.' : undefined}
+          onBlur={() => setTouched(true)}
+          errorMessage={touched && url && !normalized ? 'Bitte eine URL der Form https://<name>.crm<n>.dynamics.com eingeben.' : undefined}
           onKeyDown={e => { if (e.key === 'Enter' && normalized && !busy) { add().catch(() => undefined); } }}
         />
         {error && <MessageBar messageBarType={MessageBarType.error} isMultiline>{error}</MessageBar>}

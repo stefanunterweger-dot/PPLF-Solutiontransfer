@@ -2,10 +2,10 @@ import { AadHttpClientFactory } from '@microsoft/sp-http';
 import {
   IEnvironment, ILogLine, ISolution, ISolutionFile, ITransferOptions, ITransferStep, StepStatus
 } from '../models/types';
-import { DataverseService } from './DataverseService';
+import { DataverseService, IStageResult } from './DataverseService';
 import { ILogEntry, LogService } from './LogService';
 import { errorMessage, fileSizeFromBase64, solutionFileName } from './utils';
-import { ApiError } from './http';
+import { isApiError } from './http';
 import { friendlyErrorHint } from './PreflightService';
 
 export interface ITransferPlan {
@@ -52,7 +52,7 @@ export function buildSteps(plan: ITransferPlan): ITransferStep[] {
       steps.push({ key: 'upgrade', label: 'Upgrade anwenden (alte Version entfernen)', status: 'pending' });
     }
     if (!o.managed) {
-      steps.push({ key: 'publishTarget', label: 'Anpassungen im Ziel veröffentlichen', status: 'pending' });
+      steps.push({ key: 'publishTarget', label: 'Alle Anpassungen im Ziel veröffentlichen (auch offene Änderungen anderer)', status: 'pending' });
     }
   }
   return steps;
@@ -92,7 +92,7 @@ export async function runTransfer(
     // 2. Veröffentlichen
     if (o.publishBeforeExport) {
       step('publish', 'running', 'Kann bei großen Environments einige Minuten dauern …');
-      await source.publishAll();
+      await source.publishAll(text => step('publish', 'running', text));
       cb.onLog('info', 'Alle Anpassungen in der Quelle veröffentlicht.');
       step('publish', 'done');
     }
@@ -121,10 +121,17 @@ export async function runTransfer(
         step('backup', 'done', fileSizeFromBase64(backup));
       }
 
-      // 5. Vorab-Prüfung im Ziel (StageSolution): fehlende Abhängigkeiten erkennen, bevor importiert wird
+      // 5. Vorab-Prüfung im Ziel (StageSolution): fehlende Abhängigkeiten erkennen, bevor importiert wird.
+      //    Ist die Prüfung technisch nicht möglich, wird trotzdem importiert (der Import prüft selbst).
       step('stage', 'running', 'Paket wird im Ziel geprüft …');
+      let staged: IStageResult | undefined;
       try {
-        const staged = await target.stageSolution(exported);
+        staged = await target.stageSolution(exported);
+      } catch (e) {
+        cb.onLog('warning', `Vorab-Prüfung im Ziel nicht möglich (${errorMessage(e)}) – Import wird trotzdem versucht.`);
+        step('stage', 'skipped', 'nicht verfügbar');
+      }
+      if (staged) {
         if (!staged.ok) {
           staged.missing.forEach(m => cb.onLog('error', `Fehlt im Ziel: ${m}`));
           staged.validationErrors.forEach(m => cb.onLog('error', m));
@@ -135,14 +142,6 @@ export async function runTransfer(
         }
         cb.onLog('success', 'Vorab-Prüfung im Ziel ohne Befund.');
         step('stage', 'done');
-      } catch (e) {
-        if (e instanceof ApiError) {
-          // Prüfung nicht verfügbar (z. B. ältere Version) – Import entscheidet selbst
-          cb.onLog('warning', `Vorab-Prüfung im Ziel nicht möglich (${e.message}) – Import wird trotzdem versucht.`);
-          step('stage', 'skipped', 'nicht verfügbar');
-        } else {
-          throw e;
-        }
       }
 
       // 6. Import
@@ -168,7 +167,7 @@ export async function runTransfer(
         overwriteUnmanaged: o.overwriteUnmanaged,
         publishWorkflows: o.publishWorkflows,
         holdingSolution: o.upgrade
-      }, componentParameters);
+      }, componentParameters, staged ? staged.uploadId : undefined);
       cb.onLog('info', `Import gestartet (Job ${started.importJobId}).`);
       const importResult = await target.waitForAsyncOperation(
         started.asyncOperationId,
@@ -195,10 +194,10 @@ export async function runTransfer(
 
       // 8. Nicht verwaltet: Anpassungen im Ziel veröffentlichen (Fehler nur als Warnung)
       if (!o.managed) {
-        step('publishTarget', 'running', 'Kann einige Minuten dauern …');
+        step('publishTarget', 'running', 'Nötig nach nicht verwaltetem Import – kann einige Minuten dauern …');
         try {
-          await target.publishAllCustomizations();
-          cb.onLog('success', 'Anpassungen im Ziel veröffentlicht.');
+          await target.publishAllCustomizations(text => step('publishTarget', 'running', text));
+          cb.onLog('success', 'Alle Anpassungen im Ziel veröffentlicht (inkl. bisher unveröffentlichter Änderungen anderer).');
           step('publishTarget', 'done');
         } catch (e) {
           cb.onLog('warning', `Veröffentlichen im Ziel fehlgeschlagen: ${errorMessage(e)} – bitte im Maker-Portal „Alle Anpassungen veröffentlichen“ ausführen.`);
@@ -212,7 +211,7 @@ export async function runTransfer(
       };
     }
   } catch (e) {
-    const hint = e instanceof ApiError ? friendlyErrorHint(e.code, e.message) : friendlyErrorHint(undefined, errorMessage(e));
+    const hint = isApiError(e) ? friendlyErrorHint(e.code, e.message) : friendlyErrorHint(undefined, errorMessage(e));
     const msg = hint ? `${errorMessage(e)} – ${hint}` : errorMessage(e);
     if (currentStep) {
       cb.onStep(currentStep, 'error', msg);

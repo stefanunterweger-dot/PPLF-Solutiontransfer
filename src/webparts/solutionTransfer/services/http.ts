@@ -6,9 +6,17 @@ export class ApiError extends Error {
 
   constructor(message: string, status: number, code?: string) {
     super(message);
+    // Target es5: super() liefert ein Objekt mit Error.prototype – ohne diese Zeile wäre `instanceof ApiError` immer false
+    Object.setPrototypeOf(this, ApiError.prototype);
+    this.name = 'ApiError';
     this.status = status;
     this.code = code;
   }
+}
+
+/** Robuste Erkennung (auch falls ein Objekt aus einem anderen Bundle stammt). */
+export function isApiError(e: unknown): e is ApiError {
+  return !!e && typeof (e as ApiError).status === 'number' && typeof (e as ApiError).message === 'string';
 }
 
 interface IErrorBody {
