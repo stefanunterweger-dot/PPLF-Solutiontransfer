@@ -345,3 +345,9 @@ $oebb-font: "Frutiger Next", "FrutigerNext", "Frutiger Next LT W1G", "Frutiger N
   margin-top: 4px;
   font-size: 12px;
 }
+
+// Environment ohne Zugriff (nach Rechteprüfung) in der Auswahl
+.noAccessTag {
+  color: $oebb-error;
+  font-weight: 700;
+}

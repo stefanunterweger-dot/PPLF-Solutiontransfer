@@ -9,6 +9,8 @@ export interface IEnvironmentPickerProps {
   selectedId: string | undefined;
   excludeId?: string;
   disabled?: boolean;
+  /** Environments, in denen die Rechteprüfung "kein Zugriff" ergeben hat (ausgegraut, am Ende der Liste) */
+  noAccessIds?: Set<string>;
   onChange: (env: IEnvironment | undefined) => void;
 }
 
@@ -30,14 +32,19 @@ export function skuLabel(sku: string): string {
  * Suche nach Name, Typ, Region oder URL.
  */
 export const EnvironmentPicker: React.FC<IEnvironmentPickerProps> = (props) => {
-  const { environments, selectedId, excludeId, disabled, label, onChange } = props;
+  const { environments, selectedId, excludeId, disabled, label, noAccessIds, onChange } = props;
+  const noAccess = (id: string): boolean => !!noAccessIds && noAccessIds.has(id.toLowerCase());
   const [filter, setFilter] = React.useState<string>('');
   const comboRef = React.useRef<IComboBox>(null);
 
   // Gefilterte Liste + allowFreeInput: Fluent berechnet den Pending-Index bei geänderten Optionen über
   // _processInputChangeWithFreeform neu (kein veralteter Index in componentDidUpdate). „hidden“-Optionen gehen nicht:
   // Fluent memoisiert Optionen ohne hidden, und _getNextSelectableIndex läuft bei versteckten Rand-Optionen endlos.
-  const baseList = React.useMemo(() => environments.filter(e => e.id !== excludeId), [environments, excludeId]);
+  // Environments ohne Zugriff (geprüft) ans Ende – Reihenfolge sonst unverändert (alphabetisch)
+  const baseList = React.useMemo(() => {
+    const list = environments.filter(e => e.id !== excludeId);
+    return [...list.filter(e => !noAccess(e.id)), ...list.filter(e => noAccess(e.id))];
+  }, [environments, excludeId, noAccessIds]);
   const options: IComboBoxOption[] = React.useMemo(() => {
     const f = filter.trim().toLowerCase();
     return baseList
@@ -86,9 +93,13 @@ export const EnvironmentPicker: React.FC<IEnvironmentPickerProps> = (props) => {
           if (!env) {
             return <span>{option?.text}</span>;
           }
+          const blocked = noAccess(env.id);
           return (
-            <Stack styles={{ root: { padding: '4px 0' } }}>
-              <Text>{env.displayName}</Text>
+            <Stack styles={{ root: { padding: '4px 0', opacity: blocked ? 0.6 : 1 } }}>
+              <Text>
+                {env.displayName}
+                {blocked && <span className={styles.noAccessTag}> · kein Zugriff</span>}
+              </Text>
               <Text variant="small" className={styles.muted}>
                 {skuLabel(env.sku)} · {env.region} · {env.instanceUrl.replace('https://', '')}
               </Text>
@@ -101,6 +112,7 @@ export const EnvironmentPicker: React.FC<IEnvironmentPickerProps> = (props) => {
         <Text variant="small" className={styles.muted}>
           {skuLabel(selected.sku)} · {selected.region} · {selected.instanceUrl}
           {selected.isManaged ? ' · Managed Environment' : ''}
+          {noAccess(selected.id) && <span className={styles.noAccessTag}> · kein Zugriff</span>}
         </Text>
       )}
     </Stack>

@@ -33,6 +33,27 @@ interface IIssue {
   text: string;
 }
 
+const NO_ACCESS_KEY = 'pplf-solutiontransfer-noaccess-v1';
+
+function readNoAccess(): Set<string> {
+  try {
+    const raw = sessionStorage.getItem(NO_ACCESS_KEY);
+    return new Set<string>(raw ? JSON.parse(raw) as string[] : []);
+  } catch {
+    return new Set<string>();
+  }
+}
+
+function writeNoAccess(ids: Set<string>): void {
+  try {
+    const list: string[] = [];
+    ids.forEach(id => list.push(id));
+    sessionStorage.setItem(NO_ACCESS_KEY, JSON.stringify(list));
+  } catch {
+    // Speicher nicht verfügbar – nur für diese Ansicht merken
+  }
+}
+
 const Section: React.FC<{ n: number; title: string; extra?: React.ReactNode; children?: React.ReactNode }> = ({ n, title, extra, children }) => (
   <div className={styles.card}>
     <Stack horizontal horizontalAlign="space-between" verticalAlign="start">
@@ -114,6 +135,29 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const [addEnvFor, setAddEnvFor] = React.useState<'source' | 'target'>();
   const [scopeDetails, setScopeDetails] = React.useState(false);
   const [accessReload, setAccessReload] = React.useState(0);
+  // Environments mit Ergebnis "kein Zugriff" (für diese Browser-Sitzung gemerkt)
+  const [noAccessIds, setNoAccessIds] = React.useState<Set<string>>(() => readNoAccess());
+  const markAccess = React.useCallback((envId: string, check: IAccessCheck): void => {
+    if (check.status === 'error') {
+      return; // Prüfung nicht möglich – nichts ändern
+    }
+    const id = envId.toLowerCase();
+    setNoAccessIds(prev => {
+      const has = prev.has(id);
+      const blocked = check.status === 'noAccess';
+      if (has === blocked) {
+        return prev;
+      }
+      const next = new Set(prev);
+      if (blocked) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      writeNoAccess(next);
+      return next;
+    });
+  }, []);
   const idBase = React.useId();
   const tabIdOf = (key: string): string => `${idBase}-tab-${key}`;
   const panelId = `${idBase}-panel`;
@@ -356,7 +400,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     let cancelled = false;
     setSourceAccessLoading(true);
     DataverseService.get(aadHttpClientFactory, source.instanceUrl).checkAccess(SOURCE_PRIVILEGES)
-      .then(r => { if (!cancelled) { setSourceAccess(r); } })
+      .then(r => { if (!cancelled) { setSourceAccess(r); markAccess(source.id, r); } })
       .catch(e => { if (!cancelled) { setSourceAccess({ status: 'error', message: errorMessage(e), privileges: {} }); } })
       .then(() => { if (!cancelled) { setSourceAccessLoading(false); } }, () => undefined);
     return () => { cancelled = true; };
@@ -371,7 +415,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     let cancelled = false;
     setTargetAccessLoading(true);
     DataverseService.get(aadHttpClientFactory, target.instanceUrl).checkAccess(TARGET_PRIVILEGES)
-      .then(r => { if (!cancelled) { setTargetAccess(r); } })
+      .then(r => { if (!cancelled) { setTargetAccess(r); markAccess(target.id, r); } })
       .catch(e => { if (!cancelled) { setTargetAccess({ status: 'error', message: errorMessage(e), privileges: {} }); } })
       .then(() => { if (!cancelled) { setTargetAccessLoading(false); } }, () => undefined);
     return () => { cancelled = true; };
@@ -643,6 +687,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     label="Quell-Environment"
                     environments={environments}
                     selectedId={source?.id}
+                    noAccessIds={noAccessIds}
                     disabled={running}
                     onChange={env => {
                       setSource(env);
@@ -677,6 +722,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     environments={environments}
                     selectedId={target?.id}
                     excludeId={source?.id}
+                    noAccessIds={noAccessIds}
                     disabled={running}
                     onChange={setTarget}
                   />
