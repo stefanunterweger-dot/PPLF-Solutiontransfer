@@ -756,7 +756,15 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   // ------------------------------------------------------------ Prüfungen
 
   const effectiveVersion = bumpVersion && options.newVersion ? options.newVersion : solution?.version || '';
-  const srcReqs = sourceRequirements(bumpVersion, isObjectMode, !isObjectMode && options.deleteSourceAfter === true);
+  // „Verschieben“ (in der Quelle löschen) nur bei nicht verwalteten Solutions OHNE Tabellen – deren Datensätze werden nicht
+  // übertragen. Erst anbieten, wenn der Inhalt sicher gelesen ist (lädt noch / Fehler → ausgeblendet).
+  const moveAvailable = !isObjectMode && !!solution && !solution.ismanaged && !!content && !contentLoading && !contentError && !content.hasTables;
+  React.useEffect(() => {
+    if (!moveAvailable && options.deleteSourceAfter) {
+      setOptions(o => ({ ...o, deleteSourceAfter: false }));
+    }
+  }, [moveAvailable, options.deleteSourceAfter]);
+  const srcReqs = sourceRequirements(bumpVersion, isObjectMode, moveAvailable && options.deleteSourceAfter === true);
   const tgtReqs = targetRequirements({
     solutionExists: !!targetSolution,
     upgrade: options.upgrade,
@@ -1195,7 +1203,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         backupTarget: exportOnly || isObjectMode ? false : options.backupTarget,
         publishSolution: options.publishSolution !== false,
         // Löschen nur bei Solutions (das Transfer-Paket bei Flow/App/Agent räumt der Transfer ohnehin weg)
-        deleteSourceAfter: !exportOnly && !isObjectMode && options.deleteSourceAfter === true
+        deleteSourceAfter: !exportOnly && moveAvailable && options.deleteSourceAfter === true
       },
       envVarValues: exportOnly ? [] : envVars
         .map(v => ({ schemaname: v.schemaname, value: envVarValues[v.schemaname.toLowerCase()] || '' }))
@@ -1682,6 +1690,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     unboundNames={unboundNames}
                     unboundJoined={unboundJoined}
                     connectionsAnchor={`${idBase}-sec34`}
+                    moveAvailable={moveAvailable}
                   />
                 </div>
               </Section>
@@ -1846,7 +1855,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     Kollegen (z. B. an Tabellen oder Formularen) veröffentlicht. Arbeitet dort gerade jemand, sprich dich kurz ab.
                   </Text>
                 )}
-                {!isObjectMode && options.deleteSourceAfter && (
+                {moveAvailable && options.deleteSourceAfter && (
                   <MessageBar messageBarType={MessageBarType.warning} isMultiline>
                     Nach erfolgreichem Import wird die Solution „{solution.friendlyname}“ in „{source.displayName}“ gelöscht.
                     Ihre Inhalte (Flows, Apps, Tabellen …) bleiben dort erhalten.

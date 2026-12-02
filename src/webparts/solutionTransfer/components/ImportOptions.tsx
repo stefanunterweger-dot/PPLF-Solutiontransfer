@@ -22,11 +22,13 @@ export interface IImportOptionsProps {
   unboundJoined: string;
   /** Anker des Abschnitts „Verbindungen“ */
   connectionsAnchor: string;
+  /** „Verschieben“ möglich (nicht verwaltete Solution ohne Tabellen, Inhalt gelesen) – sonst ist die Option ausgeblendet */
+  moveAvailable: boolean;
 }
 
 /** Rechte Spalte der Optionen: „Import“ (Solution) bzw. „Nach dem Transfer“ (Flow, App, Agent). */
 export const ImportOptions: React.FC<IImportOptionsProps> = (props) => {
-  const { isObjectMode, kind, options, setOptions, running, solution, targetSolution, autoManagedHint, unboundNames, unboundJoined } = props;
+  const { isObjectMode, kind, options, setOptions, running, targetSolution, autoManagedHint, unboundNames, unboundJoined } = props;
   const target = props.hasTarget;
   return (
     <Stack tokens={{ childrenGap: 10 }}>
@@ -84,16 +86,19 @@ export const ImportOptions: React.FC<IImportOptionsProps> = (props) => {
           Bewahre die heruntergeladene Datei jedes Transfers als Versionsstand auf.
         </Text>
       )}
+      {props.moveAvailable && (<>
       <Checkbox
-        label="Solution nach erfolgreichem Import in der Quelle löschen"
+        label="Verschieben: nach erfolgreichem Import in der Quelle löschen"
         checked={options.deleteSourceAfter === true}
-        disabled={running || !solution || solution.ismanaged}
+        disabled={running}
         onChange={(_, c) => setOptions({ ...options, deleteSourceAfter: !!c })}
       />
       <Text variant="small" className={styles.muted} styles={{ root: { marginTop: -6 } }}>
-        Löscht nur die Solution selbst – Flows, Apps, Tabellen und andere Inhalte bleiben in der Quelle erhalten.
+        Löscht in der Quelle die Solution samt ihren Flows, Apps, Agents, Verbindungsreferenzen und Umgebungsvariablen sowie
+        Verbindungen, die sonst niemand nutzt. Was noch anderswo verwendet wird, bleibt bestehen – das wird vorher angezeigt.
         Schlägt der Import fehl, wird nichts gelöscht.
       </Text>
+      </>)}
       </>)}
     </Stack>
   );
