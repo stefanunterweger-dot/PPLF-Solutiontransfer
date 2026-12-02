@@ -135,7 +135,8 @@ export function refreshedConnection(
   }
   const fresh = usable.filter(c => !previousIds[c.id]);
   const freshSame = owner ? fresh.filter(c => sameAccount(owner, c) === true) : [];
-  const pick = freshSame[0] || fresh[0] || preferredConnection(usable, owner);
+  // '' = bewusst „nicht zuordnen“: dann höchstens eine NEU angelegte Verbindung übernehmen, keine vorhandene
+  const pick = freshSame[0] || fresh[0] || (currentId === undefined ? preferredConnection(usable, owner) : undefined);
   return pick ? pick.id : undefined;
 }
 

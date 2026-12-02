@@ -755,6 +755,9 @@ describe('Besitzer einer Verbindung', () => {
     expect(co.refreshedConnection('t-own', [own, tsvc], svc, { 't-own': true, 't-svc': true })).toBe('t-own');
     expect(co.refreshedConnection(undefined, [own, tsvc], svc, { 't-own': true })).toBe('t-svc');
     expect(co.refreshedConnection(undefined, [own], undefined, { 't-own': true })).toBe('t-own');
+    // Bewusst „nicht zuordnen“ ('') bleibt – nur eine neu angelegte Verbindung wird übernommen
+    expect(co.refreshedConnection('', [own], undefined, { 't-own': true })).toBeUndefined();
+    expect(co.refreshedConnection('', [own, tsvc], svc, { 't-own': true })).toBe('t-svc');
   });
 });
 
@@ -923,6 +926,12 @@ describe('Verschieben: Regeln (rein)', () => {
     expect(keep({ ownAppsSameConnector: ['Meine App'] })).toContain('Meine App');
   });
 
+  it('erkennt, was ein Upgrade im Ziel löschen würde (nur Arten mit stabiler ID)', () => {
+    const src = [{ componenttype: 29, objectid: 'B' }];
+    const tgt = [{ componenttype: 29, objectid: 'a' }, { componenttype: 29, objectid: 'b' }, { componenttype: 26, objectid: 'view1' }];
+    expect(mp.upgradeLosses(src, tgt, [29, 300]).map(r => r.objectid)).toEqual(['a']);
+  });
+
   it('wertet Freigaben und Flow-Liste fehlertolerant aus (Unbekanntes gilt als nicht prüfbar)', () => {
     const own = { properties: { roleName: 'Owner', principal: { type: 'User' } } };
     expect(mp.parseConnectionPermissions({ value: [own] })).toEqual({ shared: 'no', count: 0 });
@@ -947,7 +956,7 @@ describe('Verschieben: Ablauf gegen nachgebildetes Dataverse', () => {
   interface IRoute { re: RegExp; fn: (u: string, init: { method: string; body?: string }) => IFakeResponse }
 
   /** Quelle und Ziel mit je eigenen Antworten; alle Aufrufe in einer gemeinsamen Liste (Reihenfolge prüfbar). */
-  function setup(name: string, opts: { targetFlowOn?: boolean; tables?: boolean } = {}): {
+  function setup(name: string, opts: { targetFlowOn?: boolean; tables?: boolean; agentTargetStatus?: number; agentTargetPublished?: boolean } = {}): {
     ctx: import('./MoveService').IMoveContext; calls: string[]; deletedConnections: string[]
   } {
     const calls: string[] = [];
@@ -958,7 +967,9 @@ describe('Verschieben: Ablauf gegen nachgebildetes Dataverse', () => {
     const sourceRoutes: IRoute[] = [
       { re: /solutioncomponents\?\$select=componenttype,objectid&/, fn: () => response(200, { value: [
         { componenttype: 29, objectid: 'f1' }, { componenttype: CONNREF, objectid: 'r1' }, { componenttype: 380, objectid: 'v1' },
-        { componenttype: opts.tables ? 1 : 62, objectid: 'm1' }] }) },
+        { componenttype: opts.tables ? 1 : 62, objectid: 'm1' }].concat(opts.agentTargetStatus !== undefined ? [{ componenttype: 10200, objectid: 'b1' }] : []) }) },
+      { re: /^GET .*bots\?\$select=botid,name,schemaname/, fn: () => response(200, { value: [
+        { botid: 'b1', name: 'Helfer', schemaname: 'pplf_helfer', ismanaged: false, publishedon: '2026-01-01T00:00:00Z' }] }) },
       { re: /EntityDefinitions\(LogicalName='connectionreference'\)\?\$select=ObjectTypeCode/, fn: () => response(200, { ObjectTypeCode: CONNREF }) },
       { re: /EntityDefinitions\(LogicalName='bot'\)\?\$select=ObjectTypeCode/, fn: () => response(200, { ObjectTypeCode: 10200 }) },
       { re: /EntityDefinitions\(LogicalName='botcomponent'\)\?\$select=ObjectTypeCode/, fn: () => response(200, { ObjectTypeCode: 10201 }) },
@@ -983,6 +994,8 @@ describe('Verschieben: Ablauf gegen nachgebildetes Dataverse', () => {
       { re: /^GET .*workflows\?\$select=workflowid,name&\$filter=category eq 5 and contains/, fn: () => response(200, { value: [] }) }
     ];
     const targetRoutes: IRoute[] = [
+      { re: /bots\?\$select=botid,statuscode,publishedon/, fn: () => response(200, { value: [
+        { botid: 'b1', statuscode: opts.agentTargetStatus, publishedon: opts.agentTargetPublished ? '2026-02-01T00:00:00Z' : null }] }) },
       { re: /workflows\?\$select=workflowid,statecode/, fn: () => response(200, { value: [{ workflowid: 'f1', statecode: opts.targetFlowOn === false ? 0 : 1 }] }) },
       { re: /connectionreferences\?\$select=connectionreferenceid,connectionreferencelogicalname,connectionid/, fn: () => response(200, { value: [
         { connectionreferenceid: 'r1', connectionreferencelogicalname: 'pplf_sp', connectionid: 'shared-sp-ziel' }] }) },
@@ -1057,6 +1070,17 @@ describe('Verschieben: Ablauf gegen nachgebildetes Dataverse', () => {
     const report = await ms.executeMove(ctx);
     expect(report.skipped).toContain('Tabellen');
     expect(calls.filter(c => /^(PATCH|DELETE)/.test(c))).toEqual([]);
+  });
+
+  it('löscht einen Agent nur, wenn er im Ziel bereitgestellt und (wie in der Quelle) veröffentlicht ist', async () => {
+    for (const c of [{ status: 5, published: true }, { status: 1, published: false }]) {
+      const { ctx, calls } = setup(`agent${c.status}${c.published}`, { agentTargetStatus: c.status, agentTargetPublished: c.published });
+      ctx.confirmedIds = ['f1', 'r1', 'v1', 'b1'];
+      const report = await ms.executeMove(ctx);
+      expect(calls.some(x => x.indexOf('PvaDeleteBot') >= 0)).toBe(false);
+      expect(report.kept.filter(k => k.name === 'Helfer')[0].text).toContain(c.status === 5 ? 'nicht bereitgestellt' : 'nicht veröffentlicht');
+      expect(report.containerDeleted).toBe(false);
+    }
   });
 
   it('löscht nur, was bestätigt wurde', async () => {

@@ -26,6 +26,8 @@ export interface IImportOptionsProps {
   moveAvailable: boolean;
   /** Löschumfang (wird angezeigt, solange „Verschieben“ gewählt ist) */
   movePlanView?: React.ReactNode;
+  /** Upgrade-Schutz (wird angezeigt, solange „Als Upgrade importieren“ gewählt ist) */
+  upgradeCheckView?: React.ReactNode;
 }
 
 /** Rechte Spalte der Optionen: „Import“ (Solution) bzw. „Nach dem Transfer“ (Flow, App, Agent). */
@@ -76,6 +78,7 @@ export const ImportOptions: React.FC<IImportOptionsProps> = (props) => {
         disabled={running || !targetSolution || !targetSolution.ismanaged || !options.managed}
         onChange={(_, c) => setOptions({ ...options, upgrade: !!c })}
       />
+      {options.upgrade && props.upgradeCheckView}
       <Checkbox
         label="Backup der Ziel-Solution vor dem Import erstellen"
         checked={options.backupTarget && !!targetSolution && !targetSolution.ismanaged}

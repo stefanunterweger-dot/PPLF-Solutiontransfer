@@ -146,6 +146,10 @@ export async function runTransfer(
         if (r.minimal) {
           cb.onLog('warning', 'Globale Auswahlen und modellgesteuerte Apps konnten nicht gezielt veröffentlicht werden. ' +
             'Haben sie unveröffentlichte Änderungen, vorher im Maker-Portal „Alle Anpassungen veröffentlichen“ ausführen.');
+          if (isMove(plan) && (t.appmodules.length > 0 || t.optionsets.length > 0)) {
+            moveBlocked = 'Modellgesteuerte Apps bzw. Auswahlen der Solution konnten vor dem Export nicht veröffentlicht werden – ' +
+              'unveröffentlichte Änderungen daran gingen mit dem Löschen verloren. Erst im Maker-Portal veröffentlichen, dann erneut verschieben.';
+          }
         }
         if (r.unresolvedOptionsets > 0) {
           cb.onLog('warning', `${r.unresolvedOptionsets} globale Auswahl${r.unresolvedOptionsets === 1 ? '' : 'en'} konnte${r.unresolvedOptionsets === 1 ? '' : 'n'} nicht zugeordnet und daher nicht veröffentlicht werden.`);
@@ -247,11 +251,11 @@ export async function runTransfer(
         // Beim Verschieben streng: Ist der Import-Job nicht lesbar, wird in der Quelle nichts gelöscht
         warnings = await target.getImportFailures(started.importJobId, isMove(plan));
       } catch (e) {
-        moveBlocked = `Das Import-Ergebnis im Ziel war nicht lesbar (${errorMessage(e)}).`;
+        moveBlocked = moveBlocked || `Das Import-Ergebnis im Ziel war nicht lesbar (${errorMessage(e)}).`;
       }
       warnings.forEach(f => cb.onLog('warning', `${f.component} – ${f.error}`));
       if (warnings.length > 0) {
-        moveBlocked = `Der Import meldet ${warnings.length} Problem${warnings.length === 1 ? '' : 'e'} (siehe Protokoll).`;
+        moveBlocked = moveBlocked || `Der Import meldet ${warnings.length} Problem${warnings.length === 1 ? '' : 'e'} (siehe Protokoll).`;
       }
       cb.onLog('success', 'Import abgeschlossen.');
       step('import', 'done', undefined, 100);
@@ -385,7 +389,8 @@ export async function runTransfer(
     if (moveProblem) {
       result.nextSteps.unshift({
         text: 'Verschieben: In der Quelle ist nicht alles wie geplant gelöscht worden – Details unter „In der Quelle“. ' +
-          'Nach dem Beheben kann die Solution erneut verschoben werden.',
+          'Nach dem Beheben kann die Solution erneut verschoben werden – dabei NICHT „Als Upgrade importieren“ wählen, ' +
+          'sonst löscht das Upgrade die schon verschobenen Teile auch im Ziel.',
         url: `https://make.powerapps.com/environments/${encodeURIComponent(plan.source.id)}/solutions`,
         linkText: 'Lösungen in der Quelle'
       });

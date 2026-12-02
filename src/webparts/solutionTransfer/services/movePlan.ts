@@ -278,7 +278,7 @@ export interface IConnectionFacts {
   otherRefs?: string[];
   /** andere Flows (undefined = nicht prüfbar) */
   otherFlows?: string[];
-  /** eigene Apps außerhalb des Löschumfangs mit demselben Connector (undefined = nicht prüfbar) */
+  /** Apps, auf die die Person Zugriff hat (eigene und mit ihr geteilte), mit demselben Connector (undefined = nicht prüfbar) */
   ownAppsSameConnector?: string[];
 }
 
@@ -330,10 +330,10 @@ export function decideConnection(f: IConnectionFacts): { remove: boolean; reason
     return keepIt(`wird vom Flow ${list(f.otherFlows)} verwendet`);
   }
   if (!f.ownAppsSameConnector) {
-    return keepIt('ob deine Apps sie nutzen, ließ sich nicht prüfen');
+    return keepIt('ob Apps, die du besitzt oder verwendest, sie nutzen, ließ sich nicht prüfen');
   }
   if (f.ownAppsSameConnector.length > 0) {
-    return keepIt(`deine App ${list(f.ownAppsSameConnector)} nutzt denselben Connector – ob genau diese Verbindung, ist nicht feststellbar`);
+    return keepIt(`die App ${list(f.ownAppsSameConnector)} (eigene oder mit dir geteilte) nutzt denselben Connector – ob genau diese Verbindung, ist nicht feststellbar`);
   }
   return { remove: true };
 }
@@ -442,4 +442,16 @@ export function countByKind(items: { kind?: MoveKind }[]): string {
     .filter(x => x.n > 0)
     .map(x => `${x.n} ${x.n === 1 ? MOVE_KIND_LABELS[x.k].one : MOVE_KIND_LABELS[x.k].many}`)
     .join(' · ');
+}
+
+/**
+ * Upgrade-Schutz: Welche Komponenten der Ziel-Solution fehlen in der Quell-Solution? Ein Upgrade (Holding-Solution +
+ * DeleteAndPromote) würde sie im Ziel löschen – z. B. nach einem teilweisen „Verschieben“. Verglichen werden nur Arten,
+ * deren ID beim Import erhalten bleibt (Workflows, Canvas-Apps, modellgesteuerte Apps, Umgebungsvariablen sowie die
+ * je Umgebung ermittelten Typen für Verbindungsreferenzen und Agents).
+ */
+export function upgradeLosses(sourceRows: ISolutionRow[], targetRows: ISolutionRow[], watchedTypes: number[]): ISolutionRow[] {
+  const inSource: Record<string, boolean> = {};
+  sourceRows.forEach(r => { inSource[(r.objectid || '').toLowerCase()] = true; });
+  return targetRows.filter(r => watchedTypes.indexOf(Number(r.componenttype)) >= 0 && !inSource[(r.objectid || '').toLowerCase()]);
 }

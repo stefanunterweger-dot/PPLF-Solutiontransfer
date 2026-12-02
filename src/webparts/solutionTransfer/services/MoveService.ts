@@ -395,7 +395,12 @@ async function verifyInTarget(tgt: DataverseService, items: IMoveItem[]): Promis
       ? keepOf('targetOff', 'ist im Ziel nicht eingeschaltet – sonst liefe der Flow nirgends') : undefined),
     check('canvasapp', 'canvasappid', () => undefined),
     check('appmodule', 'appmoduleid', () => undefined),
-    check('agent', 'botid', () => undefined),
+    // Agent: im Ziel bereitgestellt (statuscode 1) und – falls in der Quelle veröffentlicht – auch dort veröffentlicht
+    check('agent', 'botid,statuscode,publishedon', (i, r) => Number(r && r.statuscode) !== 1
+      ? keepOf('targetOff', 'ist im Ziel nicht bereitgestellt (läuft noch, fehlgeschlagen oder Copilot-Studio-Kapazität fehlt) – sonst liefe der Agent nirgends')
+      : i.published && !(r && r.publishedon)
+        ? keepOf('targetOff', 'ist im Ziel noch nicht veröffentlicht – erst in Copilot Studio veröffentlichen, dann erneut verschieben')
+        : undefined),
     check('connref', 'connectionreferenceid,connectionreferencelogicalname,connectionid', (i, r) => r && r.connectionid
       ? undefined : keepOf('targetUnbound', 'ist im Ziel keiner Verbindung zugeordnet')),
     check('envvar', 'environmentvariabledefinitionid,schemaname,defaultvalue', (i, r) => {
@@ -654,7 +659,7 @@ async function removeUnusedConnections(
     const targetSame = !!owner && c.refs.some(r => {
       const bound = tgtBindings && tgtBindings.get((r.logicalName || '').toLowerCase());
       const tc = bound ? (tgtConns || []).filter((x: IConnection) => x.id === bound)[0] : undefined;
-      return !!tc && sameAccount(owner, tc) === true;
+      return !!tc && !tc.accountGuessed && !(owner && owner.guessed) && sameAccount(owner, tc) === true;
     });
     let shared: { shared: 'no' | 'yes' | 'unknown'; count: number } = { shared: 'unknown', count: 0 };
     if (conn) {
@@ -683,8 +688,8 @@ async function removeUnusedConnections(
       readDepthGlobal: readDepth === true,
       otherRefs: otherRefs ? otherRefs.map(r => r.connectionreferencedisplayname || r.connectionreferencelogicalname || '?') : undefined,
       otherFlows,
-      ownAppsSameConnector: apps ? apps.filter(a => !!ctx.user.login && a.ownerUpn.toLowerCase() === ctx.user.login.toLowerCase() &&
-        a.apiNames.indexOf(c.apiName.toLowerCase()) >= 0).map(a => a.displayName) : undefined
+      // Alle Apps, auf die die Person Zugriff hat (eigene und mit ihr geteilte) – sie nutzen beim Öffnen ihre Verbindungen
+      ownAppsSameConnector: apps ? apps.filter(a => a.apiNames.indexOf(c.apiName.toLowerCase()) >= 0).map(a => a.displayName) : undefined
     };
     const decision = decideConnection(facts);
     if (!decision.remove || !conn) {

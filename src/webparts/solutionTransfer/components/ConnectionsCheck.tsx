@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { DefaultButton, Icon, Link, MessageBar, MessageBarType, Spinner, SpinnerSize, Stack, Text } from '@fluentui/react';
 import { IConnection, IConnectionOwner, IConnectionReference } from '../models/types';
-import { ICurrentUser, isOwnConnection, ownerLabel, ownerMismatches, sourceOwnerLabel } from '../services/connectionOwner';
+import { ICurrentUser, isOwnConnection, ownerLabel, ownerMismatches, runAccount, sourceOwnerLabel } from '../services/connectionOwner';
 import { PowerPlatformService } from '../services/PowerPlatformService';
 import styles from './SolutionTransfer.module.scss';
 
@@ -211,6 +211,9 @@ export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
                       return c ? { ref: r.displayName, label: ownerLabel(c, props.currentUser) } : undefined;
                     }).filter((x): x is { ref: string; label: string } => !!x));
                     const own = g.usable.filter(c => isOwnConnection(c, props.currentUser)).length;
+                    const unknownAcc = g.usable.filter(c => !runAccount(c)).length;
+                    const parts = [own > 0 ? `${own} mit deinem Konto` : '', g.usable.length - own - unknownAcc > 0 ? `${g.usable.length - own - unknownAcc} mit anderen Konten` : '',
+                      unknownAcc > 0 ? `${unknownAcc} Konto unbekannt` : ''].filter(x => !!x);
                     return (
                       <>
                         {owners && (
@@ -226,8 +229,7 @@ export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
                         {g.usable.length > 0 && (
                           <Text variant="small" className={styles.muted} block>
                             {g.usable.length} verwendbare Verbindung{g.usable.length === 1 ? '' : 'en'}
-                            {own === g.usable.length ? ` (${own === 1 ? 'mit deinem Konto' : 'alle mit deinem Konto'})`
-                              : own > 0 ? ` (${own} mit deinem Konto, ${g.usable.length - own} mit anderen Konten)` : ' (mit anderen Konten)'}
+                            {own === g.usable.length ? ` (${own === 1 ? 'mit deinem Konto' : 'alle mit deinem Konto'})` : ` (${parts.join(', ')})`}
                           </Text>
                         )}
                       </>

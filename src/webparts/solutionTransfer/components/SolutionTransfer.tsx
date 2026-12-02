@@ -22,7 +22,7 @@ import { RightsHelpPanel } from './RightsHelpPanel';
 import { AddEnvironmentDialog } from './AddEnvironmentDialog';
 import { AccessCheckView, ContentSummary, DependencyReportView } from './PreflightViews';
 import { isDefaultEnvironment } from '../services/environments';
-import { attachSourceOwners, isOwnConnection, ownerMismatches, preferredConnection, refreshedConnection } from '../services/connectionOwner';
+import { attachSourceOwners, isOwnConnection, ownerMismatches, preferredConnection, refreshedConnection, runAccount } from '../services/connectionOwner';
 import { readNoAccess, writeNoAccess } from './noAccessStore';
 import { filterEnvironmentsByRole } from '../services/EnvironmentRoleFilter';
 import { environmentHint, IEnvFilterInfo } from './environmentHint';
@@ -46,6 +46,7 @@ import { CheckOverview, CheckState, ICheckTile } from './CheckOverview';
 import { OptionCards } from './OptionCards';
 import { ImportOptions } from './ImportOptions';
 import { MoveConfirm, MovePlanView, useMovePlan } from './MovePlanView';
+import { UpgradeLossView, useUpgradeLoss } from './UpgradeCheck';
 import { ICleanupReport } from '../services/movePlan';
 import { jumpTo } from './jump';
 import { Section, SectionStatus } from './Section';
@@ -497,7 +498,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         const apiName = PowerPlatformService.apiNameFromConnectorId(r.connectorId).toLowerCase();
         const matching = conns.filter(c => c.apiName.toLowerCase() === apiName && PowerPlatformService.isUsable(c));
         const kept = keepSelection[r.logicalName.toLowerCase()];
-        if (kept && matching.some(c => c.id === kept)) {
+        if (kept === '') {
+          selection[r.logicalName.toLowerCase()] = ''; // bewusst „nicht zuordnen“ bleibt
+        } else if (kept && matching.some(c => c.id === kept)) {
           selection[r.logicalName.toLowerCase()] = kept;
         } else if (r.targetConnectionId && matching.some(c => c.id === r.targetConnectionId)) {
           selection[r.logicalName.toLowerCase()] = r.targetConnectionId;
@@ -736,14 +739,20 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   // übertragen. Erst anbieten, wenn der Inhalt sicher gelesen ist (lädt noch / Fehler → ausgeblendet).
   const moveAvailable = !isObjectMode && !!solution && !solution.ismanaged && !!content && !contentLoading && !contentError &&
     !content.hasTables && content.hasTableData === false;
+  // Nur abwählen, wenn feststeht, dass Verschieben nicht geht – nicht, während der Inhalt (neu) geladen wird
+  const moveImpossible = isObjectMode || !solution || solution.ismanaged ||
+    (!!content && !contentLoading && (content.hasTables || content.hasTableData !== false));
   React.useEffect(() => {
-    if (!moveAvailable && options.deleteSourceAfter) {
+    if (moveImpossible && options.deleteSourceAfter) {
       setOptions(o => ({ ...o, deleteSourceAfter: false }));
     }
-  }, [moveAvailable, options.deleteSourceAfter]);
+  }, [moveImpossible, options.deleteSourceAfter]);
   const moveActive = moveAvailable && options.deleteSourceAfter === true;
   const move = useMovePlan(aadHttpClientFactory, source, solution, moveActive);
   const [moveConfirmed, setMoveConfirmed] = React.useState(false);
+  const upgradeCheck = useUpgradeLoss(aadHttpClientFactory, source, target, solution, targetSolution || undefined, options.upgrade && !isObjectMode);
+  const [upgradeLossAccepted, setUpgradeLossAccepted] = React.useState(false);
+  React.useEffect(() => setUpgradeLossAccepted(false), [upgradeCheck.lost, upgradeCheck.error]);
   const srcReqs = sourceRequirements(bumpVersion, isObjectMode, moveActive);
   const tgtReqs = targetRequirements({
     solutionExists: !!targetSolution,
@@ -784,6 +793,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     const list: IIssue[] = [];
     if (!solution || !target) {
       return list;
+    }
+    if (options.upgrade && !upgradeLossAccepted && (upgradeCheck.error || (upgradeCheck.lost && upgradeCheck.lost.length > 0))) {
+      list.push({ level: 'error', section: 'optionen', targetId: `${idBase}-sec4`, text: 'Das Upgrade würde im Ziel Teile löschen, die in der Quell-Solution fehlen (oder das ließ sich nicht prüfen) – bitte unter „Optionen“ entscheiden.' });
     }
     if (moveActive && (move.error || (move.plan && (move.plan.tooLarge || move.plan.blockedByTables)))) {
       list.push({ level: 'error', section: 'optionen', targetId: `${idBase}-sec4`, text: move.error
@@ -826,8 +838,10 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         const id = connectionSelection[r.logicalName.toLowerCase()] || r.targetConnectionId;
         const c = id ? connections.filter(x => x.id === id)[0] : undefined;
         const label = PowerPlatformService.connectorLabel(PowerPlatformService.apiNameFromConnectorId(r.connectorId));
-        if (c && isOwnConnection(c, currentUser) && personal.indexOf(label) < 0) {
-          personal.push(label);
+        const likelyOwn = !!c && !runAccount(c) && !!currentUser.login && (c.createdByUpn || '').toLowerCase() === currentUser.login.toLowerCase();
+        const l = likelyOwn ? `${label} (vermutlich)` : label;
+        if (c && (isOwnConnection(c, currentUser) || likelyOwn) && personal.indexOf(l) < 0) {
+          personal.push(l);
         }
       });
       if (personal.length > 0) {
@@ -949,11 +963,13 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     return list;
   }, [solution, target, targetSolution, options, bumpVersion, envVars, envVarValues, connRefs, connectionSelection, effectiveVersion,
     sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content, contentError, analysisError, unboundJoined, embeddedConnectors, flowConnError,
-    acceptMissing, connections, currentUser, fromDefault, deletedSolutionId, moveActive, move.plan, move.error]);
+    acceptMissing, connections, currentUser, fromDefault, deletedSolutionId, moveActive, move.plan, move.error, upgradeCheck.lost, upgradeCheck.error,
+    upgradeLossAccepted]);
 
   const hasErrors = issues.some(i => i.level === 'error');
   // Erst starten, wenn alle Prüfungen fertig sind (Rechte, Inhalt → Plug-ins/Rollen, Abhängigkeiten)
-  const checksPending = sourceAccessLoading || targetAccessLoading || contentLoading || depLoading || (moveActive && move.loading);
+  const checksPending = sourceAccessLoading || targetAccessLoading || contentLoading || depLoading || (moveActive && move.loading) ||
+    (options.upgrade && upgradeCheck.loading);
   const objectReady = !isObjectMode || (!!selectedObject && preparedObjectId === selectedObject.id);
   const canTransfer = !!source && !!target && !!solution && objectReady && !analyzing && !checksPending && !running && !preparing && !addingMissing &&
     !hasErrors && targetSolution !== undefined && !analysisError;
@@ -1226,6 +1242,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     setResultKey(runKeyNow);
     setExportFile(undefined);
     setBackupFile(undefined);
+    setSourceBackupFile(undefined);
     setLastTarget(plan.target);
     setRunning(true);
     let sourceDeleted = false;
@@ -1688,6 +1705,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     unboundJoined={unboundJoined}
                     connectionsAnchor={`${idBase}-sec34`}
                     moveAvailable={moveAvailable}
+                    upgradeCheckView={<UpgradeLossView {...upgradeCheck} accepted={upgradeLossAccepted} onAccept={setUpgradeLossAccepted} />}
                     movePlanView={<MovePlanView plan={move.plan} loading={move.loading} error={move.error}
                       sourceName={source ? source.displayName : ''} onReload={move.reload} />}
                   />

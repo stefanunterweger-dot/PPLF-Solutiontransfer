@@ -185,6 +185,11 @@ export class DataverseService {
   public async publishAll(): Promise<void> { await wait(800); }
   public async getUserId(): Promise<string> { return 'me'; }
   public async getEntityTypeCode(): Promise<number> { return 10074; }
+  /** Upgrade-Schutz: Ziel-Solution „Urlaubsantrag“ enthält einen Flow, der in der Quelle fehlt */
+  public async getSolutionRows(): Promise<{ componenttype: number; objectid: string }[]> {
+    await wait(300);
+    return this.isTarget ? [{ componenttype: 29, objectid: 'f-alt' }] : [];
+  }
   public async listObjects(kind: 'flow' | 'app' | 'agent', search: string): Promise<{ items: ITransferObject[]; more: boolean }> {
     await wait(500);
     const data: Record<string, [string, string][]> = {

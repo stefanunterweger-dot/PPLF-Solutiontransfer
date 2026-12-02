@@ -67,6 +67,11 @@ const KeptList: React.FC<{ items: { label: string; text: string }[] }> = ({ item
   );
 };
 
+/** Was nach den Komponenten passiert – passend zur Regel in executeMove (Solution bleibt bei vorübergehenden Gründen). */
+const afterText = (plan: IMovePlan): string => plan.kept.some(k => !k.keep.final)
+  ? ' – die Solution selbst bleibt bestehen, weil einige Teile noch nicht sicher geprüft werden konnten.'
+  : ', danach die Solution selbst und Verbindungen, die sonst niemand nutzt.';
+
 const kindOf = (k: { item: { kind?: keyof typeof MOVE_KIND_LABELS; componentType: number; name: string } }): string =>
   `${k.item.kind ? MOVE_KIND_LABELS[k.item.kind].one : DataverseService.componentTypeLabel(k.item.componentType, true)} „${k.item.name}“`;
 
@@ -100,8 +105,7 @@ export const MovePlanView: React.FC<{ plan?: IMovePlan; loading: boolean; error?
     <Stack tokens={{ childrenGap: 6 }} className={styles.movePlan}>
       <Text variant="small" block>
         <Icon iconName="Delete" aria-hidden="true" /> Nach erfolgreichem Import wird in „{sourceName}“ gelöscht:{' '}
-        <strong>{plan.toDelete.length > 0 ? countByKind(plan.toDelete) : 'nichts'}</strong>
-        {plan.toDelete.length > 0 && ', danach die Solution selbst und Verbindungen, die sonst niemand nutzt.'}
+        <strong>{plan.toDelete.length > 0 ? countByKind(plan.toDelete) : 'keine Komponenten'}</strong>{afterText(plan)}
       </Text>
       {plan.toDelete.length > 0 && (
         <Text variant="small" className={styles.muted} block>
@@ -116,8 +120,9 @@ export const MovePlanView: React.FC<{ plan?: IMovePlan; loading: boolean; error?
       )}
       <Text variant="small" className={styles.muted} block>
         Vor dem Löschen prüft das Webpart erneut und gleicht mit dem Ziel ab: Gelöscht wird nur, was dort angekommen ist
-        (Flows eingeschaltet, Verbindungsreferenzen zugeordnet, Umgebungsvariablen mit Wert). Verbindungen werden nur gelöscht,
-        wenn sie dir gehören, nicht geteilt sind und nachweislich niemand sonst sie nutzt. Gelöschte Flows kann ein Admin
+        (Flows eingeschaltet, Verbindungsreferenzen zugeordnet, Umgebungsvariablen mit Wert, Agents bereitgestellt und – wenn
+        in der Quelle veröffentlicht – auch dort veröffentlicht). Verbindungen werden nur gelöscht, wenn sie dir gehören,
+        nicht geteilt sind und nachweislich niemand sonst sie nutzt. Gelöschte Flows kann ein Admin
         21 Tage lang wiederherstellen; alles andere nur über die exportierte Datei.
       </Text>
     </Stack>
@@ -135,7 +140,7 @@ export const MoveConfirm: React.FC<{ plan?: IMovePlan; sourceName: string; manag
       <Stack tokens={{ childrenGap: 6 }}>
         <Text block>
           <strong>Verschieben:</strong> Nach erfolgreichem Import wird in „{sourceName}“ gelöscht:{' '}
-          {plan.toDelete.length > 0 ? countByKind(plan.toDelete) : 'keine Komponenten'}, danach die Solution und ungenutzte Verbindungen.
+          {plan.toDelete.length > 0 ? countByKind(plan.toDelete) : 'keine Komponenten'}{afterText(plan)}
           {plan.kept.length > 0 && ` ${plan.kept.length} Teil${plan.kept.length === 1 ? ' bleibt' : 'e bleiben'} bestehen (siehe Optionen).`}
         </Text>
         <Text variant="small" block>
