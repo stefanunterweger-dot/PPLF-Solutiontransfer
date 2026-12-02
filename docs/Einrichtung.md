@@ -57,7 +57,7 @@ Ohne Liste funktioniert alles, nur der Reiter „Verlauf“ bleibt leer.
 ```
 
 - Fragt die **Client ID deiner bestehenden PnP-App-Registrierung** ab (oder `-ClientId` angeben) und meldet sich interaktiv an.
-- Legt die Liste „Solution Transfers“ (anderer Name mit `-ListTitle`) mit allen Spalten, Ansichten und Indizes an. Ist die Liste schon da, ergänzt es nur fehlende Spalten, Indizes und die Ansicht „Fehlgeschlagen“ – vorhandene Spalten und die Standardansicht bleiben unverändert. Die Einstellung „nur eigene Einträge“ setzt es in jedem Fall.
+- Legt die Liste „Solution Transfers“ (anderer Name mit `-ListTitle`) mit allen Spalten, Ansichten und Indizes an. Ist die Liste schon da, ergänzt es nur fehlende Spalten, Indizes und die Ansicht „Fehlgeschlagen“ – vorhandene Spalten bleiben unverändert, und eine bereits angepasste Standardansicht (sortiert nach „Erstellt“) wird nicht angefasst. Die Einstellung „nur eigene Einträge“ setzt es in jedem Fall. Ein abgebrochener Lauf kann einfach wiederholt werden.
 - Zugriff auf Elementebene: **Jede Person sieht und bearbeitet nur ihre eigenen Einträge**, Website-Besitzer sehen alle. Das Webpart filtert zusätzlich selbst nach der angemeldeten Person.
 - Hinweis: Weil jede Person ihre eigenen Einträge bearbeiten kann, ist die Liste ein Verlauf, kein manipulationssicheres Prüfprotokoll. Für Revisionszwecke den Power-Platform-Verlauf („Solutions → Verlauf“) bzw. das Microsoft-Purview-Überwachungsprotokoll nutzen.
 

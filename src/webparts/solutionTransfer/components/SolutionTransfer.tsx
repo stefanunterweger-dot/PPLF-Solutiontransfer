@@ -752,6 +752,14 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     if (analysisError) {
       list.push({ level: 'error', text: `Die Prüfung im Ziel ist fehlgeschlagen: ${analysisError}`, targetId: `${idBase}-sec2` });
     }
+    if (contentError) {
+      // Ohne Inhalt ist der Rechte-Bedarf im Ziel (Plug-ins, Rollen, Tabellen) unbekannt → lieber nicht starten
+      list.push({
+        level: 'error',
+        text: `Der Inhalt konnte nicht gelesen werden (${contentError}). Bitte ${isObjectMode ? '„Andere Auswahl“ und neu vorbereiten' : '„Solutions neu laden“'} oder später erneut versuchen.`,
+        targetId: `${idBase}-sec31`
+      });
+    }
     if (content && content.total === 0) {
       list.push({ level: 'warning', text: `${isObjectMode ? 'Das Transfer-Paket' : 'Die Solution'} ist leer – es würde nichts übertragen.`, targetId: `${idBase}-sec31` });
     }
@@ -859,7 +867,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     return list;
   }, [solution, target, targetSolution, options, bumpVersion, envVars, envVarValues, connRefs, connectionSelection, effectiveVersion,
-    sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content, analysisError, unboundJoined, embeddedConnectors, flowConnError]);
+    sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content, contentError, analysisError, unboundJoined, embeddedConnectors, flowConnError]);
 
   const hasErrors = issues.some(i => i.level === 'error');
   // Erst starten, wenn alle Prüfungen fertig sind (Rechte, Inhalt → Plug-ins/Rollen, Abhängigkeiten)
@@ -1103,7 +1111,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       kind: kind || 'solution',
       object: isObjectMode && selectedObject && preparedObjectId === selectedObject.id ? selectedObject : undefined,
       // Einzelobjekte ohne Tabellen/Formulare brauchen kein "Alle Anpassungen veröffentlichen" im Ziel
-      skipTargetPublish: isObjectMode && !content?.hasTables
+      // Nur überspringen, wenn sicher bekannt ist, dass keine Tabellen dabei sind
+      skipTargetPublish: isObjectMode && !!content && !content.hasTables
     };
     if (isObjectMode && !plan.object) {
       return;
@@ -1313,7 +1322,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                           const svc = DataverseService.get(aadHttpClientFactory, source.instanceUrl);
                           svc.invalidateAnalysis();
                           // Rechte nur neu prüfen, wenn sie nicht in Ordnung waren (z. B. Rolle inzwischen vergeben)
-                          if (sourceAccess && sourceAccess.status !== 'ok') {
+                          if (sourceAccess && (sourceAccess.status !== 'ok' || sourceBlocked)) {
                             svc.clearAccessCache();
                             setAccessReload(x => x + 1);
                           }
@@ -1473,6 +1482,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                         onCreateClicked={() => setWaitingForConnection(true)}
                         onRefresh={() => { refreshConnections().catch(() => undefined); }}
                         embeddedConnectors={embeddedConnectors}
+                        embeddedError={flowConnError}
                       />
                     </div>
                   </Stack>

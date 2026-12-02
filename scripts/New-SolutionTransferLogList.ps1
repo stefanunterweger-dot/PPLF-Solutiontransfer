@@ -57,7 +57,7 @@ if (-not $list) {
     Set-PnPField -List $list -Identity 'Title' -Values @{ Title = 'Solution' } | Out-Null
 }
 else {
-    Write-Host "Liste '$ListTitle' existiert bereits – ergänze fehlende Spalten, Indizes und Ansichten (bestehende Spalten und Ansichten bleiben unverändert)." -ForegroundColor Cyan
+    Write-Host "Liste '$ListTitle' existiert bereits – ergänze fehlende Spalten, Indizes und Ansichten (bestehende Spalten und angepasste Ansichten bleiben unverändert)." -ForegroundColor Cyan
 }
 
 # Interne Namen müssen zu src/webparts/solutionTransfer/services/LogService.ts (LOG_FIELDS) passen
@@ -79,12 +79,11 @@ foreach ($f in $fields) {
         Write-Host "  Spalte $($f.Name) vorhanden" -ForegroundColor DarkGray
         continue
     }
-    if ($f.Type -eq 'Choice') {
-        Add-PnPField -List $list -InternalName $f.Name -DisplayName $f.Display -Type Choice -Choices $f.Choices -AddToDefaultView | Out-Null
-    }
-    else {
-        Add-PnPField -List $list -InternalName $f.Name -DisplayName $f.Display -Type $f.Type -AddToDefaultView | Out-Null
-    }
+    # Nur bei neuer Liste in die Standardansicht aufnehmen – eine angepasste Ansicht einer bestehenden Liste bleibt unverändert
+    $addArgs = @{ List = $list; InternalName = $f.Name; DisplayName = $f.Display; Type = $f.Type }
+    if ($f.Type -eq 'Choice') { $addArgs.Choices = $f.Choices }
+    if ($isNew) { $addArgs.AddToDefaultView = $true }
+    Add-PnPField @addArgs | Out-Null
     Write-Host "  Spalte $($f.Name) angelegt" -ForegroundColor Green
 }
 
@@ -106,10 +105,11 @@ foreach ($indexField in @('Author', 'Created')) {
     }
 }
 
-# Standardansicht: neueste zuerst (nur bei neuer Liste – eine angepasste Ansicht bleibt unverändert)
+# Standardansicht: neueste zuerst. Eine bereits angepasste Ansicht (nach "Erstellt" sortiert) bleibt unverändert.
 $viewFields = @('Title', 'PPLFTransferType', 'PPLFSolutionVersion', 'PPLFSourceEnvironment', 'PPLFTargetEnvironment', 'PPLFManaged', 'PPLFStatus', 'PPLFDurationSec', 'Author', 'Created')
-if ($isNew) {
-    $view = Get-PnPView -List $list | Where-Object { $_.DefaultView } | Select-Object -First 1
+# Greift auch bei einem Wiederholungslauf nach einem abgebrochenen ersten Lauf
+$view = Get-PnPView -List $list | Where-Object { $_.DefaultView } | Select-Object -First 1
+if ($isNew -or ($view.ViewQuery -notmatch 'Name="Created"')) {
     Set-PnPView -List $list -Identity $view.Id -Fields $viewFields -Values @{
         ViewQuery = '<OrderBy><FieldRef Name="Created" Ascending="FALSE" /></OrderBy>'
         RowLimit  = 100

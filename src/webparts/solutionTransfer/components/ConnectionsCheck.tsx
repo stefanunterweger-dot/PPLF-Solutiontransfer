@@ -21,6 +21,8 @@ export interface IConnectionsCheckProps {
   onRefresh: () => void;
   /** Flow: Connectoren, deren Verbindung direkt im Flow steckt (ohne Verbindungsreferenz) */
   embeddedConnectors?: string[];
+  /** Flow: Ob Verbindungen direkt eingebettet sind, konnte nicht geprüft werden */
+  embeddedError?: boolean;
 }
 
 /** Hinweis: Diese Verbindungen setzt das Webpart im Ziel nicht automatisch. */
@@ -117,6 +119,14 @@ export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
   }
   const embedded = props.embeddedConnectors || [];
   if (connRefs.length === 0) {
+    if (props.embeddedError && embedded.length === 0) {
+      return (
+        <MessageBar messageBarType={MessageBarType.warning} isMultiline>
+          Ob der Flow Verbindungen direkt (ohne Verbindungsreferenz) nutzt, konnte nicht geprüft werden. Nach dem Transfer im Ziel
+          kontrollieren, ob der Flow eingeschaltet ist und seine Verbindungen passen.
+        </MessageBar>
+      );
+    }
     return embedded.length > 0 ? <EmbeddedHint apis={embedded} /> : (
       <Text className={styles.muted} block>
         <Icon iconName="CompletedSolid" className={styles.done} ariaLabel="in Ordnung" /> Es werden keine Verbindungsreferenzen
