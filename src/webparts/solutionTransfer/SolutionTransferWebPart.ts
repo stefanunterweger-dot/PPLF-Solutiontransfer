@@ -48,6 +48,8 @@ export interface ISolutionTransferWebPartProps extends IDesignSettings {
   helpUrl: string;
   diagnosticsMode: boolean;
   defaultManaged: boolean;
+  /** Stand der Standardwerte (2 = „nicht verwaltet“ als Standard-Exportart) */
+  optionsVersion?: number;
   allowProductionTarget: boolean;
   allowUnmanagedToProduction: boolean;
   /** Ausgeblendete Solutions: ein Muster je Zeile (eindeutiger Name, * als Platzhalter) */
@@ -86,6 +88,11 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
     // Neuer App-Name: ein unverändert übernommener alter Standardtitel wird ersetzt (eigene Titel bleiben)
     if (typeof this.properties.title === 'string' && PREVIOUS_APP_NAMES.indexOf(this.properties.title.trim()) >= 0) {
       this.properties.title = APP_NAME;
+    }
+    // Neuer Standard: „nicht verwaltet“ (einmalig für bestehende Webparts; danach gilt die Einstellung)
+    if (!(Number(this.properties.optionsVersion) >= 2)) {
+      this.properties.defaultManaged = false;
+      this.properties.optionsVersion = 2;
     }
     // Bestehende Webparts: „nur eigene in der Standardumgebung“ ist standardmäßig an
     if (typeof this.properties.ownOnlyInDefault !== 'boolean') {
@@ -158,7 +165,7 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
       logListId: isGuid(this.properties.logListId) ? this.properties.logListId : '',
       helpUrl: safeHttpsUrl(this.properties.helpUrl),
       diagnosticsMode: !!this.properties.diagnosticsMode,
-      defaultManaged: this.properties.defaultManaged !== false,
+      defaultManaged: this.properties.defaultManaged === true,
       allowProductionTarget: this.properties.allowProductionTarget !== false,
       allowUnmanagedToProduction: !!this.properties.allowUnmanagedToProduction,
       hiddenSolutions: parseHiddenPatterns(this.properties.hiddenSolutions),

@@ -674,3 +674,23 @@ describe('Vollständigkeit: fehlende Teile hinzufügen und gezielt veröffentlic
       '<webresources><webresource>{bbbbbbbb-0000-0000-0000-000000000002}</webresource></webresources></importexportxml>');
   });
 });
+
+describe('Besitzer einer Verbindung', () => {
+  const co = require('./connectionOwner') as typeof import('./connectionOwner');
+  const conn = (createdBy: string, createdByUpn?: string): import('../models/types').IConnection =>
+    ({ id: 'c', displayName: 'x', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy, createdByUpn });
+  const me = { displayName: 'Stefan Unterweger', login: 'Stefan.Unterweger@contoso.com' };
+
+  it('erkennt die eigene Verbindung am Anmeldenamen, sonst am Anzeigenamen', () => {
+    expect(co.isOwnConnection(conn('Stefan Unterweger', 'stefan.unterweger@contoso.com'), me)).toBe(true);
+    expect(co.isOwnConnection(conn('Stefan Unterweger', 'svc@contoso.com'), me)).toBe(false);
+    expect(co.isOwnConnection(conn('Stefan Unterweger'), me)).toBe(true);
+    expect(co.isOwnConnection(conn('Service Account', 'svc-powerplatform@contoso.com'), me)).toBe(false);
+  });
+
+  it('beschreibt das Konto, mit dem die Aktionen laufen', () => {
+    expect(co.ownerLabel(conn('Stefan Unterweger', 'stefan.unterweger@contoso.com'), me)).toBe('deine Verbindung');
+    expect(co.ownerLabel(conn('Service Account', 'svc-powerplatform@contoso.com'), me)).toBe('Service Account');
+    expect(co.ownerLabel(conn('', 'svc@contoso.com'), me)).toBe('svc@contoso.com');
+  });
+});

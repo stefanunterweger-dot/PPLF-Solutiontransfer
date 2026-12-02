@@ -1,6 +1,6 @@
 # Einrichtung – was vorbereitet werden muss
 
-Checkliste für die Inbetriebnahme des Webparts **PPLF Power Platform Transfer** (Version 1.3.0.0).
+Checkliste für die Inbetriebnahme des Webparts **PPLF Power Platform Transfer** (Version 1.3.1.0).
 Alles läuft **im Namen der angemeldeten Person** über **delegierte** Berechtigungen – keine eigene App-Registrierung,
 kein Client Secret, keine Anwendungsberechtigungen, keine CoE-Tabellen.
 
@@ -70,7 +70,7 @@ Seite bearbeiten → **+** → „Power Platform Transfer“ → Stift-Symbol:
 |---|---|
 | Protokoll-Liste | die Liste aus Schritt 3 |
 | Link für Rechte-Anfrage | Formular oder Ticket-Link, über den Benutzer fehlende Rollen anfragen |
-| Standardmäßig als verwaltet exportieren | Ja |
+| Standardmäßig als verwaltet exportieren | Nein (Standard „Nicht verwaltet“; bei Produktion automatisch „Verwaltet“; aus der Standardumgebung nur „Nicht verwaltet“) |
 | In der Standardumgebung nur eigene Solutions, Flows, Apps und Agents | An (in der Standardumgebung nur selbst angelegte Solutions und eigene Flows/Apps/Agents; andere Umgebungen unverändert) |
 | Ausgeblendete Solutions | Standard lassen (Microsoft-Lists- und SharePoint-Bibliotheksvorlagen). Weitere Muster über Diagnose → „Solution-Namen auswerten“ → „Noch nicht ausgeblendete Muster kopieren“ ergänzen |
 | Import in Produktion erlauben | nach eurer Vorgabe (mit Bestätigung) |

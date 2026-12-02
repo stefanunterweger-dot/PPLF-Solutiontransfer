@@ -22,6 +22,8 @@ import { RightsHelpPanel } from './RightsHelpPanel';
 import { AddEnvironmentDialog } from './AddEnvironmentDialog';
 import { AccessCheckView, ContentSummary, DependencyReportView } from './PreflightViews';
 import { isDefaultEnvironment } from '../services/environments';
+import { isOwnConnection } from '../services/connectionOwner';
+import { readNoAccess, writeNoAccess } from './noAccessStore';
 import { filterEnvironmentsByRole } from '../services/EnvironmentRoleFilter';
 import { environmentHint, IEnvFilterInfo } from './environmentHint';
 import { DataverseService } from '../services/DataverseService';
@@ -61,54 +63,6 @@ function targetListUrl(kind: TransferKind | undefined, envId: string): string {
     case 'app': return `https://make.powerapps.com/environments/${env}/apps`;
     case 'agent': return `https://copilotstudio.microsoft.com/environments/${env}/bots`;
     default: return PowerPlatformService.makerSolutionsUrl(envId);
-  }
-}
-
-/** Merker „kein Zugriff“: je Benutzer im Browser, 24 Stunden gültig („Umgebungen neu laden“ setzt ihn zurück). */
-const NO_ACCESS_TTL_MS = 24 * 60 * 60 * 1000;
-
-function noAccessKey(user: string): string {
-  return `pplf-solutiontransfer-noaccess-v2|${(user || '').toLowerCase()}`;
-}
-
-/** Gespeicherte Merker lesen: je Umgebung mit eigenem Zeitpunkt; abgelaufene fallen weg. */
-function readNoAccessTimes(user: string): Record<string, number> {
-  const result: Record<string, number> = {};
-  try {
-    const raw = localStorage.getItem(noAccessKey(user));
-    const parsed = raw ? JSON.parse(raw) as { ids?: unknown } : undefined;
-    const ids = parsed && parsed.ids && typeof parsed.ids === 'object' && !Array.isArray(parsed.ids) ? parsed.ids as Record<string, unknown> : {};
-    const now = Date.now();
-    Object.keys(ids).forEach(id => {
-      const t = ids[id];
-      if (typeof t === 'number' && now - t >= 0 && now - t < NO_ACCESS_TTL_MS) {
-        result[id] = t;
-      }
-    });
-  } catch {
-    // Speicher nicht verfügbar
-  }
-  return result;
-}
-
-function readNoAccess(user: string): Set<string> {
-  return new Set<string>(Object.keys(readNoAccessTimes(user)));
-}
-
-/** Merker schreiben: neue Umgebungen bekommen den aktuellen Zeitpunkt, bestehende behalten ihren (keine Verlängerung). */
-function writeNoAccess(user: string, ids: Set<string>): void {
-  try {
-    const known = readNoAccessTimes(user);
-    const next: Record<string, number> = {};
-    let count = 0;
-    ids.forEach(id => { next[id] = known[id] || Date.now(); count++; });
-    if (count === 0) {
-      localStorage.removeItem(noAccessKey(user));
-    } else {
-      localStorage.setItem(noAccessKey(user), JSON.stringify({ ids: next }));
-    }
-  } catch {
-    // Speicher nicht verfügbar – nur für diese Ansicht merken
   }
 }
 
@@ -335,6 +289,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
 
   // In der Standardumgebung nur eigene Solutions bzw. Flows, Apps und Agents (Webpart-Einstellung, Standard: an)
   const ownOnly = props.ownOnlyInDefault !== false && isDefaultEnvironment(source);
+  // Aus der Standardumgebung nur als bearbeitbare Kopie (nicht verwaltet) – „Verwaltet“ entfällt dort
+  const fromDefault = isDefaultEnvironment(source);
+  const currentUser = React.useMemo(() => ({ displayName: props.userDisplayName, login: props.userLogin }), [props.userDisplayName, props.userLogin]);
 
   // Solutions der Quelle – bei „Solutions neu laden“ (gleiche Quelle) bleibt die Auswahl erhalten
   const solSourceRef = React.useRef<string | undefined>();
@@ -850,9 +807,32 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       list.push({ level: 'error', text: `Import in Produktionsumgebungen ist in den Webpart-Einstellungen deaktiviert${prodSuffix}.` });
     }
     if (isProd && !options.managed && !props.allowUnmanagedToProduction) {
-      list.push({ level: 'error', section: 'optionen', targetId: `${idBase}-sec4`, text: isObjectMode
-        ? `In Produktionsumgebungen ist nur die „Fertige, schreibgeschützte Version“ erlaubt${prodSuffix} – bitte unter „Optionen“ auswählen.`
-        : `Nicht verwaltete Solutions dürfen nicht in Produktion importiert werden${prodSuffix}. Bitte "Verwaltet" wählen.` });
+      list.push({ level: 'error', section: 'optionen', targetId: `${idBase}-sec4`, text: fromDefault
+        ? `Aus der Standardumgebung ist nur eine bearbeitbare Kopie (nicht verwaltet) möglich, in Produktion ist das nicht erlaubt${prodSuffix}. ` +
+          'Bitte zuerst in eine Entwicklungsumgebung übertragen und von dort weiter.'
+        : isObjectMode
+          ? `In Produktionsumgebungen ist nur die „Fertige, schreibgeschützte Version“ erlaubt${prodSuffix} – bitte unter „Optionen“ auswählen.`
+          : `Nicht verwaltete Solutions dürfen nicht in Produktion importiert werden${prodSuffix}. Bitte "Verwaltet" wählen.` });
+    }
+    if (isProd) {
+      // In Produktion sollten Flows nicht mit persönlichen Verbindungen laufen
+      const personal: string[] = [];
+      connRefs.forEach(r => {
+        const id = connectionSelection[r.logicalName.toLowerCase()] || r.targetConnectionId;
+        const c = id ? connections.filter(x => x.id === id)[0] : undefined;
+        const label = PowerPlatformService.connectorLabel(PowerPlatformService.apiNameFromConnectorId(r.connectorId));
+        if (c && isOwnConnection(c, currentUser) && personal.indexOf(label) < 0) {
+          personal.push(label);
+        }
+      });
+      if (personal.length > 0) {
+        list.push({
+          level: 'warning',
+          text: `In Produktion ${personal.length === 1 ? 'läuft' : 'laufen'} ${personal.join(', ')} mit deiner persönlichen Verbindung. ` +
+            'Empfehlung: die Verbindung eines Service-Kontos verwenden – sonst stoppt der Flow, wenn dein Konto deaktiviert wird.',
+          targetId: `${idBase}-sec34`
+        });
+      }
     }
     if (bumpVersion && !isValidVersion(options.newVersion)) {
       list.push({ level: 'error', section: 'optionen', targetId: `${idBase}-sec4`, text: `"${options.newVersion}" ist keine gültige Versionsnummer (z. B. 1.0.0.1).` });
@@ -953,7 +933,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     return list;
   }, [solution, target, targetSolution, options, bumpVersion, envVars, envVarValues, connRefs, connectionSelection, effectiveVersion,
     sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content, contentError, analysisError, unboundJoined, embeddedConnectors, flowConnError,
-    acceptMissing]);
+    acceptMissing, connections, currentUser, fromDefault]);
 
   const hasErrors = issues.some(i => i.level === 'error');
   // Erst starten, wenn alle Prüfungen fertig sind (Rechte, Inhalt → Plug-ins/Rollen, Abhängigkeiten)
@@ -1144,17 +1124,25 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     { base: designCtx.design.headerBase, line: '#FFFFFF', accent: designCtx.design.settings.primaryColor }
   ) : undefined;
 
-  // Objektmodus: In Produktion ist nur die schreibgeschützte Version erlaubt → automatisch umstellen
+  // In Produktion ist (ohne Freigabe in den Einstellungen) nur „verwaltet“ erlaubt → automatisch umstellen.
+  // Aus der Standardumgebung gibt es „verwaltet“ nicht → dort immer nicht verwaltet.
   const [autoManagedHint, setAutoManagedHint] = React.useState(false);
   React.useEffect(() => {
+    if (fromDefault) {
+      if (options.managed) {
+        setOptions(o => ({ ...o, managed: false }));
+      }
+      setAutoManagedHint(false);
+      return;
+    }
     const blocked = isProd && !props.allowUnmanagedToProduction;
-    if (isObjectMode && blocked && !options.managed) {
+    if (blocked && !options.managed) {
       setOptions(o => ({ ...o, managed: true }));
       setAutoManagedHint(true);
     } else if (!blocked) {
       setAutoManagedHint(false);
     }
-  }, [isObjectMode, isProd, props.allowUnmanagedToProduction]);
+  }, [isObjectMode, isProd, props.allowUnmanagedToProduction, fromDefault]);
 
   // ------------------------------------------------------------ Ausführen
 
@@ -1586,6 +1574,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                         onRefresh={() => { refreshConnections().catch(() => undefined); }}
                         embeddedConnectors={embeddedConnectors}
                         embeddedError={flowConnError}
+                        currentUser={currentUser}
                       />
                     </div>
                   </Stack>
@@ -1599,18 +1588,28 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       label={isObjectMode ? 'Im Ziel anlegen als' : 'Exportieren als'}
                       selectedKey={options.managed ? 'managed' : 'unmanaged'}
                       disabled={running}
-                      options={isObjectMode ? [
+                      options={(isObjectMode ? [
                         { key: 'unmanaged', icon: 'Edit', title: 'Bearbeitbare Kopie', badge: unmanagedAllowed ? 'Empfohlen' : undefined,
                           text: unmanagedAllowed ? 'Nicht verwaltet – du kannst im Ziel weiterarbeiten. Ideal für Test.' : 'In Produktion nicht erlaubt.',
                           disabled: !unmanagedAllowed },
                         { key: 'managed', icon: 'Lock', title: 'Fertige Version', text: 'Verwaltet und schreibgeschützt – für Produktion.' }
                       ] : [
-                        { key: 'managed', icon: 'Lock', title: 'Verwaltet', badge: 'Empfohlen', text: 'Schreibgeschützt im Ziel – für Test und Produktion.' },
                         { key: 'unmanaged', icon: 'Edit', title: 'Nicht verwaltet',
-                          text: unmanagedAllowed ? 'Im Ziel bearbeitbar – nur für Entwicklung.' : 'In Produktion nicht erlaubt.', disabled: !unmanagedAllowed }
-                      ]}
-                      onChange={k => setOptions({ ...options, managed: k === 'managed' })}
+                          text: unmanagedAllowed ? 'Im Ziel bearbeitbar – für Entwicklung.' : 'In Produktion nicht erlaubt.', disabled: !unmanagedAllowed },
+                        { key: 'managed', icon: 'Lock', title: 'Verwaltet', badge: 'Empfohlen', text: 'Schreibgeschützt im Ziel – für Test und Produktion.' }
+                      ]).filter(o => o.key !== 'managed' || !fromDefault)}
+                      onChange={k => setOptions({ ...options, managed: k === 'managed' && !fromDefault })}
                     />
+                    {fromDefault && (
+                      <Text variant="small" className={styles.muted}>
+                        Aus der Standardumgebung ist nur eine bearbeitbare Kopie (nicht verwaltet) möglich.
+                      </Text>
+                    )}
+                    {autoManagedHint && !isObjectMode && (
+                      <Text variant="small" className={styles.muted}>
+                        Für Produktionsumgebungen ist nur „Verwaltet“ erlaubt – es wurde automatisch ausgewählt.
+                      </Text>
+                    )}
                     {!isObjectMode && (<>
                     <Checkbox
                       label="Version in der Quelle vor dem Export erhöhen"
@@ -1739,6 +1738,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       onConnectionChange={(k, v) => setConnectionSelection(prev => ({ ...prev, [k]: v }))}
                       onReloadConnections={() => { refreshConnections().catch(() => undefined); }}
                       onCreateClicked={() => setWaitingForConnection(true)}
+                      currentUser={currentUser}
                     />
                   )}
                 </Section>

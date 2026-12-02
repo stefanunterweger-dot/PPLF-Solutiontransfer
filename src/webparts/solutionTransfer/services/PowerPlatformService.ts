@@ -324,7 +324,8 @@ export class PowerPlatformService {
         apiName,
         connectorDisplayName: this._connectorNames.get(apiName) || apiName.replace(/^shared_/, ''),
         status,
-        createdBy: c.properties.createdBy?.displayName || c.properties.createdBy?.userPrincipalName || ''
+        createdBy: c.properties.createdBy?.displayName || c.properties.createdBy?.userPrincipalName || '',
+        createdByUpn: c.properties.createdBy?.userPrincipalName || ''
       };
     });
   }

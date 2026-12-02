@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { DefaultButton, Icon, Link, MessageBar, MessageBarType, Spinner, SpinnerSize, Stack, Text } from '@fluentui/react';
 import { IConnection, IConnectionReference } from '../models/types';
+import { ICurrentUser, isOwnConnection, ownerLabel } from '../services/connectionOwner';
 import { PowerPlatformService } from '../services/PowerPlatformService';
 import styles from './SolutionTransfer.module.scss';
 
@@ -23,6 +24,8 @@ export interface IConnectionsCheckProps {
   embeddedConnectors?: string[];
   /** Flow: Ob Verbindungen direkt eingebettet sind, konnte nicht geprüft werden */
   embeddedError?: boolean;
+  /** Angemeldete Person – zeigt, ob eine Verbindung die eigene ist */
+  currentUser?: ICurrentUser;
 }
 
 /** Hinweis: Diese Verbindungen setzt das Webpart im Ziel nicht automatisch. */
@@ -190,11 +193,35 @@ export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
                     {g.status === 'missing' && 'Keine Verbindung im Ziel'}
                     {g.status === 'unknown' && 'Ziel noch nicht gewählt'}
                   </Text>
-                  {hasTarget && g.usable.length > 0 && (
-                    <Text variant="small" className={styles.muted} block>
-                      {g.usable.length} verwendbare Verbindung{g.usable.length === 1 ? '' : 'en'}
-                    </Text>
-                  )}
+                  {hasTarget && (() => {
+                    // Welches Konto steckt hinter den zugeordneten Verbindungen? (Aktionen laufen mit diesem Konto)
+                    const assigned: IConnection[] = [];
+                    g.refs.forEach(r => {
+                      const id = props.connectionSelection[r.logicalName.toLowerCase()] || r.targetConnectionId;
+                      const c = id ? props.connections.filter(x => x.id === id)[0] : undefined;
+                      if (c && assigned.indexOf(c) < 0) {
+                        assigned.push(c);
+                      }
+                    });
+                    const owners = assigned.map(c => ownerLabel(c, props.currentUser));
+                    const own = g.usable.filter(c => isOwnConnection(c, props.currentUser)).length;
+                    return (
+                      <>
+                        {owners.length > 0 && (
+                          <Text variant="small" block>
+                            Läuft als: <strong>{owners.filter((o, i) => owners.indexOf(o) === i).join(', ')}</strong>
+                          </Text>
+                        )}
+                        {g.usable.length > 0 && (
+                          <Text variant="small" className={styles.muted} block>
+                            {g.usable.length} verwendbare Verbindung{g.usable.length === 1 ? '' : 'en'}
+                            {own === g.usable.length ? ` (${own === 1 ? 'deine' : 'alle deine'})`
+                              : own > 0 ? ` (${own} deine, ${g.usable.length - own} von anderen Konten)` : ' (von anderen Konten)'}
+                          </Text>
+                        )}
+                      </>
+                    );
+                  })()}
                 </td>
                 <td data-label="Aktion">
                   {hasTarget && targetEnvironmentId && (

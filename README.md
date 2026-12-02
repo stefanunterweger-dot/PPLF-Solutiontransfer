@@ -151,7 +151,7 @@ Das Webpart erklärt das den Benutzern selbst (oben „Welche Rechte brauche ich
   ![Dialog „Umgebung fehlt?“](preview/screenshots/45-umgebung-fehlt.png)
 
 - **„Kein Zugriff“:** Umgebungen, in denen die Prüfung keinen Zugriff ergab, werden ausgegraut und ans Ende sortiert. Der Merker gilt 24 Stunden je Person; „Umgebungen neu laden“ (oben rechts) setzt ihn zurück.
-- **Verbindungen:** Angeboten werden nur Verbindungen, die dem Benutzer gehören oder mit ihm geteilt sind. Fehlende legt er über „Verbindung anlegen“ an.
+- **Verbindungen:** Angeboten werden nur Verbindungen, die dem Benutzer gehören oder mit ihm geteilt sind. Fehlende legt er über „Verbindung anlegen“ an. Bei jeder Verbindung steht, **mit welchem Konto** die Aktionen im Ziel laufen („Läuft als: deine Verbindung“ bzw. z. B. „svc-powerplatform@…“). Bei Zielen vom Typ Produktion weist das Webpart darauf hin, wenn eine persönliche Verbindung gewählt ist (Empfehlung: Service-Konto). Microsoft-365-Verbindungen wie SharePoint oder Outlook lassen sich nicht teilen – eine Service-Konto-Verbindung kann dann nur das Service-Konto selbst zuordnen.
 - **Link für Rechte-Anfrage:** In den Webpart-Einstellungen lässt sich ein Formular- oder Ticket-Link hinterlegen. Er wird Benutzern angezeigt, denen Rechte fehlen.
 
 ### Prüfung vor dem Transfer
@@ -178,7 +178,7 @@ Beim Transfer prüft das Ziel das Paket zusätzlich vorab (`StageSolution`). Feh
 | Einstellung | Standard |
 |---|---|
 | Titel | Power Platform Transfer |
-| Standardmäßig als verwaltet exportieren | Ja |
+| Standardmäßig als verwaltet exportieren | Nein – Standard ist „Nicht verwaltet“ (links); „Verwaltet“ bleibt empfohlen für Test und Produktion. Bei Zielen vom Typ Produktion stellt das Webpart automatisch auf „Verwaltet“ um, solange „Nicht verwaltete Solutions in Produktion“ aus ist. Aus der Standardumgebung gibt es nur „Nicht verwaltet“ |
 | In der Standardumgebung nur eigene Solutions, Flows, Apps und Agents | An – in der Standardumgebung (Default) zeigt das Webpart nur Solutions, die die Person **angelegt** hat (Ersteller), und nur Flows, Apps und Agents, die ihr **gehören** (ohne Umschalter). Gefiltert wird schon beim Abruf. Alle anderen Umgebungen zeigen alle nicht verwalteten Solutions. Hinweis: Das ist eine Einschränkung im Webpart, keine Sperre – über make.powerapps.com bleibt mit passenden Rechten alles erreichbar |
 | Ausgeblendete Solutions | `Work_progress_tracker_*`, `Content_scheduler_*`, `Recruitment_tracker_*` (Microsoft-Lists-Vorlagen) und `Media_library_?????`, `Invoices_?????` (SharePoint-Dokumentbibliothek-Vorlagen „Medienbibliothek“ und „Rechnungen“, genau 5 Zeichen Kürzel) – Solutions, die Microsoft für Vorlagen mit vorgefertigten Flows automatisch anlegt. Eine Zeile je Muster (eindeutiger Name, `*` = beliebig viele Zeichen, `?` = genau ein Zeichen). Muster der Form `Name*` werden schon beim Abruf ausgeschlossen, die übrigen im Browser. Welche Namen in einer Umgebung gehäuft vorkommen, zeigt der Diagnose-Reiter („Solution-Namen auswerten“) |
 | Import in Produktions-Environments erlauben | Ja (mit Bestätigung) |

@@ -65,7 +65,10 @@ export interface IConnection {
   apiName: string;
   connectorDisplayName: string;
   status: string;
+  /** Anzeigename (sonst Anmeldename) der Person, die die Verbindung angelegt hat – die Aktionen laufen mit diesem Konto */
   createdBy: string;
+  /** Anmeldename (UPN) der Person, die die Verbindung angelegt hat */
+  createdByUpn?: string;
 }
 
 export interface ITransferOptions {

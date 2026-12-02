@@ -3,6 +3,7 @@ import {
   Dropdown, IDropdownOption, Link, MessageBar, MessageBarType, Spinner, Stack, Text, TextField, Icon, TooltipHost
 } from '@fluentui/react';
 import { EnvVarType, IConnection, IConnectionReference, IEnvironmentVariable } from '../models/types';
+import { ICurrentUser, ownerLabel } from '../services/connectionOwner';
 import { PowerPlatformService } from '../services/PowerPlatformService';
 import styles from './SolutionTransfer.module.scss';
 
@@ -21,6 +22,8 @@ export interface IParametersSectionProps {
   onConnectionChange: (logicalName: string, connectionId: string) => void;
   onReloadConnections: () => void;
   onCreateClicked: () => void;
+  /** Angemeldete Person – eigene Verbindungen werden als „deine“ gekennzeichnet */
+  currentUser?: ICurrentUser;
 }
 
 const TYPE_LABELS: Record<number, string> = {
@@ -162,7 +165,7 @@ export const ParametersSection: React.FC<IParametersSectionProps> = (props) => {
                   ...matching.map(c => ({
                     key: c.id,
                     disabled: !PowerPlatformService.isUsable(c),
-                    text: `${c.displayName}${c.createdBy ? ` – ${c.createdBy}` : ''}${c.status && c.status !== 'Connected' ? ` (${c.status})` : ''}`
+                    text: `${c.displayName} – läuft als ${ownerLabel(c, props.currentUser)}${c.status && c.status !== 'Connected' ? ` (${c.status})` : ''}`
                   }))
                 ];
                 const selected = connectionSelection[key] || '';

@@ -41,8 +41,8 @@ export class PowerPlatformService {
       : [];
     return [
       ...created,
-      { id: 'conn-sp-1', displayName: 'svc-powerplatform@contoso.com', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy: 'Service Account' },
-      { id: 'conn-sp-2', displayName: 'max.muster@contoso.com', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy: 'Max Muster' },
+      { id: 'conn-sp-1', displayName: 'svc-powerplatform@contoso.com', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy: 'Service Account', createdByUpn: 'svc-powerplatform@contoso.com' },
+      { id: 'conn-sp-2', displayName: 'vorschau@contoso.com', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy: 'Vorschau', createdByUpn: 'vorschau@contoso.com' },
       { id: 'conn-o365', displayName: 'svc-powerplatform@contoso.com', apiName: 'shared_office365', connectorDisplayName: 'Office 365 Outlook', status: 'Connected', createdBy: 'Service Account' }
     ];
   }
