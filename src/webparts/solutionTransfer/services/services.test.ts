@@ -693,4 +693,81 @@ describe('Besitzer einer Verbindung', () => {
     expect(co.ownerLabel(conn('Service Account', 'svc-powerplatform@contoso.com'), me)).toBe('Service Account');
     expect(co.ownerLabel(conn('', 'svc@contoso.com'), me)).toBe('svc@contoso.com');
   });
+  // Fall aus dem Mandanten: SPService läuft in der Quelle über ein Service-Konto, SPUS über die eigene Verbindung
+  const c2 = (id: string, createdBy: string, createdByUpn: string): import('../models/types').IConnection =>
+    ({ id, displayName: createdByUpn, apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy, createdByUpn });
+  const ref = (logicalName: string, sourceConnectionId?: string): import('../models/types').IConnectionReference =>
+    ({ logicalName, displayName: logicalName, connectorId: '/providers/Microsoft.PowerApps/apis/shared_sharepointonline', sourceConnectionId });
+  const sourceConns = [c2('src-svc', 'DWDS Service', 'dwds_s@contoso.com'), c2('src-own', 'Stefan Unterweger', 'stefan.unterweger@contoso.com')];
+
+  it('ermittelt das Konto der Verbindung in der Quelle (nicht sichtbar = gehört jemand anderem)', () => {
+    const refs = co.attachSourceOwners([ref('SPService', 'SRC-SVC'), ref('SPUS', 'src-own'), ref('Fremd', 'src-unbekannt'), ref('Offen')], sourceConns);
+    expect(refs[0].sourceOwner).toEqual({ name: 'DWDS Service', upn: 'dwds_s@contoso.com' });
+    expect(refs[1].sourceOwner?.upn).toBe('stefan.unterweger@contoso.com');
+    expect(refs[2].sourceOwner?.hidden).toBe(true);
+    expect(refs[3].sourceOwner).toBeUndefined();
+    expect(co.sourceOwnerLabel(refs[0].sourceOwner!, me)).toBe('dwds_s@contoso.com');
+    expect(co.sourceOwnerLabel(refs[1].sourceOwner!, me)).toBe('deine Verbindung');
+  });
+
+  it('meldet, wenn im Ziel ein anderes Konto verwendet wird als in der Quelle', () => {
+    const refs = co.attachSourceOwners([ref('SPService', 'src-svc'), ref('SPUS', 'src-own'), ref('Fremd', 'src-unbekannt')], sourceConns);
+    const target = [c2('t-own', 'Stefan Unterweger', 'stefan.unterweger@contoso.com'), c2('t-svc', 'DWDS Service', 'dwds_s@contoso.com')];
+    const allOwn = { spservice: 't-own', spus: 't-own', fremd: 't-own' };
+    const m = co.ownerMismatches(refs, target, allOwn, me);
+    expect(m.map(x => x.ref.logicalName)).toEqual(['SPService', 'Fremd']);
+    expect(m[0].source).toBe('dwds_s@contoso.com');
+    expect(m[0].target).toBe('deine Verbindung');
+    // Mit der Verbindung des Service-Kontos passt es; eine nicht sichtbare Quelle + fremde Verbindung ist nicht feststellbar
+    expect(co.ownerMismatches(refs, target, { spservice: 't-svc', spus: 't-own', fremd: 't-svc' }, me)).toEqual([]);
+  });
+
+  it('belegt bevorzugt die Verbindung mit dem Konto der Quelle vor', () => {
+    const svc = { name: 'DWDS Service', upn: 'dwds_s@contoso.com' };
+    const own = c2('t-own', 'Stefan Unterweger', 'stefan.unterweger@contoso.com');
+    const tsvc = c2('t-svc', 'DWDS Service', 'dwds_s@contoso.com');
+    expect(co.preferredConnection([own, tsvc], svc)?.id).toBe('t-svc');
+    expect(co.preferredConnection([own], svc)?.id).toBe('t-own');
+    expect(co.preferredConnection([own, c2('t-2', 'Max', 'max@contoso.com')], svc)).toBeUndefined();
+    expect(co.preferredConnection([own, tsvc], { name: '', upn: '', hidden: true })).toBeUndefined();
+  });
+
+  it('wechselt nach dem Neuladen auf eine neu angelegte Verbindung mit dem Konto der Quelle', () => {
+    const svc = { name: 'DWDS Service', upn: 'dwds_s@contoso.com' };
+    const own = c2('t-own', 'Stefan Unterweger', 'stefan.unterweger@contoso.com');
+    const tsvc = c2('t-svc', 'DWDS Service', 'dwds_s@contoso.com');
+    expect(co.refreshedConnection('t-own', [own, tsvc], svc, { 't-own': true })).toBe('t-svc');
+    // Bestand die Verbindung schon vorher, bleibt die bewusst getroffene Auswahl
+    expect(co.refreshedConnection('t-own', [own, tsvc], svc, { 't-own': true, 't-svc': true })).toBe('t-own');
+    expect(co.refreshedConnection(undefined, [own, tsvc], svc, { 't-own': true })).toBe('t-svc');
+    expect(co.refreshedConnection(undefined, [own], undefined, { 't-own': true })).toBe('t-own');
+  });
+});
+
+describe('Solution nach dem Import in der Quelle löschen', () => {
+  const ts = require('./TransferService') as typeof import('./TransferService');
+  const env = (id: string): import('../models/types').IEnvironment =>
+    ({ id, displayName: id, sku: 'Sandbox', region: 'europe', instanceUrl: `https://${id}.crm4.dynamics.com`, isDefault: false, isManaged: false });
+  const plan = (deleteSourceAfter: boolean, opts: { target?: boolean; managed?: boolean } = {}): import('./TransferService').ITransferPlan => ({
+    source: env('quelle'),
+    target: opts.target === false ? undefined : env('ziel'),
+    solution: { solutionid: 's1', uniquename: 'pplf_urlaub', friendlyname: 'Urlaub', version: '1.0.0.0', ismanaged: !!opts.managed } as import('../models/types').ISolution,
+    options: { managed: false, overwriteUnmanaged: false, publishWorkflows: true, upgrade: false, backupTarget: false, publishSolution: true, newVersion: '', deleteSourceAfter },
+    envVarValues: [],
+    connectionBindings: []
+  } as unknown as import('./TransferService').ITransferPlan);
+
+  it('ist ein eigener Schritt am Ende – nur bei Transfer, nicht beim reinen Export', () => {
+    const keys = ts.buildSteps(plan(true)).map(s => s.key);
+    expect(keys[keys.length - 1]).toBe('deleteSource');
+    expect(ts.buildSteps(plan(false)).map(s => s.key)).not.toContain('deleteSource');
+    expect(ts.buildSteps(plan(true, { target: false })).map(s => s.key)).not.toContain('deleteSource');
+    expect(ts.buildSteps(plan(true, { managed: true })).map(s => s.key)).not.toContain('deleteSource');
+  });
+
+  it('verlangt das Recht „Solutions löschen“ nur, wenn die Option gewählt ist', () => {
+    const req = (del: boolean, obj: boolean): string[] => preflight.sourceRequirements(false, obj, del).filter(r => r.required).map(r => r.privilege);
+    expect(req(true, false)).toContain('prvDeleteSolution');
+    expect(req(false, false)).not.toContain('prvDeleteSolution');
+  });
 });

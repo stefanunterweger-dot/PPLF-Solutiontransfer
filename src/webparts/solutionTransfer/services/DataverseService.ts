@@ -336,7 +336,8 @@ export class DataverseService {
       result.push(...refs.map(r => ({
         logicalName: r.connectionreferencelogicalname,
         displayName: r.connectionreferencedisplayname || r.connectionreferencelogicalname,
-        connectorId: r.connectorid || ''
+        connectorId: r.connectorid || '',
+        sourceConnectionId: r.connectionid || undefined
       })));
     }
     return result.sort((a, b) => a.displayName.localeCompare(b.displayName, 'de'));

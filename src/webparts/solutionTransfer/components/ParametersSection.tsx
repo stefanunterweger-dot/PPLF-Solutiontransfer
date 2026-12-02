@@ -3,7 +3,7 @@ import {
   Dropdown, IDropdownOption, Link, MessageBar, MessageBarType, Spinner, Stack, Text, TextField, Icon, TooltipHost
 } from '@fluentui/react';
 import { EnvVarType, IConnection, IConnectionReference, IEnvironmentVariable } from '../models/types';
-import { ICurrentUser, ownerLabel } from '../services/connectionOwner';
+import { ICurrentUser, ownerLabel, ownerMismatches, sourceOwnerLabel } from '../services/connectionOwner';
 import { PowerPlatformService } from '../services/PowerPlatformService';
 import styles from './SolutionTransfer.module.scss';
 
@@ -170,11 +170,15 @@ export const ParametersSection: React.FC<IParametersSectionProps> = (props) => {
                 ];
                 const selected = connectionSelection[key] || '';
                 const unresolved = !selected && !r.targetConnectionId;
+                const mismatch = ownerMismatches([r], connections, connectionSelection, props.currentUser)[0];
                 return (
                   <tr key={r.logicalName}>
                     <td>
                       <Text block>{r.displayName}</Text>
                       <Text variant="small" className={styles.muted} block>{PowerPlatformService.connectorLabel(apiName)} · {r.logicalName}</Text>
+                      {r.sourceOwner && (
+                        <Text variant="small" className={styles.muted} block>In der Quelle: {sourceOwnerLabel(r.sourceOwner, props.currentUser)}</Text>
+                      )}
                     </td>
                     <td data-label="Verbindung im Ziel">
                       <Dropdown
@@ -187,6 +191,15 @@ export const ParametersSection: React.FC<IParametersSectionProps> = (props) => {
                       {matching.length === 0 && (
                         <Text variant="small" className={styles.warning} block>
                           <Icon iconName="Warning" /> Keine Verbindung für diesen Connector im Ziel vorhanden (oder nicht mit dir geteilt).{' '}
+                          <Link href={PowerPlatformService.makerNewConnectionUrl(targetEnvironmentId, apiName)} target="_blank" rel="noreferrer" underline onClick={onCreateClicked}>
+                            Verbindung anlegen
+                          </Link>
+                        </Text>
+                      )}
+                      {mismatch && (
+                        <Text variant="small" className={styles.warning} block>
+                          <Icon iconName="Warning" /> Anderes Konto als in der Quelle: dort läuft sie als {mismatch.source}, im Ziel als {mismatch.target}.
+                          Soll es dasselbe Konto bleiben: Verbindung mit diesem Konto anlegen (dabei mit ihm anmelden) oder teilen lassen.{' '}
                           <Link href={PowerPlatformService.makerNewConnectionUrl(targetEnvironmentId, apiName)} target="_blank" rel="noreferrer" underline onClick={onCreateClicked}>
                             Verbindung anlegen
                           </Link>

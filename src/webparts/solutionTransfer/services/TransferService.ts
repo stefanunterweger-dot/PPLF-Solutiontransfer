@@ -40,6 +40,8 @@ export interface ITransferResult {
   nextSteps?: INextStep[];
   /** Übertragen, aber ein Nachbearbeitungsschritt hat nicht geklappt */
   warning?: boolean;
+  /** Die Solution wurde danach in der Quelle gelöscht */
+  sourceDeleted?: boolean;
 }
 
 export function buildSteps(plan: ITransferPlan): ITransferStep[] {
@@ -49,9 +51,7 @@ export function buildSteps(plan: ITransferPlan): ITransferStep[] {
   if (o.newVersion && o.newVersion !== plan.solution.version) {
     steps.push({ key: 'version', label: `Version in Quelle auf ${o.newVersion} setzen`, status: 'pending' });
   }
-  if (o.publishBeforeExport) {
-    steps.push({ key: 'publish', label: 'Alle Anpassungen in der Quelle veröffentlichen', status: 'pending' });
-  } else if (o.publishSolution) {
+  if (o.publishSolution) {
     steps.push({ key: 'publishSolution', label: `Änderungen ${plan.object ? 'des Transfer-Pakets' : 'dieser Solution'} in der Quelle veröffentlichen`, status: 'pending' });
   }
   steps.push({ key: 'export', label: `Export aus "${plan.source.displayName}" (${o.managed ? 'verwaltet' : 'nicht verwaltet'})`, status: 'pending' });
@@ -73,6 +73,8 @@ export function buildSteps(plan: ITransferPlan): ITransferStep[] {
   }
   if (plan.object) {
     steps.push({ key: 'cleanup', label: 'Vorübergehendes Transfer-Paket in der Quelle entfernen', status: 'pending' });
+  } else if (!exportOnly && o.deleteSourceAfter && !plan.solution.ismanaged) {
+    steps.push({ key: 'deleteSource', label: `Solution „${plan.solution.friendlyname}“ in der Quelle löschen (Inhalte bleiben)`, status: 'pending' });
   }
   return steps;
 }
@@ -110,13 +112,8 @@ export async function runTransfer(
       step('version', 'done', version);
     }
 
-    // 2. Veröffentlichen (alles – oder gezielt nur die Teile dieser Solution, damit unveröffentlichte Änderungen mitkommen)
-    if (o.publishBeforeExport) {
-      step('publish', 'running', 'Kann bei großen Environments einige Minuten dauern …');
-      await source.publishAll(text => step('publish', 'running', text));
-      cb.onLog('info', 'Alle Anpassungen in der Quelle veröffentlicht.');
-      step('publish', 'done');
-    } else if (o.publishSolution) {
+    // 2. Gezielt nur die Teile dieser Solution veröffentlichen, damit unveröffentlichte Änderungen mitkommen
+    if (o.publishSolution) {
       step('publishSolution', 'running', 'Tabellen, Formulare, Ansichten, Webressourcen und Apps dieser Solution …');
       try {
         const r = await source.publishSolutionComponents(plan.solution.solutionid);
@@ -141,7 +138,7 @@ export async function runTransfer(
           'Ohne Veröffentlichen kämen unveröffentlichte Änderungen nicht mit. ' +
           (plan.object
             ? 'Tipp: in einigen Minuten erneut versuchen, oder unter „Optionen“ das Veröffentlichen abwählen, wenn du sicher alles veröffentlicht hast.'
-            : 'Tipp: unter „Optionen“ „Stattdessen alle Anpassungen der Umgebung veröffentlichen“ wählen oder im Maker-Portal „Alle Anpassungen veröffentlichen“ ausführen und den Transfer wiederholen.'));
+            : 'Tipp: im Maker-Portal „Alle Anpassungen veröffentlichen“ ausführen, unter „Optionen“ das Veröffentlichen abwählen und den Transfer wiederholen.'));
       }
     }
 
@@ -314,10 +311,35 @@ export async function runTransfer(
     }
   }
 
+  // Auf Wunsch: Solution nach erfolgreichem Import in der Quelle löschen. Bei nicht verwalteten Solutions löscht
+  // Dataverse nur die Solution selbst – Flows, Apps, Tabellen usw. bleiben in der Quelle erhalten.
+  let deleteSourceFailed = false;
+  if (result.succeeded && plan.target && !plan.object && o.deleteSourceAfter && !plan.solution.ismanaged) {
+    cb.onStep('deleteSource', 'running');
+    try {
+      await DataverseService.get(factory, plan.source.instanceUrl).deleteSolution(plan.solution.solutionid);
+      cb.onStep('deleteSource', 'done');
+      cb.onLog('success', `Solution „${plan.solution.friendlyname}“ in „${plan.source.displayName}“ gelöscht – ihre Inhalte bleiben dort erhalten.`);
+      result.sourceDeleted = true;
+      result.message = `${result.message} Die Solution wurde in der Quelle gelöscht.`;
+    } catch (e) {
+      deleteSourceFailed = true;
+      cb.onStep('deleteSource', 'error', 'bitte manuell löschen');
+      cb.onLog('warning', `Die Solution konnte in der Quelle nicht gelöscht werden: ${errorMessage(e)}`);
+    }
+  }
+
   // Checkliste "Jetzt noch erledigen" (inkl. nicht geglückter Nachbearbeitung)
   if (result.succeeded && plan.target) {
     result.nextSteps = nextSteps(plan.kind || 'solution', plan.source, plan.target, o.managed, agentId, post);
-    if (post.agentNotPublished || post.licenseMissing || post.targetNotPublished) {
+    if (deleteSourceFailed) {
+      result.nextSteps.unshift({
+        text: `Die Solution „${plan.solution.friendlyname}“ konnte in der Quelle nicht gelöscht werden – bitte unter „Lösungen“ löschen (die Inhalte bleiben erhalten).`,
+        url: `https://make.powerapps.com/environments/${encodeURIComponent(plan.source.id)}/solutions`,
+        linkText: 'Lösungen in der Quelle'
+      });
+    }
+    if (post.agentNotPublished || post.licenseMissing || post.targetNotPublished || deleteSourceFailed) {
       result.warning = true;
       result.message = `${result.message} Ein Schritt danach hat nicht geklappt – siehe „Jetzt noch erledigen“.`;
     }

@@ -22,7 +22,7 @@ import { RightsHelpPanel } from './RightsHelpPanel';
 import { AddEnvironmentDialog } from './AddEnvironmentDialog';
 import { AccessCheckView, ContentSummary, DependencyReportView } from './PreflightViews';
 import { isDefaultEnvironment } from '../services/environments';
-import { isOwnConnection } from '../services/connectionOwner';
+import { attachSourceOwners, isOwnConnection, ownerMismatches, preferredConnection, refreshedConnection } from '../services/connectionOwner';
 import { readNoAccess, writeNoAccess } from './noAccessStore';
 import { filterEnvironmentsByRole } from '../services/EnvironmentRoleFilter';
 import { environmentHint, IEnvFilterInfo } from './environmentHint';
@@ -44,6 +44,7 @@ import { AppHeader } from './AppHeader';
 import { IStation, JourneyBar, StationStatus } from './JourneyBar';
 import { CheckOverview, CheckState, ICheckTile } from './CheckOverview';
 import { OptionCards } from './OptionCards';
+import { ImportOptions } from './ImportOptions';
 import { jumpTo } from './jump';
 
 interface IIssue {
@@ -144,8 +145,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     publishWorkflows: true,
     upgrade: false,
     backupTarget: true,
-    publishBeforeExport: false,
     publishSolution: true,
+    deleteSourceAfter: false,
     newVersion: ''
   });
   const [bumpVersion, setBumpVersion] = React.useState(false);
@@ -178,6 +179,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const prepareGenRef = React.useRef(0);
   // Zuletzt übertragenes Objekt (für die Anzeige "übertragen – noch einmal?")
   const [transferredObjectId, setTransferredObjectId] = React.useState<string>();
+  // Solution, die nach dem Transfer in der Quelle gelöscht wurde (kein zweiter Transfer/Export mehr möglich)
+  const [deletedSolutionId, setDeletedSolutionId] = React.useState<string>();
   const isObjectMode = !!kind && kind !== 'solution';
 
   // Prüfung: Rechte, Inhalt, Abhängigkeiten
@@ -366,7 +369,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     setResult(undefined);
     setKind(k);
     setTransferredObjectId(undefined);
-    setOptions(o => ({ ...o, managed: k === 'solution' || k === undefined ? props.defaultManaged : false, upgrade: false, publishBeforeExport: false }));
+    setOptions(o => ({ ...o, managed: k === 'solution' || k === undefined ? props.defaultManaged : false, upgrade: false, deleteSourceAfter: false }));
     setBumpVersion(false);
   };
 
@@ -432,7 +435,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
 
   // Neue Version vorschlagen
   React.useEffect(() => {
-    setOptions(o => ({ ...o, newVersion: solution ? incrementVersion(solution.version) : '' }));
+    setOptions(o => ({ ...o, newVersion: solution ? incrementVersion(solution.version) : '', deleteSourceAfter: false }));
   }, [solution?.solutionid]);
 
   // Analyse: Ziel-Solution, Umgebungsvariablen, Verbindungsreferenzen, Verbindungen.
@@ -484,13 +487,17 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         return;
       }
       const tgt = DataverseService.get(aadHttpClientFactory, target.instanceUrl);
-      const [tSol, tVars, tBindings, conns] = await Promise.all([
+      // Konto hinter den Verbindungen in der Quelle (für „anderes Konto als in der Quelle“) – Fehler sind hier kein Abbruchgrund
+      const bound = refs.filter(r => !!r.sourceConnectionId)
+        .map(r => ({ id: r.sourceConnectionId as string, apiName: PowerPlatformService.apiNameFromConnectorId(r.connectorId) }));
+      const [tSol, tVars, tBindings, conns, srcConns] = await Promise.all([
         tgt.getSolutionByUniqueName(solution.uniquename),
         vars.length > 0 ? tgt.getEnvironmentVariableValues(vars.map(v => v.schemaname)) : Promise.resolve(new Map<string, IEnvironmentVariable>()),
         refs.length > 0 ? tgt.getConnectionReferenceBindings(refs.map(r => r.logicalName)) : Promise.resolve(new Map<string, string>()),
         refs.length > 0
           ? powerPlatform.getConnections(target.id).catch(e => { if (!cancelled) { setConnectionsError(errorMessage(e)); } return [] as IConnection[]; })
-          : Promise.resolve([] as IConnection[])
+          : Promise.resolve([] as IConnection[]),
+        bound.length > 0 ? powerPlatform.resolveConnections(source.id, bound).catch(() => undefined) : Promise.resolve(undefined)
       ]);
       if (cancelled) {
         return;
@@ -499,7 +506,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         const t = tVars.get(v.schemaname.toLowerCase());
         return { ...v, targetValue: t ? t.sourceValue : undefined };
       });
-      const mergedRefs = refs.map(r => ({ ...r, targetConnectionId: tBindings.get(r.logicalName.toLowerCase()) }));
+      const mergedRefs = (srcConns ? attachSourceOwners(refs, srcConns) : refs)
+        .map(r => ({ ...r, targetConnectionId: tBindings.get(r.logicalName.toLowerCase()) }));
 
       // Vorbelegung: bestehender Zielwert, sonst aktueller Quellwert
       const values: Record<string, string> = {};
@@ -507,7 +515,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         const k = v.schemaname.toLowerCase();
         values[k] = keepValues[k] !== undefined ? keepValues[k] : (v.targetValue ?? v.sourceValue ?? '');
       });
-      // Vorbelegung Verbindungen: bestehende Zuordnung, sonst eindeutige Verbindung
+      // Vorbelegung Verbindungen: bestehende Zuordnung, sonst eindeutige Verbindung (bevorzugt mit dem Konto der Quelle)
       const selection: Record<string, string> = {};
       mergedRefs.forEach(r => {
         const apiName = PowerPlatformService.apiNameFromConnectorId(r.connectorId).toLowerCase();
@@ -517,8 +525,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
           selection[r.logicalName.toLowerCase()] = kept;
         } else if (r.targetConnectionId && matching.some(c => c.id === r.targetConnectionId)) {
           selection[r.logicalName.toLowerCase()] = r.targetConnectionId;
-        } else if (!r.targetConnectionId && matching.length === 1) {
-          selection[r.logicalName.toLowerCase()] = matching[0].id;
+        } else if (!r.targetConnectionId && preferredConnection(matching, r.sourceOwner)) {
+          selection[r.logicalName.toLowerCase()] = (preferredConnection(matching, r.sourceOwner) as IConnection).id;
         }
       });
 
@@ -553,7 +561,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       if (analysisGenRef.current !== gen) {
         return; // Ziel/Quelle/Solution wurde inzwischen gewechselt oder neu analysiert
       }
-      const previousIds = new Set(connectionsRef.current.map(c => c.id));
+      const previousIds: Record<string, boolean> = {};
+      connectionsRef.current.forEach(c => { previousIds[c.id] = true; });
       setConnections(conns);
       setConnectionsError(undefined);
       setConnectionSelection(prev => {
@@ -561,15 +570,14 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         let added = false;
         connRefs.forEach(r => {
           const key = r.logicalName.toLowerCase();
-          if (next[key] || r.targetConnectionId) {
+          if (!next[key] && r.targetConnectionId) {
             return;
           }
           const api = PowerPlatformService.apiNameFromConnectorId(r.connectorId).toLowerCase();
           const usable = conns.filter(c => c.apiName.toLowerCase() === api && PowerPlatformService.isUsable(c));
-          const fresh = usable.filter(c => !previousIds.has(c.id));
-          const pick = fresh.length > 0 ? fresh[0] : usable.length === 1 ? usable[0] : undefined;
-          if (pick) {
-            next[key] = pick.id;
+          const pick = refreshedConnection(next[key], usable, r.sourceOwner, previousIds);
+          if (pick && pick !== next[key]) {
+            next[key] = pick;
             added = true;
           }
         });
@@ -748,7 +756,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   // ------------------------------------------------------------ Prüfungen
 
   const effectiveVersion = bumpVersion && options.newVersion ? options.newVersion : solution?.version || '';
-  const srcReqs = sourceRequirements(bumpVersion, isObjectMode);
+  const srcReqs = sourceRequirements(bumpVersion, isObjectMode, !isObjectMode && options.deleteSourceAfter === true);
   const tgtReqs = targetRequirements({
     solutionExists: !!targetSolution,
     upgrade: options.upgrade,
@@ -788,6 +796,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     const list: IIssue[] = [];
     if (!solution || !target) {
       return list;
+    }
+    if (!isObjectMode && solution.solutionid === deletedSolutionId) {
+      list.push({ level: 'error', text: 'Diese Solution wurde nach dem Transfer in der Quelle gelöscht. Bitte eine andere Solution wählen.', targetId: `${idBase}-sec1` });
     }
     if (analysisError) {
       list.push({ level: 'error', text: `Die Prüfung im Ziel ist fehlgeschlagen: ${analysisError}`, targetId: `${idBase}-sec2` });
@@ -833,6 +844,17 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
           targetId: `${idBase}-sec34`
         });
       }
+    }
+    // Verbindung läuft im Ziel mit einem anderen Konto als in der Quelle (z. B. Quelle: Service-Konto, Ziel: eigene Verbindung)
+    const mismatches = ownerMismatches(connRefs, connections, connectionSelection, currentUser);
+    if (mismatches.length > 0) {
+      list.push({
+        level: 'warning',
+        targetId: `${idBase}-sec34`,
+        text: `Anderes Konto als in der Quelle: ${mismatches.map(m => `„${m.ref.displayName}“ läuft in der Quelle als ${m.source}, im Ziel als ${m.target}`).join('; ')}. ` +
+          'Flows laufen im Ziel dann mit diesem anderen Konto. Soll es dasselbe Konto bleiben: im Ziel eine Verbindung mit diesem Konto anlegen ' +
+          '(dabei mit diesem Konto anmelden) oder vom Besitzer teilen lassen und unter „Verbindungen“ zuordnen.'
+      });
     }
     if (bumpVersion && !isValidVersion(options.newVersion)) {
       list.push({ level: 'error', section: 'optionen', targetId: `${idBase}-sec4`, text: `"${options.newVersion}" ist keine gültige Versionsnummer (z. B. 1.0.0.1).` });
@@ -933,7 +955,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     return list;
   }, [solution, target, targetSolution, options, bumpVersion, envVars, envVarValues, connRefs, connectionSelection, effectiveVersion,
     sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content, contentError, analysisError, unboundJoined, embeddedConnectors, flowConnError,
-    acceptMissing, connections, currentUser, fromDefault]);
+    acceptMissing, connections, currentUser, fromDefault, deletedSolutionId]);
 
   const hasErrors = issues.some(i => i.level === 'error');
   // Erst starten, wenn alle Prüfungen fertig sind (Rechte, Inhalt → Plug-ins/Rollen, Abhängigkeiten)
@@ -942,6 +964,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const canTransfer = !!source && !!target && !!solution && objectReady && !analyzing && !checksPending && !running && !preparing && !addingMissing &&
     !hasErrors && targetSolution !== undefined && !analysisError;
   const canExport = !!source && !!solution && objectReady && !sourceAccessLoading && !running && !preparing && !addingMissing && !sourceBlocked &&
+    (isObjectMode || solution.solutionid !== deletedSolutionId) &&
     !(bumpVersion && !isValidVersion(options.newVersion));
 
   // ------------------------------------------------------------ Fortschritt (Gleis) und Prüf-Übersicht
@@ -1170,9 +1193,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         newVersion: bumpVersion ? options.newVersion.trim() : '',
         upgrade: exportOnly ? false : options.upgrade,
         backupTarget: exportOnly || isObjectMode ? false : options.backupTarget,
-        publishBeforeExport: isObjectMode ? false : options.publishBeforeExport,
-        // Im Flow-/App-/Agent-Modus immer gezielt veröffentlichen (z. B. mitgenommene Tabellen)
-        publishSolution: options.publishSolution !== false
+        publishSolution: options.publishSolution !== false,
+        // Löschen nur bei Solutions (das Transfer-Paket bei Flow/App/Agent räumt der Transfer ohnehin weg)
+        deleteSourceAfter: !exportOnly && !isObjectMode && options.deleteSourceAfter === true
       },
       envVarValues: exportOnly ? [] : envVars
         .map(v => ({ schemaname: v.schemaname, value: envVarValues[v.schemaname.toLowerCase()] || '' }))
@@ -1206,6 +1229,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     setBackupFile(undefined);
     setLastTarget(plan.target);
     setRunning(true);
+    let sourceDeleted = false;
     try {
       const r = await runTransfer(aadHttpClientFactory, plan, {
         onStep: updateStep,
@@ -1213,6 +1237,11 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         onFile: (kind, file) => kind === 'export' ? setExportFile(file) : setBackupFile(file)
       }, props.logListId ? { service: logService, listId: props.logListId } : undefined);
       setResult({ succeeded: r.succeeded, message: r.message, nextSteps: r.nextSteps, warning: r.warning, exportOnly });
+      if (r.sourceDeleted) {
+        sourceDeleted = true;
+        setDeletedSolutionId(plan.solution.solutionid);
+        DataverseService.get(aadHttpClientFactory, plan.source.instanceUrl).invalidateSolutionList();
+      }
       if (plan.object) {
         // Transfer-Paket existiert nicht mehr – für einen weiteren Transfer neu vorbereiten
         setSolution(undefined);
@@ -1232,7 +1261,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     } finally {
       setRunning(false);
       setHistoryToken(t => t + 1);
-      if (!exportOnly) {
+      if (!exportOnly && !sourceDeleted) {
         // Nach dem Transfer frisch lesen: Das Ziel hat sich geändert, und die Quelle kann zwischendurch im Portal
         // geändert worden sein. Rechte ändern sich durch einen Transfer nicht („Rechte erneut prüfen“ bleibt verfügbar).
         DataverseService.get(aadHttpClientFactory, plan.source.instanceUrl).invalidateAnalysis(true);
@@ -1488,7 +1517,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                         Verweise darauf) und Freigaben.{' '}</>
                       ) : (
                         <><strong>Übertragen wird nur, was in der Solution enthalten ist – als Kopie.</strong> Die Inhalte in der Quelle bleiben
-                        unverändert (außer der Versionsnummer, wenn du sie erhöhst, und „Alle Anpassungen veröffentlichen“, wenn du das wählst).
+                        unverändert (außer der Versionsnummer, wenn du sie erhöhst; auf Wunsch wird die Solution selbst danach in der Quelle gelöscht).
                         Nicht übertragen werden u. a. Daten (Datensätze), SharePoint-Listen, Verbindungen (nur die
                         Verweise darauf), Freigaben von Apps und Flows sowie alles, was nicht in der Solution liegt.{' '}</>
                       )}
@@ -1629,8 +1658,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     )}
                     <Checkbox
                       label="Änderungen dieser Solution vor dem Export veröffentlichen (empfohlen)"
-                      checked={options.publishSolution !== false || options.publishBeforeExport}
-                      disabled={running || options.publishBeforeExport}
+                      checked={options.publishSolution !== false}
+                      disabled={running}
                       onChange={(_, c) => setOptions({ ...options, publishSolution: !!c })}
                     />
                     <Text variant="small" className={styles.muted} styles={{ root: { marginTop: -6 } }}>
@@ -1638,71 +1667,22 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       unveröffentlichte Änderungen kämen sonst nicht mit. Andere Tabellen und Teile der Umgebung bleiben unberührt; offene
                       Änderungen anderer an genau diesen Tabellen werden mitveröffentlicht.
                     </Text>
-                    <Checkbox
-                      label="Stattdessen alle Anpassungen der Umgebung veröffentlichen"
-                      checked={options.publishBeforeExport}
-                      disabled={running}
-                      onChange={(_, c) => setOptions({ ...options, publishBeforeExport: !!c })}
-                    />
                     </>)}
                   </Stack>
-                  <Stack tokens={{ childrenGap: 10 }}>
-                    <Text styles={{ root: { fontWeight: 600 } }}>{isObjectMode ? 'Nach dem Transfer' : 'Import'}</Text>
-                    {autoManagedHint && isObjectMode && (
-                      <Text variant="small" className={styles.muted}>
-                        Für Produktionsumgebungen ist nur die schreibgeschützte Version erlaubt – sie wurde automatisch ausgewählt.
-                      </Text>
-                    )}
-                    {isObjectMode && (
-                      <Checkbox
-                        label="Änderungen im Transfer-Paket vor dem Export veröffentlichen (empfohlen, z. B. mitgenommene Tabellen)"
-                        checked={options.publishSolution !== false}
-                        disabled={running}
-                        onChange={(_, c) => setOptions({ ...options, publishSolution: !!c })}
-                      />
-                    )}
-                    <Checkbox
-                      label={isObjectMode
-                        ? (kind === 'flow' ? 'Flow im Ziel einschalten' : 'Enthaltene Flows im Ziel einschalten')
-                        : 'Flows und Plug-in-Schritte nach dem Import aktivieren'}
-                      checked={options.publishWorkflows}
-                      disabled={running}
-                      onChange={(_, c) => setOptions({ ...options, publishWorkflows: !!c })}
-                    />
-                    {options.publishWorkflows && !!target && unboundNames.length > 0 && (
-                      <Text variant="small" className={styles.muted} block>
-                        <Icon iconName="Info" aria-hidden="true" /> Für {unboundJoined} fehlt im Ziel noch eine Verbindung – bis dahin
-                        {isObjectMode && kind === 'flow' ? ' bleibt der Flow' : ' bleiben betroffene Flows'} nach dem Transfer aus.{' '}
-                        <Link onClick={() => jumpTo(`${idBase}-sec34`)} underline>Zu den Verbindungen</Link>
-                      </Text>
-                    )}
-                    {!isObjectMode && (<>
-                    <Checkbox
-                      label="Nicht verwaltete Anpassungen im Ziel überschreiben"
-                      checked={options.overwriteUnmanaged}
-                      disabled={running}
-                      onChange={(_, c) => setOptions({ ...options, overwriteUnmanaged: !!c })}
-                    />
-                    <Checkbox
-                      label="Als Upgrade importieren (im Ziel entfernte Komponenten werden gelöscht)"
-                      checked={options.upgrade}
-                      disabled={running || !targetSolution || !targetSolution.ismanaged || !options.managed}
-                      onChange={(_, c) => setOptions({ ...options, upgrade: !!c })}
-                    />
-                    <Checkbox
-                      label="Backup der Ziel-Solution vor dem Import erstellen"
-                      checked={options.backupTarget && !!targetSolution && !targetSolution.ismanaged}
-                      disabled={running || !targetSolution || targetSolution.ismanaged}
-                      onChange={(_, c) => setOptions({ ...options, backupTarget: !!c })}
-                    />
-                    {targetSolution && targetSolution.ismanaged && (
-                      <Text variant="small" className={styles.muted}>
-                        Verwaltete Solutions können nicht exportiert werden – ein Backup ist nur bei nicht verwalteten Ziel-Solutions möglich.
-                        Bewahre die heruntergeladene Datei jedes Transfers als Versionsstand auf.
-                      </Text>
-                    )}
-                    </>)}
-                  </Stack>
+                  <ImportOptions
+                    isObjectMode={isObjectMode}
+                    kind={kind}
+                    options={options}
+                    setOptions={setOptions}
+                    running={running}
+                    solution={solution}
+                    hasTarget={!!target}
+                    targetSolution={targetSolution || undefined}
+                    autoManagedHint={autoManagedHint}
+                    unboundNames={unboundNames}
+                    unboundJoined={unboundJoined}
+                    connectionsAnchor={`${idBase}-sec34`}
+                  />
                 </div>
               </Section>
 
@@ -1865,6 +1845,12 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     Hinweis: Dabei werden in „{target.displayName}“ auch noch nicht veröffentlichte Änderungen von Kolleginnen und
                     Kollegen (z. B. an Tabellen oder Formularen) veröffentlicht. Arbeitet dort gerade jemand, sprich dich kurz ab.
                   </Text>
+                )}
+                {!isObjectMode && options.deleteSourceAfter && (
+                  <MessageBar messageBarType={MessageBarType.warning} isMultiline>
+                    Nach erfolgreichem Import wird die Solution „{solution.friendlyname}“ in „{source.displayName}“ gelöscht.
+                    Ihre Inhalte (Flows, Apps, Tabellen …) bleiben dort erhalten.
+                  </MessageBar>
                 )}
                 {checksPending && <Text variant="small" className={styles.muted}>Prüfungen laufen noch …</Text>}
                 {issues.filter(i => i.level !== 'info').map((i, idx) => (

@@ -309,25 +309,52 @@ export class PowerPlatformService {
     return `https://make.powerapps.com/environments/${encodeURIComponent(environmentId)}/solutions`;
   }
 
+  /**
+   * Verbindungen zu bestimmten Verbindungsnamen (z. B. die der Verbindungsreferenzen in der Quelle): die Liste der
+   * verwendbaren Verbindungen (1 Aufruf, gecacht) und für darin fehlende höchstens 10 Einzelabfragen. Verbindungen
+   * anderer Personen, die nicht geteilt sind, liefert die API nur, wenn die Person sie sehen darf – sonst fehlen sie.
+   */
+  public async resolveConnections(environmentId: string, wanted: { id: string; apiName: string }[]): Promise<IConnection[]> {
+    const list = await this.getConnections(environmentId);
+    const known: Record<string, boolean> = {};
+    list.forEach(c => { known[c.id.toLowerCase()] = true; });
+    const missing = wanted.filter(w => {
+      const k = w.id.toLowerCase();
+      const isNew = !!w.id && !!w.apiName && !known[k];
+      known[k] = true;
+      return isNew;
+    }).slice(0, 10);
+    if (missing.length === 0) {
+      return list;
+    }
+    const client = await this._clientPromise;
+    const extra = await Promise.all(missing.map(w => requestJson<IPowerAppsConnection>(client, 'GET',
+      `${POWERAPPS}/apis/${encodeURIComponent(w.apiName)}/connections/${encodeURIComponent(w.id)}` +
+      `?api-version=2016-11-01&$filter=environment eq '${encodeURIComponent(environmentId)}'`)
+      .then(c => this._mapConnection(c), () => undefined)));
+    return list.concat(extra.filter((c): c is IConnection => !!c && !!c.id));
+  }
+
   private async _loadConnections(environmentId: string): Promise<IConnection[]> {
     const client = await this._clientPromise;
     const url = `${POWERAPPS}/connections?api-version=2016-11-01&$filter=environment eq '${encodeURIComponent(environmentId)}'`;
     const raw = await this._getAll<IPowerAppsConnection>(client, url);
-    return raw.map(c => {
-      const apiName = PowerPlatformService.apiNameFromConnectorId(c.properties.apiId || '');
-      const status = c.properties.statuses && c.properties.statuses.length > 0
-        ? c.properties.statuses[0].status || ''
-        : '';
-      return {
-        id: c.name,
-        displayName: c.properties.displayName || c.name,
-        apiName,
-        connectorDisplayName: this._connectorNames.get(apiName) || apiName.replace(/^shared_/, ''),
-        status,
-        createdBy: c.properties.createdBy?.displayName || c.properties.createdBy?.userPrincipalName || '',
-        createdByUpn: c.properties.createdBy?.userPrincipalName || ''
-      };
-    });
+    return raw.map(c => this._mapConnection(c));
+  }
+
+  private _mapConnection(c: IPowerAppsConnection): IConnection {
+    const props = c.properties || {};
+    const apiName = PowerPlatformService.apiNameFromConnectorId(props.apiId || '');
+    const status = props.statuses && props.statuses.length > 0 ? props.statuses[0].status || '' : '';
+    return {
+      id: c.name,
+      displayName: props.displayName || c.name,
+      apiName,
+      connectorDisplayName: this._connectorNames.get(apiName) || apiName.replace(/^shared_/, ''),
+      status,
+      createdBy: props.createdBy?.displayName || props.createdBy?.userPrincipalName || '',
+      createdByUpn: props.createdBy?.userPrincipalName || ''
+    };
   }
 
   /** Anzeigename eines Connectors (z. B. "SharePoint"), gecacht. */

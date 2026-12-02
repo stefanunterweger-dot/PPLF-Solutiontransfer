@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { DefaultButton, Icon, Link, MessageBar, MessageBarType, Spinner, SpinnerSize, Stack, Text } from '@fluentui/react';
-import { IConnection, IConnectionReference } from '../models/types';
-import { ICurrentUser, isOwnConnection, ownerLabel } from '../services/connectionOwner';
+import { IConnection, IConnectionOwner, IConnectionReference } from '../models/types';
+import { ICurrentUser, isOwnConnection, ownerLabel, ownerMismatches, sourceOwnerLabel } from '../services/connectionOwner';
 import { PowerPlatformService } from '../services/PowerPlatformService';
 import styles from './SolutionTransfer.module.scss';
 
@@ -169,7 +169,11 @@ export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
         </thead>
         <tbody>
           {groups.map(g => {
-            const st = STATUS_ICON[g.status];
+            const mismatch = hasTarget ? ownerMismatches(g.refs, connections, connectionSelection, props.currentUser) : [];
+            const st = g.status === 'ok' && mismatch.length > 0 ? STATUS_ICON.assign : STATUS_ICON[g.status];
+            // Konten in der Quelle (ohne Doppelte)
+            const srcOwners = g.refs.filter(r => !!r.sourceOwner).map(r => sourceOwnerLabel(r.sourceOwner as IConnectionOwner, props.currentUser))
+              .filter((o, i, all) => all.indexOf(o) === i);
             return (
               <tr key={g.apiName}>
                 <td>
@@ -188,7 +192,7 @@ export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
                 <td data-label="Status im Ziel">
                   <Text block>
                     <Icon iconName={st.icon} className={st.className} ariaLabel={st.label} />{' '}
-                    {g.status === 'ok' && 'Verbindung vorhanden'}
+                    {g.status === 'ok' && (mismatch.length > 0 ? 'Verbindung vorhanden – anderes Konto als in der Quelle' : 'Verbindung vorhanden')}
                     {g.status === 'assign' && `Verbindung vorhanden – ${g.unresolved} Referenz${g.unresolved === 1 ? '' : 'en'} unten zuordnen`}
                     {g.status === 'missing' && 'Keine Verbindung im Ziel'}
                     {g.status === 'unknown' && 'Ziel noch nicht gewählt'}
@@ -210,6 +214,11 @@ export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
                         {owners.length > 0 && (
                           <Text variant="small" block>
                             Läuft als: <strong>{owners.filter((o, i) => owners.indexOf(o) === i).join(', ')}</strong>
+                          </Text>
+                        )}
+                        {srcOwners.length > 0 && (
+                          <Text variant="small" className={mismatch.length > 0 ? styles.warning : styles.muted} block>
+                            In der Quelle: {srcOwners.join(', ')}
                           </Text>
                         )}
                         {g.usable.length > 0 && (
@@ -266,6 +275,19 @@ export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
           </Link>
         </Stack>
       )}
+
+      {hasTarget && (() => {
+        const all = ownerMismatches(connRefs, connections, connectionSelection, props.currentUser);
+        return all.length > 0 && (
+          <MessageBar messageBarType={MessageBarType.warning} isMultiline>
+            <strong>Achtung, anderes Konto als in der Quelle:</strong>{' '}
+            {all.map(m => `„${m.ref.displayName}“ läuft in der Quelle als ${m.source}, im Ziel als ${m.target}`).join('; ')}.
+            Die Flows laufen im Ziel dann mit diesem anderen Konto. Soll es dasselbe Konto bleiben (z. B. ein Service-Konto): über
+            „Weitere Verbindung anlegen“ eine Verbindung anlegen und dabei <strong>mit diesem Konto anmelden</strong> – oder die
+            Verbindung vom Besitzer mit dir teilen lassen. Danach wird sie automatisch erkannt und zugeordnet.
+          </MessageBar>
+        );
+      })()}
 
       {hasTarget && (missing > 0 || assign > 0) && (
         <MessageBar messageBarType={missing > 0 ? MessageBarType.warning : MessageBarType.info} isMultiline>

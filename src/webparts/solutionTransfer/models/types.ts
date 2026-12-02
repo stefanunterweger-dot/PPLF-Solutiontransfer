@@ -55,6 +55,20 @@ export interface IConnectionReference {
   connectorId: string;
   /** Verbindung im Ziel-Environment (falls die Referenz dort bereits existiert) */
   targetConnectionId?: string;
+  /** Verbindung, an die die Referenz in der Quelle gebunden ist */
+  sourceConnectionId?: string;
+  /** Konto hinter dieser Verbindung in der Quelle (falls ermittelbar) */
+  sourceOwner?: IConnectionOwner;
+}
+
+/** Konto hinter einer Verbindung – mit diesem Konto laufen die Aktionen der Flows */
+export interface IConnectionOwner {
+  /** Anzeigename (sonst Anmeldename) */
+  name: string;
+  /** Anmeldename (UPN) */
+  upn: string;
+  /** Verbindung ist für die angemeldete Person nicht sichtbar (gehört jemand anderem und ist nicht mit ihr geteilt) */
+  hidden?: boolean;
 }
 
 export interface IConnection {
@@ -79,10 +93,10 @@ export interface ITransferOptions {
   upgrade: boolean;
   /** Nicht verwaltete Ziel-Solution vor dem Import exportieren (Download) */
   backupTarget: boolean;
-  /** PublishAllXml in der Quelle vor dem Export */
-  publishBeforeExport: boolean;
   /** Nur die Teile dieser Solution vor dem Export veröffentlichen (PublishXml) – Standard: an */
   publishSolution?: boolean;
+  /** Nach erfolgreichem Import die Solution in der Quelle löschen (nur die Solution, Inhalte bleiben) – Standard: aus */
+  deleteSourceAfter?: boolean;
   /** Neue Version in der Quelle setzen (leer = unverändert) */
   newVersion: string;
 }

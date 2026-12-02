@@ -218,9 +218,10 @@ export class DataverseService {
   public async getSolutionConnectionReferences(): Promise<IConnectionReference[]> {
     await wait(400);
     return [
-      { logicalName: 'pplf_sharedsharepointonline_1', displayName: 'Urlaub – SharePoint', connectorId: '/providers/Microsoft.PowerApps/apis/shared_sharepointonline' },
-      { logicalName: 'pplf_sharedoffice365_1', displayName: 'Urlaub – Office 365 Outlook', connectorId: '/providers/Microsoft.PowerApps/apis/shared_office365' },
-      { logicalName: 'pplf_sharedteams_1', displayName: 'Urlaub – Teams', connectorId: '/providers/Microsoft.PowerApps/apis/shared_teams' }
+      // Quelle: SharePoint über eine nicht geteilte Verbindung, Outlook über ein Service-Konto, Teams über die eigene Verbindung
+      { logicalName: 'pplf_sharedsharepointonline_1', displayName: 'Urlaub – SharePoint', connectorId: '/providers/Microsoft.PowerApps/apis/shared_sharepointonline', sourceConnectionId: 'src-sp-hidden' },
+      { logicalName: 'pplf_sharedoffice365_1', displayName: 'Urlaub – Office 365 Outlook', connectorId: '/providers/Microsoft.PowerApps/apis/shared_office365', sourceConnectionId: 'src-o365' },
+      { logicalName: 'pplf_sharedteams_1', displayName: 'Urlaub – Teams', connectorId: '/providers/Microsoft.PowerApps/apis/shared_teams', sourceConnectionId: 'src-teams' }
     ];
   }
   public async getConnectionReferenceBindings(): Promise<Map<string, string>> {

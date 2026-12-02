@@ -50,7 +50,7 @@ export interface IRequirement {
  * Welche Rechte im Quell-Environment für den gewählten Ablauf nötig sind.
  * Flow, App oder Agent: Das Webpart legt in der Quelle eine Hilfs-Lösung an, füllt sie und löscht sie danach wieder.
  */
-export function sourceRequirements(bumpVersion: boolean, objectMode: boolean = false): IRequirement[] {
+export function sourceRequirements(bumpVersion: boolean, objectMode: boolean = false, deleteAfter: boolean = false): IRequirement[] {
   const reqs: IRequirement[] = [
     { privilege: 'prvReadSolution', label: PRIVILEGE_LABELS.prvReadSolution, when: 'immer', required: true, role: 'System Customizer' },
     { privilege: 'prvExportCustomization', label: PRIVILEGE_LABELS.prvExportCustomization, when: 'immer', required: true, role: 'System Customizer' }
@@ -63,6 +63,9 @@ export function sourceRequirements(bumpVersion: boolean, objectMode: boolean = f
     );
   } else {
     reqs.push({ privilege: 'prvWriteSolution', label: 'Solutions ändern (Version erhöhen)', when: 'Version erhöhen', required: bumpVersion, role: 'System Customizer' });
+    if (deleteAfter) {
+      reqs.push({ privilege: 'prvDeleteSolution', label: 'Solutions löschen', when: 'Solution nach dem Transfer in der Quelle löschen', required: true, role: 'System Customizer' });
+    }
   }
   return reqs;
 }

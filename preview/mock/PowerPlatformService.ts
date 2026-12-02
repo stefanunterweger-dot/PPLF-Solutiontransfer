@@ -47,6 +47,14 @@ export class PowerPlatformService {
     ];
   }
   public invalidateConnections(): void { /* */ }
+  /** Verbindungen in der Quelle (Konto hinter den Verbindungsreferenzen) */
+  public async resolveConnections(): Promise<IConnection[]> {
+    await wait(300);
+    return [
+      { id: 'src-o365', displayName: 'urlaub-svc@contoso.com', apiName: 'shared_office365', connectorDisplayName: 'Office 365 Outlook', status: 'Connected', createdBy: 'Urlaub Postfach', createdByUpn: 'urlaub-svc@contoso.com' },
+      { id: 'src-teams', displayName: 'vorschau@contoso.com', apiName: 'shared_teams', connectorDisplayName: 'Teams', status: 'Connected', createdBy: 'Vorschau', createdByUpn: 'vorschau@contoso.com' }
+    ];
+  }
   public async probe(method: string, url: string): Promise<{ status: number; text: string }> {
     await wait(400);
     if (url.indexOf('api.flow.microsoft.com') >= 0) { return { status: 401, text: '{"error":{"code":"InvalidAuthenticationAudience"}}' }; }

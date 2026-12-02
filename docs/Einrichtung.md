@@ -1,6 +1,6 @@
 # Einrichtung – was vorbereitet werden muss
 
-Checkliste für die Inbetriebnahme des Webparts **PPLF Power Platform Transfer** (Version 1.3.1.0).
+Checkliste für die Inbetriebnahme des Webparts **PPLF Power Platform Transfer** (Version 1.3.2.0).
 Alles läuft **im Namen der angemeldeten Person** über **delegierte** Berechtigungen – keine eigene App-Registrierung,
 kein Client Secret, keine Anwendungsberechtigungen, keine CoE-Tabellen.
 
@@ -84,7 +84,7 @@ Das ist die einzige laufende Aufgabe – sie liegt bei den Power-Platform- bzw. 
 
 | Wo | Rolle | Wofür |
 |---|---|---|
-| Quelle und Ziel | **System Customizer** | Solutions lesen, exportieren, importieren; bei Flow/App/Agent die Hilfs-Lösung in der Quelle anlegen und löschen |
+| Quelle und Ziel | **System Customizer** | Solutions lesen, exportieren, importieren; bei Flow/App/Agent die Hilfs-Lösung in der Quelle anlegen und löschen; auf Wunsch die Solution nach dem Transfer in der Quelle löschen |
 | Ziel | **System Administrator** | nur wenn die Solution Plug-ins oder Sicherheitsrollen enthält |
 | optional | **Environment Maker** | für das Webpart nicht nötig – Umgebungen mit System-Customizer-Rolle findet es über Global Discovery |
 
