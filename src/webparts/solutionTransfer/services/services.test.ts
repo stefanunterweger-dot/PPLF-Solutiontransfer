@@ -595,3 +595,79 @@ describe('Standardumgebung: nur eigene Solutions', () => {
     await expect(svc.getMySolutions(true, [])).rejects.toThrow('Dein Benutzer konnte in dieser Umgebung nicht ermittelt werden');
   });
 });
+
+describe('Vollständigkeit: fehlende Teile hinzufügen und gezielt veröffentlichen', () => {
+  const px = require('./publishXml') as typeof import('./publishXml');
+
+  it('baut das PublishXml nur aus gültigen Namen und IDs (nichts kann das XML verändern)', () => {
+    const xml = px.buildPublishXml({
+      entities: ['pplf_Urlaub', 'pplf_urlaub', 'x</entity><evil>'],
+      webresources: ['11111111-2222-3333-4444-555555555555', 'keine-guid'],
+      optionsets: ['pplf_status'],
+      appmodules: ['pplf_App']
+    });
+    expect(xml).toBe('<importexportxml><entities><entity>pplf_urlaub</entity></entities>' +
+      '<webresources><webresource>{11111111-2222-3333-4444-555555555555}</webresource></webresources>' +
+      '<optionsets><optionset>pplf_status</optionset></optionsets><appmodules><appmodule>pplf_App</appmodule></appmodules></importexportxml>');
+    expect(px.buildPublishXml({ entities: ['a'], webresources: [], optionsets: ['o'], appmodules: ['m'] }, true))
+      .toBe('<importexportxml><entities><entity>a</entity></entities></importexportxml>');
+    expect(px.hasPublishTargets(px.cleanPublishTargets({ entities: [], webresources: [], optionsets: [], appmodules: [] }))).toBe(false);
+  });
+
+  function fakeService(url: string, onPost: (action: string, body: Record<string, unknown>) => IFakeResponse): { svc: ReturnType<typeof dataverse.DataverseService.get>; posts: { action: string; body: Record<string, unknown> }[] } {
+    const posts: { action: string; body: Record<string, unknown> }[] = [];
+    const client = {
+      fetch: (u: string, _c: unknown, init: { method: string; body?: string }) => {
+        const dec = decodeURIComponent(u);
+        if (init.method === 'POST') {
+          const action = dec.split('/').pop() || '';
+          const body = init.body ? JSON.parse(init.body) as Record<string, unknown> : {};
+          posts.push({ action, body });
+          return Promise.resolve(onPost(action, body));
+        }
+        if (dec.indexOf('solutioncomponents') >= 0) {
+          return Promise.resolve(response(200, { value: [
+            { componenttype: 1, objectid: 'aaaaaaaa-0000-0000-0000-000000000001' },
+            { componenttype: 61, objectid: 'bbbbbbbb-0000-0000-0000-000000000002' },
+            { componenttype: 80, objectid: 'cccccccc-0000-0000-0000-000000000003' }
+          ] }));
+        }
+        if (dec.indexOf('EntityDefinitions') >= 0) {
+          return Promise.resolve(response(200, { value: [{ MetadataId: 'aaaaaaaa-0000-0000-0000-000000000001', LogicalName: 'pplf_urlaub', IsManaged: false }] }));
+        }
+        if (dec.indexOf('appmodules') >= 0) {
+          return Promise.resolve(response(200, { value: [{ uniquename: 'pplf_UrlaubApp' }] }));
+        }
+        return Promise.resolve(response(404, {}));
+      }
+    };
+    return { svc: dataverse.DataverseService.get({ getClient: () => Promise.resolve(client) } as never, url), posts };
+  }
+
+  it('nimmt fehlende Teile genau so auf: Spalte ohne die ganze Tabelle, Tabelle vollständig', async () => {
+    const { svc, posts } = fakeService('https://vollst1.crm4.dynamics.com', () => response(204, ''));
+    const r = await svc.addMissingComponents('PPLF_Urlaubsantrag', [
+      { componentType: 2, objectId: 'col', label: 'Spalte' },
+      { componentType: 1, objectId: 'tab', label: 'Tabelle' }
+    ]);
+    expect(r).toEqual({ added: 2, failed: [] });
+    expect(posts.map(p => [p.action, p.body.ComponentType, p.body.DoNotIncludeSubcomponents, p.body.AddRequiredComponents]))
+      .toEqual([['AddSolutionComponent', 2, true, false], ['AddSolutionComponent', 1, false, false]]);
+  });
+
+  it('veröffentlicht nur die Teile der Solution und weicht bei Ablehnung auf Tabellen und Webressourcen aus', async () => {
+    let first = true;
+    const { svc, posts } = fakeService('https://vollst2.crm4.dynamics.com', () => {
+      if (first) { first = false; return response(400, { error: { message: 'unbekannter Abschnitt' } }); }
+      return response(204, '');
+    });
+    const r = await svc.publishSolutionComponents('dddddddd-0000-0000-0000-000000000004');
+    expect(r.published).toBe(true);
+    expect(r.targets.entities).toEqual(['pplf_urlaub']);
+    expect(r.targets.appmodules).toEqual(['pplf_UrlaubApp']);
+    expect(posts.length).toBe(2);
+    expect(String(posts[0].body.ParameterXml)).toContain('<appmodule>pplf_UrlaubApp</appmodule>');
+    expect(String(posts[1].body.ParameterXml)).toBe('<importexportxml><entities><entity>pplf_urlaub</entity></entities>' +
+      '<webresources><webresource>{bbbbbbbb-0000-0000-0000-000000000002}</webresource></webresources></importexportxml>');
+  });
+});

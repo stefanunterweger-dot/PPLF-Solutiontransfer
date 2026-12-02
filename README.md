@@ -159,9 +159,13 @@ Das Webpart erklärt das den Benutzern selbst (oben „Welche Rechte brauche ich
 Nach Auswahl der Solution zeigt der Abschnitt „Prüfung“:
 
 1. **Inhalt der Solution:** Apps, Cloud-Flows, Tabellen, Rollen, Umgebungsvariablen usw. – Flows, Prozesse, Tabellen, Canvas- und Model-driven Apps sowie Rollen auch mit Namen („Namen anzeigen“).
-2. **Vollständigkeit:** Komponenten, die die Solution braucht, aber nicht enthält. Außerdem benötigte Solutions, die im Ziel fehlen.
+2. **Vollständigkeit:** Komponenten, die die Solution braucht, aber nicht enthält (Microsofts Prüfung `RetrieveMissingDependencies`). Fehlt etwas, ist **„Transfer starten“ gesperrt**. Mit **„Fehlende Teile hinzufügen“** nimmt das Webpart genau diese Teile in die Quell-Solution auf (eine fehlende Spalte als Spalte, eine fehlende Tabelle vollständig; ein Aufruf je Teil, nur auf Klick) und prüft danach neu. Gibt es die Teile im Ziel schon, kann man das bestätigen („Trotzdem übertragen“) – das Ziel prüft vor dem Import ohnehin selbst (`StageSolution`). Außerdem: benötigte verwaltete Solutions, die im Ziel fehlen.
 3. **Deine Rechte:** Ampel für Quelle und Ziel. Fehlt ein Pflichtrecht, ist „Transfer starten“ gesperrt. „Rechte erneut prüfen“ lädt die Rechte neu, z. B. nach einer Rollenvergabe.
 4. **Benötigte Verbindungen:** siehe oben. Beim Übertragen eines einzelnen Cloud-Flows (Kachel „Cloud-Flow“) weist das Webpart darauf hin, wenn der Flow Verbindungen direkt nutzt (ohne Verbindungsreferenz): Diese müssen nach dem Transfer im Ziel im Flow neu ausgewählt werden. Bei Solutions wird das nicht geprüft (Flows in Solutions verwenden in der Regel Verbindungsreferenzen).
+
+![Vollständigkeit: fehlendes Teil mit einem Klick hinzufügen](preview/screenshots/48-vollstaendigkeit-fehlt.png)
+
+**Veröffentlichen vor dem Export:** Standardmäßig veröffentlicht das Webpart vor dem Export **nur die Teile dieser Solution** (Tabellen samt Spalten, Formularen und Ansichten, Webressourcen, globale Auswahlen, modellgesteuerte Apps – über `PublishXml`). Unveröffentlichte Änderungen daran kämen sonst nicht mit; Änderungen anderer Personen bleiben unberührt. Die Option „Alle Anpassungen der Umgebung veröffentlichen“ gibt es weiterhin. Canvas-Apps und Flows werden darüber nicht veröffentlicht.
 
 Beim Transfer prüft das Ziel das Paket zusätzlich vorab (`StageSolution`). Fehlen dort Abhängigkeiten, startet der Import gar nicht erst, und das Protokoll listet auf, was fehlt.
 

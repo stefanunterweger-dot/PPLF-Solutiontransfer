@@ -207,6 +207,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     upgrade: false,
     backupTarget: true,
     publishBeforeExport: false,
+    publishSolution: true,
     newVersion: ''
   });
   const [bumpVersion, setBumpVersion] = React.useState(false);
@@ -252,6 +253,10 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const [depReport, setDepReport] = React.useState<IDependencyReport>();
   const [depLoading, setDepLoading] = React.useState(false);
   const [depError, setDepError] = React.useState<string>();
+  // Fehlende Teile hinzufügen (Vollständigkeit) bzw. bewusst trotzdem übertragen
+  const [addingMissing, setAddingMissing] = React.useState<{ done: number; total: number }>();
+  const [addMissingResult, setAddMissingResult] = React.useState<{ added: number; failed: { label: string; error: string }[] }>();
+  const [acceptMissing, setAcceptMissing] = React.useState(false);
   const [rightsHelpOpen, setRightsHelpOpen] = React.useState(false);
   const [addEnvFor, setAddEnvFor] = React.useState<'source' | 'target'>();
   const [scopeDetails, setScopeDetails] = React.useState(false);
@@ -754,6 +759,38 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     return () => { cancelled = true; };
   }, [source?.id, target?.id, solution?.solutionid, analysisReload]);
 
+  // Bestätigung „trotzdem übertragen“ und Ergebnis des Hinzufügens gelten nur für diese Auswahl
+  React.useEffect(() => {
+    setAcceptMissing(false);
+    setAddMissingResult(undefined);
+  }, [source?.id, solution?.solutionid]);
+
+  /** Fehlende Teile (Vollständigkeit) in die Quell-Solution bzw. das Transfer-Paket aufnehmen und neu prüfen. */
+  const addMissingParts = async (): Promise<void> => {
+    if (!source || !solution || !depReport || addingMissing) {
+      return;
+    }
+    const items = depReport.notInSolution
+      .filter(m => m.componentType !== undefined && !!m.objectId)
+      .map(m => ({ componentType: m.componentType as number, objectId: m.objectId as string, label: m.label }));
+    if (items.length === 0) {
+      return;
+    }
+    setAddMissingResult(undefined);
+    setAddingMissing({ done: 0, total: items.length });
+    try {
+      const r = await DataverseService.get(aadHttpClientFactory, source.instanceUrl)
+        .addMissingComponents(solution.uniquename, items, (done, total) => setAddingMissing({ done, total }));
+      setAddMissingResult(r);
+    } catch (e) {
+      setAddMissingResult({ added: 0, failed: [{ label: 'Hinzufügen', error: errorMessage(e) }] });
+    } finally {
+      setAddingMissing(undefined);
+      // Inhalt und Vollständigkeit neu prüfen
+      setAnalysisReload(x => x + 1);
+    }
+  };
+
   // Optionen an Zielzustand anpassen
   React.useEffect(() => {
     setOptions(o => ({
@@ -868,9 +905,11 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     if (depReport && depReport.notInSolution.length > 0) {
       const n = depReport.notInSolution.length;
+      // Fehlende Teile sperren den Transfer – außer die Person bestätigt bewusst, dass es sie im Ziel schon gibt
       list.push({
-        level: 'warning',
-        text: `${n === 1 ? 'Ein benötigter Teil ist' : `${n} benötigte Teile sind`} nicht ${isObjectMode ? 'im Transfer-Paket' : 'in der Solution'} enthalten.`,
+        level: acceptMissing ? 'warning' : 'error',
+        text: `${n === 1 ? 'Ein benötigtes Teil fehlt' : `${n} benötigte Teile fehlen`} ${isObjectMode ? 'im Transfer-Paket' : 'in der Solution'}` +
+          (acceptMissing ? ' – du hast bestätigt, dass es sie im Ziel schon gibt.' : '. Unter „Vollständigkeit“ mit einem Klick hinzufügen.'),
         targetId: `${idBase}-sec32`
       });
     }
@@ -924,7 +963,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     return list;
   }, [solution, target, targetSolution, options, bumpVersion, envVars, envVarValues, connRefs, connectionSelection, effectiveVersion,
-    sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content, contentError, analysisError, unboundJoined, embeddedConnectors, flowConnError]);
+    sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content, contentError, analysisError, unboundJoined, embeddedConnectors, flowConnError,
+    acceptMissing]);
 
   const hasErrors = issues.some(i => i.level === 'error');
   // Erst starten, wenn alle Prüfungen fertig sind (Rechte, Inhalt → Plug-ins/Rollen, Abhängigkeiten)
@@ -1033,10 +1073,11 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     {
       key: 'vollstaendig', icon: 'BulletedTreeList', label: 'Vollständigkeit', targetId: secId(32),
       state: (depLoading ? 'pending' : depError ? 'warning' : !depReport ? 'idle'
+        : depReport.notInSolution.length > 0 && !acceptMissing ? 'error'
         : missingTargetSolutions > 0 || depReport.notInSolution.length > 0 ? 'warning' : 'ok') as CheckState,
       value: depLoading ? 'wird geprüft …' : depError ? 'nicht prüfbar' : !depReport ? '–'
         : missingTargetSolutions > 0 ? `${missingTargetSolutions} Solution${missingTargetSolutions === 1 ? '' : 's'} fehlt im Ziel`
-          : depReport.notInSolution.length > 0 ? `${depReport.notInSolution.length} Teil${depReport.notInSolution.length === 1 ? '' : 'e'} nicht dabei` : 'alles dabei'
+          : depReport.notInSolution.length > 0 ? `${depReport.notInSolution.length} Teil${depReport.notInSolution.length === 1 ? '' : 'e'} fehlt${depReport.notInSolution.length === 1 ? '' : 'en'}` : 'alles dabei'
     },
     {
       key: 'rechte', icon: 'Permissions', label: 'Deine Rechte', targetId: secId(33),
@@ -1152,7 +1193,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         newVersion: bumpVersion ? options.newVersion.trim() : '',
         upgrade: exportOnly ? false : options.upgrade,
         backupTarget: exportOnly || isObjectMode ? false : options.backupTarget,
-        publishBeforeExport: isObjectMode ? false : options.publishBeforeExport
+        publishBeforeExport: isObjectMode ? false : options.publishBeforeExport,
+        // Im Flow-/App-/Agent-Modus immer gezielt veröffentlichen (z. B. mitgenommene Tabellen)
+        publishSolution: isObjectMode ? true : options.publishSolution !== false
       },
       envVarValues: exportOnly ? [] : envVars
         .map(v => ({ schemaname: v.schemaname, value: envVarValues[v.schemaname.toLowerCase()] || '' }))
@@ -1494,7 +1537,17 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
 
                     <div className={styles.subsection} id={secId(32)}>
                       <h4 className={styles.subsectionTitle}>Vollständigkeit</h4>
-                      <DependencyReportView loading={depLoading} error={depError} report={depReport} targetName={target?.displayName} objectMode={isObjectMode} />
+                      <DependencyReportView
+                        loading={depLoading} error={depError} report={depReport} targetName={target?.displayName} objectMode={isObjectMode}
+                        disabled={running || preparing}
+                        onAddMissing={() => { addMissingParts().catch(() => undefined); }}
+                        addDisabledReason={sourceAccess?.status === 'ok' && sourceAccess.privileges.prvWriteSolution === false
+                          ? 'Zum Hinzufügen brauchst du in der Quelle das Recht „Solutions ändern“ (Rolle System Customizer).' : undefined}
+                        adding={addingMissing}
+                        addResult={addMissingResult}
+                        acceptMissing={acceptMissing}
+                        onAcceptMissingChange={setAcceptMissing}
+                      />
                     </div>
 
                     <div className={styles.subsection} id={secId(33)}>
@@ -1587,7 +1640,17 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       />
                     )}
                     <Checkbox
-                      label="Alle Anpassungen in der Quelle vor dem Export veröffentlichen"
+                      label="Änderungen dieser Solution vor dem Export veröffentlichen (empfohlen)"
+                      checked={options.publishSolution !== false || options.publishBeforeExport}
+                      disabled={running || options.publishBeforeExport}
+                      onChange={(_, c) => setOptions({ ...options, publishSolution: !!c })}
+                    />
+                    <Text variant="small" className={styles.muted} styles={{ root: { marginTop: -6 } }}>
+                      Veröffentlicht nur Tabellen, Formulare, Ansichten, Webressourcen und Apps dieser Solution – unveröffentlichte Änderungen
+                      kämen sonst nicht mit. Änderungen anderer Personen bleiben unberührt.
+                    </Text>
+                    <Checkbox
+                      label="Stattdessen alle Anpassungen der Umgebung veröffentlichen"
                       checked={options.publishBeforeExport}
                       disabled={running}
                       onChange={(_, c) => setOptions({ ...options, publishBeforeExport: !!c })}

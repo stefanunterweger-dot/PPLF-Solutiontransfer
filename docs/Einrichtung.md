@@ -1,6 +1,6 @@
 # Einrichtung – was vorbereitet werden muss
 
-Checkliste für die Inbetriebnahme des Webparts **PPLF Solution Transfer** (Version 1.2.7.0).
+Checkliste für die Inbetriebnahme des Webparts **PPLF Solution Transfer** (Version 1.2.8.0).
 Alles läuft **im Namen der angemeldeten Person** über **delegierte** Berechtigungen – keine eigene App-Registrierung,
 kein Client Secret, keine Anwendungsberechtigungen, keine CoE-Tabellen.
 

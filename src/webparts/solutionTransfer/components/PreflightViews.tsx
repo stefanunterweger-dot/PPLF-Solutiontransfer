@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Icon, Link, MessageBar, MessageBarType, Spinner, Stack, Text } from '@fluentui/react';
+import { Checkbox, DefaultButton, Icon, Link, MessageBar, MessageBarType, Spinner, SpinnerSize, Stack, Text } from '@fluentui/react';
 import { IAccessCheck, IDependencyReport, ISolutionContent } from '../models/types';
 import { IRequirement } from '../services/PreflightService';
 import styles from './SolutionTransfer.module.scss';
@@ -165,10 +165,22 @@ export interface IDependencyReportViewProps {
   report?: IDependencyReport;
   targetName?: string;
   objectMode?: boolean;
+  /** „Fehlende Teile hinzufügen“ (undefined = nicht möglich) */
+  onAddMissing?: () => void;
+  /** Warum das Hinzufügen nicht möglich ist (z. B. Recht fehlt) */
+  addDisabledReason?: string;
+  /** Fortschritt beim Hinzufügen */
+  adding?: { done: number; total: number };
+  addResult?: { added: number; failed: { label: string; error: string }[] };
+  /** Trotzdem übertragen (die Person bestätigt, dass die Teile im Ziel schon vorhanden sind) */
+  acceptMissing?: boolean;
+  onAcceptMissingChange?: (accept: boolean) => void;
+  disabled?: boolean;
 }
 
 /** Fehlende Abhängigkeiten: nicht in der Solution enthalten bzw. benötigte Solutions im Ziel. */
-export const DependencyReportView: React.FC<IDependencyReportViewProps> = ({ loading, error, report, targetName, objectMode }) => {
+export const DependencyReportView: React.FC<IDependencyReportViewProps> = (props) => {
+  const { loading, error, report, targetName, objectMode, onAddMissing, addDisabledReason, adding, addResult, acceptMissing, onAcceptMissingChange, disabled } = props;
   if (loading) {
     return <Spinner label="Abhängigkeiten werden geprüft …" labelPosition="right" />;
   }
@@ -196,20 +208,52 @@ export const DependencyReportView: React.FC<IDependencyReportViewProps> = ({ loa
   return (
     <Stack tokens={{ childrenGap: 8 }}>
       {report.notInSolution.length > 0 && (
-        <MessageBar messageBarType={MessageBarType.warning} isMultiline>
-          {objectMode
-            ? <><strong>{report.notInSolution.length} benötigte{report.notInSolution.length === 1 ? 's Teil kommt' : ' Teile kommen'} nicht automatisch mit.</strong>{' '}
-              Gibt es {report.notInSolution.length === 1 ? 'es' : 'sie'} im Ziel nicht schon, schlägt der Transfer fehl. Bitte wende dich an deine
-              Power-Platform-Ansprechperson – am einfachsten wird dann eine gemeinsame Lösung übertragen.</>
-            : <><strong>{report.notInSolution.length} Komponente{report.notInSolution.length === 1 ? '' : 'n'} wird von der Solution benötigt, ist aber nicht enthalten.</strong>{' '}
-              Gibt es sie im Ziel nicht schon, scheitert der Import. Am besten im Maker-Portal in die Solution aufnehmen
-              („Vorhandene hinzufügen“) und danach hier „Solutions neu laden“.</>}
+        <MessageBar messageBarType={acceptMissing ? MessageBarType.warning : MessageBarType.error} isMultiline>
+          <strong>
+            {report.notInSolution.length === 1 ? 'Ein benötigtes Teil fehlt' : `${report.notInSolution.length} benötigte Teile fehlen`}{' '}
+            {objectMode ? 'im Transfer-Paket' : 'in der Solution'}.
+          </strong>{' '}
+          {objectMode ? 'Es' : 'Die Solution'} braucht {report.notInSolution.length === 1 ? 'dieses Teil' : 'diese Teile'}, sonst scheitert der Import
+          bzw. funktioniert im Ziel nicht. Am einfachsten: <strong>„Fehlende Teile hinzufügen“</strong> – sie werden in der Quelle in
+          {objectMode ? ' das Transfer-Paket' : ' die Solution'} aufgenommen (nur genau diese Teile, sonst nichts), danach wird neu geprüft.
           <ul className={styles.helpList}>
             {report.notInSolution.slice(0, 15).map((m, i) => (
               <li key={i}>{m.label}{m.neededBy.length > 0 && <span className={styles.muted}> – benötigt von {m.neededBy.join(', ')}</span>}</li>
             ))}
           </ul>
-          {report.notInSolution.length > 15 && <Text variant="small">… und {report.notInSolution.length - 15} weitere.</Text>}
+          {report.notInSolution.length > 15 && <Text variant="small" block>… und {report.notInSolution.length - 15} weitere.</Text>}
+          <Stack horizontal wrap verticalAlign="center" tokens={{ childrenGap: 10 }} styles={{ root: { marginTop: 8 } }}>
+            <DefaultButton
+              text={adding ? `Wird hinzugefügt … (${adding.done} von ${adding.total})` : 'Fehlende Teile hinzufügen'}
+              iconProps={{ iconName: 'Add' }}
+              disabled={!onAddMissing || !!adding || disabled || !!addDisabledReason}
+              onClick={onAddMissing}
+            />
+            {adding && <Spinner size={SpinnerSize.small} />}
+          </Stack>
+          {addDisabledReason && <Text variant="small" block styles={{ root: { marginTop: 4 } }}>{addDisabledReason}</Text>}
+          {onAcceptMissingChange && (
+            <Checkbox
+              styles={{ root: { marginTop: 10 } }}
+              label="Trotzdem übertragen – diese Teile gibt es im Ziel schon (das Ziel prüft das vor dem Import)"
+              checked={!!acceptMissing}
+              disabled={disabled || !!adding}
+              onChange={(_, c) => onAcceptMissingChange(!!c)}
+            />
+          )}
+        </MessageBar>
+      )}
+      {addResult && (addResult.added > 0 || addResult.failed.length > 0) && (
+        <MessageBar messageBarType={addResult.failed.length ? MessageBarType.warning : MessageBarType.success} isMultiline>
+          {addResult.added > 0 && <>{addResult.added} Teil{addResult.added === 1 ? '' : 'e'} hinzugefügt. </>}
+          {addResult.failed.length > 0 && (
+            <>
+              Nicht hinzugefügt:
+              <ul className={styles.helpList}>
+                {addResult.failed.slice(0, 10).map((f, i) => <li key={i}>{f.label}: {f.error}</li>)}
+              </ul>
+            </>
+          )}
         </MessageBar>
       )}
       {missingSolutions.length > 0 && (

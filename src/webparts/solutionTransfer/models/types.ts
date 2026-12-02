@@ -78,6 +78,8 @@ export interface ITransferOptions {
   backupTarget: boolean;
   /** PublishAllXml in der Quelle vor dem Export */
   publishBeforeExport: boolean;
+  /** Nur die Teile dieser Solution vor dem Export veröffentlichen (PublishXml) – Standard: an */
+  publishSolution?: boolean;
   /** Neue Version in der Quelle setzen (leer = unverändert) */
   newVersion: string;
 }
@@ -149,6 +151,9 @@ export interface ISolutionContent {
 export interface IMissingComponent {
   label: string;
   neededBy: string[];
+  /** Für „Fehlende Teile hinzufügen“: Komponententyp und ID */
+  componentType?: number;
+  objectId?: string;
 }
 
 export interface IDependencyReport {

@@ -168,7 +168,10 @@ async function loadSourceDependencies(source: DataverseService, uniqueName: stri
   const nameOf = (c: { type: number; id: string }): string =>
     names.get(DataverseService.nameKey(c.type, c.id)) || DataverseService.fallbackName(c.type, c.id);
 
-  report.notInSolution = active.map(e => ({ label: nameOf(req(e)), neededBy: e.dependents.slice(0, 2).map(nameOf) }));
+  report.notInSolution = active.map(e => ({
+    label: nameOf(req(e)), neededBy: e.dependents.slice(0, 2).map(nameOf),
+    componentType: Number(e.dep.requiredcomponenttype), objectId: e.dep.requiredcomponentobjectid
+  }));
   report.requiredSolutions = Array.from(solutionGroups.values()).map(g => ({
     uniqueName: g.uniqueName, friendlyName: g.friendlyName, version: g.version, components: g.sample.map(e => nameOf(req(e)))
   }));

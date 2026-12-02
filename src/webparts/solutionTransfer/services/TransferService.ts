@@ -51,6 +51,8 @@ export function buildSteps(plan: ITransferPlan): ITransferStep[] {
   }
   if (o.publishBeforeExport) {
     steps.push({ key: 'publish', label: 'Alle Anpassungen in der Quelle veröffentlichen', status: 'pending' });
+  } else if (o.publishSolution) {
+    steps.push({ key: 'publishSolution', label: `Änderungen ${plan.object ? 'des Transfer-Pakets' : 'dieser Solution'} in der Quelle veröffentlichen`, status: 'pending' });
   }
   steps.push({ key: 'export', label: `Export aus "${plan.source.displayName}" (${o.managed ? 'verwaltet' : 'nicht verwaltet'})`, status: 'pending' });
   if (!exportOnly) {
@@ -108,12 +110,30 @@ export async function runTransfer(
       step('version', 'done', version);
     }
 
-    // 2. Veröffentlichen
+    // 2. Veröffentlichen (alles – oder gezielt nur die Teile dieser Solution, damit unveröffentlichte Änderungen mitkommen)
     if (o.publishBeforeExport) {
       step('publish', 'running', 'Kann bei großen Environments einige Minuten dauern …');
       await source.publishAll(text => step('publish', 'running', text));
       cb.onLog('info', 'Alle Anpassungen in der Quelle veröffentlicht.');
       step('publish', 'done');
+    } else if (o.publishSolution) {
+      step('publishSolution', 'running', 'Tabellen, Formulare, Ansichten, Webressourcen und Apps dieser Solution …');
+      try {
+        const r = await source.publishSolutionComponents(plan.solution.solutionid);
+        const t = r.targets;
+        const what = [
+          t.entities.length ? `${t.entities.length} Tabelle${t.entities.length === 1 ? '' : 'n'}` : '',
+          t.webresources.length ? `${t.webresources.length} Webressource${t.webresources.length === 1 ? '' : 'n'}` : '',
+          t.optionsets.length ? `${t.optionsets.length} Auswahl${t.optionsets.length === 1 ? '' : 'en'}` : '',
+          t.appmodules.length ? `${t.appmodules.length} App${t.appmodules.length === 1 ? '' : 's'}` : ''
+        ].filter(x => !!x).join(', ');
+        cb.onLog('info', r.published ? `Veröffentlicht: ${what}.` : 'Nichts zu veröffentlichen (keine Tabellen, Webressourcen oder Apps in der Solution).');
+        step('publishSolution', r.published ? 'done' : 'skipped', r.published ? what : 'nichts zu veröffentlichen');
+      } catch (e) {
+        throw new Error(`Die Änderungen der Solution konnten nicht veröffentlicht werden: ${errorMessage(e)}. ` +
+          'Ohne Veröffentlichen kämen unveröffentlichte Änderungen nicht mit. Tipp: unter „Optionen“ „Alle Anpassungen veröffentlichen“ wählen ' +
+          'oder im Maker-Portal in der Solution „Alle Anpassungen veröffentlichen“ ausführen und den Transfer wiederholen.');
+      }
     }
 
     // 3. Export

@@ -100,14 +100,24 @@ export class DataverseService {
       ]
     };
   }
+  private _added = new Set<string>();
+  public async addMissingComponents(_u: string, items: { objectId: string; label: string }[], p?: (d: number, t: number) => void): Promise<{ added: number; failed: { label: string; error: string }[] }> {
+    for (let i = 0; i < items.length; i++) { await wait(400); this._added.add(items[i].objectId); if (p) { p(i + 1, items.length); } }
+    this.invalidateAnalysis();
+    return { added: items.length, failed: [] };
+  }
+  public async publishSolutionComponents(): Promise<{ targets: { entities: string[]; webresources: string[]; optionsets: string[]; appmodules: string[] }; published: boolean }> {
+    await wait(900);
+    return { targets: { entities: ['pplf_urlaub', 'pplf_abteilung'], webresources: [], optionsets: [], appmodules: ['pplf_UrlaubVerwaltung'] }, published: true };
+  }
   public async getMissingDependencies(name: string): Promise<IRawDependency[]> {
     await wait(600);
     if (name !== 'PPLF_Urlaubsantrag') { return []; }
-    return [
+    return ([
       { requiredcomponentobjectid: 'col1', requiredcomponenttype: 2, requiredcomponentbasesolutionid: 'active', dependentcomponentobjectid: 'form1', dependentcomponenttype: 60 },
       { requiredcomponentobjectid: 'ck1', requiredcomponenttype: 66, requiredcomponentbasesolutionid: 'ck', dependentcomponentobjectid: 'app1', dependentcomponenttype: 300 },
       { requiredcomponentobjectid: 'sys1', requiredcomponenttype: 1, requiredcomponentbasesolutionid: 'system', dependentcomponentobjectid: 'app1', dependentcomponenttype: 300 }
-    ];
+    ] as IRawDependency[]).filter(d => !this._added.has(d.requiredcomponentobjectid));
   }
   public async getSolutionsByIds(): Promise<Map<string, ISolution>> {
     await wait(200);

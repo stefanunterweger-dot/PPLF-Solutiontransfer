@@ -4,6 +4,7 @@ import { ApiError, chunk, delay, isApiError, odataString, requestJson } from './
 import { pageHidden, pollDelayMs, PromiseCache } from './throttle';
 import { IFlowConnectionInfo, parseFlowConnections } from './flowConnections';
 import { isHiddenSolution, odataExclusion, serverPrefixes } from './solutionFilter';
+import { buildPublishXml, cleanPublishTargets, hasPublishTargets, IPublishTargets } from './publishXml';
 
 interface IODataList<T> {
   value: T[];
@@ -1172,14 +1173,81 @@ export class DataverseService {
   }
 
   /** Nimmt eine Komponente (inkl. benötigter Komponenten) in eine Solution auf. */
-  public async addSolutionComponent(solutionUniqueName: string, componentId: string, componentType: number, addRequired: boolean): Promise<void> {
+  public async addSolutionComponent(
+    solutionUniqueName: string, componentId: string, componentType: number, addRequired: boolean, doNotIncludeSubcomponents: boolean = false
+  ): Promise<void> {
     await this._post('AddSolutionComponent', {
       ComponentId: componentId,
       ComponentType: componentType,
       SolutionUniqueName: solutionUniqueName,
       AddRequiredComponents: addRequired,
-      DoNotIncludeSubcomponents: false
+      DoNotIncludeSubcomponents: doNotIncludeSubcomponents
     });
+  }
+
+  /**
+   * Fehlende Teile (aus der Vollständigkeitsprüfung) genau so in die Solution aufnehmen: eine fehlende Spalte kommt als
+   * Spalte, nicht die ganze Tabelle; eine fehlende Tabelle kommt vollständig. Ein Aufruf je Teil, nacheinander.
+   */
+  public async addMissingComponents(
+    solutionUniqueName: string,
+    items: { componentType: number; objectId: string; label: string }[],
+    onProgress?: (done: number, total: number) => void
+  ): Promise<{ added: number; failed: { label: string; error: string }[] }> {
+    let added = 0;
+    const failed: { label: string; error: string }[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      try {
+        await this.addSolutionComponent(solutionUniqueName, it.objectId, it.componentType, false, it.componentType !== 1);
+        added++;
+      } catch (e) {
+        failed.push({ label: it.label, error: e instanceof Error ? e.message : String(e) });
+      }
+      if (onProgress) {
+        onProgress(i + 1, items.length);
+      }
+    }
+    // Inhalt und Abhängigkeiten haben sich geändert
+    this.invalidateAnalysis(true);
+    return { added, failed };
+  }
+
+  /**
+   * Nur die Teile dieser Solution veröffentlichen (PublishXml): Tabellen (samt Spalten, Formularen, Ansichten),
+   * Webressourcen, globale Auswahlen und modellgesteuerte Apps. Unveröffentlichte Änderungen daran kämen sonst
+   * beim Export nicht mit. Wenige Aufrufe: Komponentenliste, Namen, ein PublishXml.
+   * Rückfall: nur Tabellen und Webressourcen, falls die Umgebung weitere Abschnitte nicht annimmt.
+   */
+  public async publishSolutionComponents(solutionId: string): Promise<{ targets: IPublishTargets; published: boolean }> {
+    const rows = await this._getAll<{ componenttype: number; objectid: string }>(
+      `solutioncomponents?$select=componenttype,objectid&$filter=${encodeURIComponent(
+        `_solutionid_value eq ${solutionId} and (componenttype eq 1 or componenttype eq 61 or componenttype eq 9 or componenttype eq 80)`)}`);
+    const ids = (type: number): string[] => rows.filter(r => Number(r.componenttype) === type).map(r => r.objectid);
+    const tables = await this.getTableInfo(ids(1));
+    const optionsets: string[] = [];
+    for (const id of ids(9).slice(0, 20)) {
+      await this._get<{ Name?: string }>(`GlobalOptionSetDefinitions(${id})?$select=Name`).then(o => { if (o.Name) { optionsets.push(o.Name); } }, () => undefined);
+    }
+    const appmodules: string[] = [];
+    for (const part of chunk(ids(80), 40)) {
+      const apps = await this._getAll<{ uniquename?: string }>(
+        `appmodules?$select=uniquename&$filter=${encodeURIComponent(part.map(id => `appmoduleid eq ${id}`).join(' or '))}`).catch(() => []);
+      apps.forEach(a => { if (a.uniquename) { appmodules.push(a.uniquename); } });
+    }
+    const targets = cleanPublishTargets({ entities: tables.map(t => t.logicalName), webresources: ids(61), optionsets, appmodules });
+    if (!hasPublishTargets(targets)) {
+      return { targets, published: false };
+    }
+    try {
+      await this._post('PublishXml', { ParameterXml: buildPublishXml(targets) });
+    } catch (e) {
+      if (!targets.optionsets.length && !targets.appmodules.length) {
+        throw e;
+      }
+      await this._post('PublishXml', { ParameterXml: buildPublishXml(targets, true) });
+    }
+    return { targets, published: true };
   }
 
   /**
