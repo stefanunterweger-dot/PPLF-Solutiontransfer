@@ -95,8 +95,9 @@ export class PowerPlatformService {
       let raw: string | undefined;
       try {
         raw = localStorage.getItem(envCacheKey(this._userKey)) || undefined;
-        // Einträge älterer Versionen (enthielten Global-Discovery-Umgebungen) entfernen
-        localStorage.removeItem(`pplf-solutiontransfer-environments-v3|${(this._userKey || '').toLowerCase()}`);
+        // Einträge älterer Versionen entfernen
+        ['v3', 'v4'].forEach(v => localStorage.removeItem(`pplf-solutiontransfer-environments-${v}|${(this._userKey || '').toLowerCase()}`));
+        localStorage.removeItem(`pplf-solutiontransfer-envroles-v1|${(this._userKey || '').toLowerCase()}`);
       } catch {
         raw = undefined;
       }

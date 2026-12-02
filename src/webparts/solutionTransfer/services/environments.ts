@@ -170,8 +170,8 @@ export const ENV_CACHE_FRESH_MS = 4 * 60 * 60 * 1000;
 export const ENV_CACHE_MAX_MS = 24 * 60 * 60 * 1000;
 
 export function envCacheKey(user: string): string {
-  // v4: ohne Global Discovery – ältere Einträge (mit Discovery-Umgebungen) werden nicht mehr verwendet
-  return `pplf-solutiontransfer-environments-v4|${(user || '').toLowerCase()}`;
+  // v5: mit Herkunft (viaAdminOnly) – ältere Einträge (v3 mit Discovery, v4 ohne Herkunft) werden nicht mehr verwendet
+  return `pplf-solutiontransfer-environments-v5|${(user || '').toLowerCase()}`;
 }
 
 export function readEnvCache(raw: string | undefined, now: number = Date.now()): { data: IEnvironmentList; stale: boolean } | undefined {

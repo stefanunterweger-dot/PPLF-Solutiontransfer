@@ -58,7 +58,9 @@ export async function filterEnvironmentsByRole(
   } catch {
     raw = undefined;
   }
-  const cached = opts.force ? {} : readRoleCache(raw);
+  // Alle gemerkten Ergebnisse – bei „neu laden“ nur noch als Rückfall für Umgebungen, die in diesem Durchlauf nicht geprüft werden können
+  const remembered = readRoleCache(raw);
+  const cached = opts.force ? {} : remembered;
   const discovery = await pp.getDiscovery(opts.force);
   const index = buildDiscoveryIndex(discovery.list, !!discovery.error);
   const candidates = index.usable
@@ -84,10 +86,11 @@ export async function filterEnvironmentsByRole(
       if (hit.stale) {
         staleCount++;
       }
-    } else if (pre === 'skip') {
-      unchecked.push(env);
-    } else if (toCheck.length < MAX_CHECKS_PER_RUN) {
+    } else if (pre === 'check' && toCheck.length < MAX_CHECKS_PER_RUN) {
       toCheck.push(env);
+    } else if (remembered[id]) {
+      // Nicht prüfbar (Obergrenze erreicht oder nur-Admin-Umgebung ohne Discovery): gemerktes Ergebnis weiterverwenden
+      decided[id] = remembered[id].d;
     } else {
       unchecked.push(env);
     }
@@ -129,7 +132,8 @@ export async function filterEnvironmentsByRole(
   await Promise.all(workers);
 
   try {
-    localStorage.setItem(roleCacheKey(userKey), writeRoleCache(opts.force ? undefined : raw, checkedDecisions));
+    // Geprüfte Ergebnisse überschreiben die alten; nicht geprüfte behalten ihren alten Stand (auch bei „neu laden“)
+    localStorage.setItem(roleCacheKey(userKey), writeRoleCache(raw, checkedDecisions));
   } catch {
     // Speicher nicht verfügbar – nächstes Mal neu prüfen
   }

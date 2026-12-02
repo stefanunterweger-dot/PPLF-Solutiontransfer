@@ -81,7 +81,7 @@ Es gibt keine Schleifen pro Benutzer, Gruppe oder Umgebung. Zusätzlich:
 
 | Was | Wie |
 |---|---|
-| **Umgebungsliste** | Kandidaten je Person bis 4 Stunden im Browser gemerkt (0 Aufrufe), bis 24 Stunden sofort angezeigt und still im Hintergrund erneuert. **Rollenfilter:** Global Discovery entscheidet ohne weiteren Aufruf, wo man kein Benutzer bzw. System Administrator ist; nur der Rest wird geprüft (2 kleine Aufrufe je Umgebung, höchstens 100 je Durchlauf). Prüfergebnisse 24 h ohne Aufruf, danach bis 7 Tage sofort verwendet und still im Hintergrund neu geprüft. „Umgebungen neu laden“ holt alles frisch |
+| **Umgebungsliste** | Kandidaten je Person bis 4 Stunden im Browser gemerkt (0 Aufrufe), bis 24 Stunden sofort angezeigt und still im Hintergrund erneuert. **Rollenfilter:** Global Discovery entscheidet ohne weiteren Aufruf, wo man kein Benutzer bzw. System Administrator ist (ist man nirgends Dataverse-Benutzer, wird gar nichts geprüft); nur der Rest wird geprüft (2 kleine Aufrufe je Umgebung, höchstens 100 je Durchlauf – der Rest beim nächsten Laden). Prüfergebnisse 24 h ohne Aufruf, danach bis 7 Tage sofort verwendet und still im Hintergrund neu geprüft. „Umgebungen neu laden“ holt alles frisch |
 | **Rechte** | ein Aufruf-Paket je Umgebung für alle Rechte – dieselbe Umgebung als Quelle und Ziel wird nicht doppelt geprüft, nach einem Transfer nicht erneut |
 | **Quell-Analyse** | Inhalt, Variablen, Verbindungsreferenzen und Abhängigkeiten 5 Minuten zwischengespeichert – ein Zielwechsel liest nur das Ziel. Nach einem Transfer und bei „Solutions neu laden“ wird frisch gelesen |
 | **Namen der Abhängigkeiten** | gebündelt: ein Aufruf je Komponententyp (Blöcke zu 40) statt einer je Komponente, für die Sitzung gemerkt |
@@ -140,13 +140,13 @@ Das Webpart erklärt das den Benutzern selbst (oben „Welche Rechte brauche ich
 | Quelle | **System Customizer** (oder System Administrator) | Solutions lesen, exportieren, Version erhöhen; bei Flow, App und Agent zusätzlich die Hilfs-Lösung anlegen, füllen und löschen |
 | Ziel | **System Customizer** (oder System Administrator) | Solutions importieren, Tabellen anlegen, Prozesse aktivieren |
 | Ziel | **System Administrator** | nur, wenn die Solution **Plug-ins** oder **Sicherheitsrollen** enthält |
-| Quelle und Ziel | zusätzlich **Environment Maker** | damit das Environment sicher in der Auswahl erscheint |
+| Quelle und Ziel | **Environment Maker** | für das Webpart nicht nötig – entscheidend ist, dass die Person in der Umgebung Dataverse-Benutzer ist (siehe unten) |
 | Azure Key Vault | „Key Vault Secrets User“ | nur für Umgebungsvariablen vom Typ „Geheimnis“ |
 
-- **Empfehlung für Admins:** je Environment eine Entra-Gruppe mit einem Gruppen-Team und den Rollen *System Customizer* und *Environment Maker*. Owner-Teams zählen für die Environment-Liste nicht.
+- **Empfehlung für Admins:** je Environment eine Entra-Gruppe mit einem Gruppen-Team und der Rolle *System Customizer*. Wer die Rolle nur über ein Gruppen-Team hat und die Umgebung noch nie geöffnet hat, ist dort noch kein Dataverse-Benutzer – die Umgebung einmal über „Umgebung fehlt?“ per URL hinzufügen.
 - **Environment-Liste:** Jede Person sieht nur Umgebungen mit Dataverse, in denen sie **System Administrator oder System Customizer** ist – direkt, über ein Team oder ein Entra-Gruppen-Team. Erkannt wird das an den Rechten „Anpassungen exportieren“ **und** „Anpassungen importieren“, die beide Rollen haben. Kandidaten sind die Umgebungen aus make.powerapps.com, die als Admin verwalteten und die aus Global Discovery (dort ist man Dataverse-Benutzer – so erscheinen auch reine System Customizer ohne Maker-Rolle). Fehlt eine (z. B. Rolle über eine Entra-Gruppe, Umgebung aber noch nie geöffnet), hilft „Umgebung fehlt?“ mit der Environment-URL. Selbst hinzugefügte Umgebungen bleiben sichtbar; die Rechte prüft das Webpart bei der Auswahl.
 
-  ![Dialog „Umgebung fehlt?“ mit Vorschlägen](preview/screenshots/45-umgebung-fehlt.png)
+  ![Dialog „Umgebung fehlt?“](preview/screenshots/45-umgebung-fehlt.png)
 
 - **„Kein Zugriff“:** Umgebungen, in denen die Prüfung keinen Zugriff ergab, werden ausgegraut und ans Ende sortiert. Der Merker gilt 24 Stunden je Person; „Umgebungen neu laden“ (oben rechts) setzt ihn zurück.
 - **Verbindungen:** Angeboten werden nur Verbindungen, die dem Benutzer gehören oder mit ihm geteilt sind. Fehlende legt er über „Verbindung anlegen“ an.

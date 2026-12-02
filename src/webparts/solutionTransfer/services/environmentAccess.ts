@@ -31,8 +31,9 @@ export function buildDiscoveryIndex(list: IDiscoveryInstance[] | undefined, fail
       index.byUrl[urlKey(d.Url)] = d;
     }
   });
-  // Nur verwenden, wenn der Aufruf geklappt hat und etwas geliefert hat (eine leere Antwort wäre als Vorfilter gefährlich)
-  index.usable = !failed && (list || []).length > 0;
+  // Fehlerfreie, leere Antwort = die Person ist in keiner Umgebung Dataverse-Benutzer → hat nirgends eine Rolle.
+  // Auch dann nutzen: sonst würde die Prüfung (WhoAmI) die Person in Umgebungen anlegen, in denen sie nicht Benutzer ist.
+  index.usable = !failed;
   return index;
 }
 
@@ -99,7 +100,8 @@ export interface ICachedRole {
 }
 
 export function roleCacheKey(user: string): string {
-  return `pplf-solutiontransfer-envroles-v1|${(user || '').toLowerCase()}`;
+  // v2: strengere Regel (Export UND Import), nur geprüfte Ergebnisse – Einträge aus 1.2.2 werden nicht mehr verwendet
+  return `pplf-solutiontransfer-envroles-v2|${(user || '').toLowerCase()}`;
 }
 
 export function readRoleCache(raw: string | undefined, now: number = Date.now()): Record<string, ICachedRole> {

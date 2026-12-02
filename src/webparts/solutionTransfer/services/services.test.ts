@@ -376,10 +376,13 @@ describe('Rollenfilter der Umgebungsliste', () => {
     expect(ea.preDecide(env('andere-id', 'https://member.crm4.dynamics.com'), index)).toBe('check');
     expect(ea.preDecide(env('fremd', 'https://fremd.crm4.dynamics.com'), index)).toBe('deny');
     expect(ea.preDecide(env('aus', 'https://aus.crm4.dynamics.com'), index)).toBe('deny');
-    // Discovery fehlgeschlagen oder leer → Maker-Sicht prüfen, nur-Admin-Umgebungen nicht anfassen
-    const none = ea.buildDiscoveryIndex([], false);
-    expect(ea.preDecide(env('fremd', 'https://fremd.crm4.dynamics.com'), none)).toBe('check');
-    expect(ea.preDecide(env('nuradmin', 'https://nuradmin.crm4.dynamics.com', true), none)).toBe('skip');
+    // Discovery fehlgeschlagen → Maker-Sicht prüfen, nur-Admin-Umgebungen nicht anfassen
+    const failed = ea.buildDiscoveryIndex([], true);
+    expect(ea.preDecide(env('fremd', 'https://fremd.crm4.dynamics.com'), failed)).toBe('check');
+    expect(ea.preDecide(env('nuradmin', 'https://nuradmin.crm4.dynamics.com', true), failed)).toBe('skip');
+    // Discovery fehlerfrei, aber leer → nirgends Dataverse-Benutzer → nichts prüfen (niemand wird angelegt)
+    const empty = ea.buildDiscoveryIndex([], false);
+    expect(ea.preDecide(env('maker', 'https://maker.crm4.dynamics.com'), empty)).toBe('deny');
     expect(ea.preDecide(env('admin', 'https://admin.crm4.dynamics.com'), ea.buildDiscoveryIndex([{ EnvironmentId: 'admin', IsUserSysAdmin: true }], true))).toBe('check');
   });
 
@@ -463,6 +466,23 @@ describe('Rollenfilter – Ablauf und Aufrufe', () => {
     await rf.filterEnvironmentsByRole(factory as never, pp as never, user, [env('t2-cust')], { force: true, isManual: pp.isManual });
     // Rechte neu abgefragt (die Benutzer-ID der Umgebung ändert sich nicht und bleibt gespeichert)
     expect(calls.length).toBe(before + 1);
+  });
+
+  it('über der Obergrenze von 100: gemerkte Ergebnisse bleiben gültig, auch bei Neuprüfung und „neu laden“', async () => {
+    const user = 'rf-test4@contoso.com';
+    const ids = Array.from({ length: 105 }, (_, i) => `t4-${String(1000 + i)}-cust`);
+    const { factory, pp } = setup({ list: ids.map(id => ({ EnvironmentId: id })) });
+    const candidates = ids.map(id => env(id));
+    const r1 = await rf.filterEnvironmentsByRole(factory as never, pp as never, user, candidates, { force: false, isManual: pp.isManual });
+    expect(r1.checked).toBe(100);
+    expect(r1.unchecked.length).toBe(5);
+    const r2 = await rf.filterEnvironmentsByRole(factory as never, pp as never, user, candidates, { force: false, isManual: pp.isManual });
+    expect(r2.environments.length).toBe(105);
+    // „neu laden“: 100 werden geprüft, die übrigen 5 behalten ihr gemerktes Ergebnis und bleiben sichtbar
+    const r3 = await rf.filterEnvironmentsByRole(factory as never, pp as never, user, candidates, { force: true, isManual: pp.isManual });
+    expect(r3.checked).toBe(100);
+    expect(r3.environments.length).toBe(105);
+    expect(r3.unchecked.length).toBe(0);
   });
 
   it('ohne Discovery: Maker-Sicht prüfen, nur-Admin-Umgebungen nicht anfassen und nicht anzeigen', async () => {
