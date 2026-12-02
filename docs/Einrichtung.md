@@ -1,6 +1,6 @@
 # Einrichtung – was vorbereitet werden muss
 
-Checkliste für die Inbetriebnahme des Webparts **PPLF Solution Transfer** (Version 1.2.8.0).
+Checkliste für die Inbetriebnahme des Webparts **PPLF Power Platform Transfer** (Version 1.3.0.0).
 Alles läuft **im Namen der angemeldeten Person** über **delegierte** Berechtigungen – keine eigene App-Registrierung,
 kein Client Secret, keine Anwendungsberechtigungen, keine CoE-Tabellen.
 
@@ -17,10 +17,10 @@ kein Client Secret, keine Anwendungsberechtigungen, keine CoE-Tabellen.
 
 ## 1. Paket in den App-Katalog laden
 
-1. Datei `sppkg/pplf-solution-transfer.sppkg` aus diesem Repository herunterladen.
+1. Datei `sppkg/pplf-power-platform-transfer.sppkg` aus diesem Repository herunterladen.
 2. SharePoint Admin Center → *Weitere Features → Apps → Öffnen* → App-Katalog → **Hochladen**.
 3. **„Diese App allen Websites zur Verfügung stellen“** (mandantenweit) auswählen → *Bereitstellen*.
-4. Bei einem **Update** (z. B. von 1.1 oder 1.2.0): dieselbe Datei hochladen und **Ersetzen** bestätigen. Seiten mit dem Webpart übernehmen die neue Version automatisch (Browser-Zwischenspeicher ggf. mit Strg+F5 leeren).
+4. Bei einem **Update**: dieselbe Datei hochladen und **Ersetzen** bestätigen. **Ab Version 1.3 heißt die Datei `pplf-power-platform-transfer.sppkg`** (vorher `pplf-solution-transfer.sppkg`): die alte App „PPLF Solution Transfer“ im App-Katalog löschen und die neue hochladen. Die Produkt-ID ist gleich geblieben – vorhandene Webparts auf Seiten funktionieren danach wieder, und die erteilten API-Berechtigungen bleiben bestehen. Seiten mit dem Webpart übernehmen die neue Version automatisch (Browser-Zwischenspeicher ggf. mit Strg+F5 leeren).
 
 Version 1.2 fordert **keine neuen** API-Berechtigungen an – es sind dieselben zwei wie bisher.
 
@@ -40,8 +40,8 @@ Unter „Ausstehend“ erscheinende Anfragen dieses Pakets dann einfach genehmig
 **Oder per Skript** (prüft selbst, was schon da ist, und ergänzt nur Fehlendes):
 
 ```powershell
-.\scripts\Grant-SolutionTransferPermissions.ps1 -WhatIf   # zeigt nur an, was geändert würde
-.\scripts\Grant-SolutionTransferPermissions.ps1           # erteilt fehlende Berechtigungen
+.\scripts\Grant-PowerPlatformTransferPermissions.ps1 -WhatIf   # zeigt nur an, was geändert würde
+.\scripts\Grant-PowerPlatformTransferPermissions.ps1           # erteilt fehlende Berechtigungen
 ```
 
 - Anmeldung interaktiv mit deinem eigenen Konto (`Connect-MgGraph`), keine eigene App.
@@ -53,17 +53,18 @@ Unter „Ausstehend“ erscheinende Anfragen dieses Pakets dann einfach genehmig
 Ohne Liste funktioniert alles, nur der Reiter „Verlauf“ bleibt leer.
 
 ```powershell
-.\scripts\New-SolutionTransferLogList.ps1 -SiteUrl https://<mandant>.sharepoint.com/sites/<website>
+.\scripts\New-PowerPlatformTransferLogList.ps1 -SiteUrl https://<mandant>.sharepoint.com/sites/<website>
 ```
 
 - Fragt die **Client ID deiner bestehenden PnP-App-Registrierung** ab (oder `-ClientId` angeben) und meldet sich interaktiv an.
-- Legt die Liste „Solution Transfers“ (anderer Name mit `-ListTitle`) mit allen Spalten, Ansichten und Indizes an. Ist die Liste schon da, ergänzt es nur fehlende Spalten, Indizes und die Ansicht „Fehlgeschlagen“ – vorhandene Spalten bleiben unverändert, und eine bereits angepasste Standardansicht (sortiert nach „Erstellt“) wird nicht angefasst. Die Einstellung „nur eigene Einträge“ setzt es in jedem Fall. Ein abgebrochener Lauf kann einfach wiederholt werden.
+- Legt die Liste „Power Platform Transfer“ (anderer Name mit `-ListTitle`) mit allen Spalten, Ansichten und Indizes an. Ist die Liste schon da, ergänzt es nur fehlende Spalten, Indizes und die Ansicht „Fehlgeschlagen“ – vorhandene Spalten bleiben unverändert, und eine bereits angepasste Standardansicht (sortiert nach „Erstellt“) wird nicht angefasst. Die Einstellung „nur eigene Einträge“ setzt es in jedem Fall. Ein abgebrochener Lauf kann einfach wiederholt werden.
+- Gibt es noch die Liste unter dem früheren Namen „Solution Transfers“, benennt das Skript sie in „Power Platform Transfer“ um. Einträge, Adresse und die Auswahl im Webpart bleiben erhalten.
 - Zugriff auf Elementebene: **Jede Person sieht und bearbeitet nur ihre eigenen Einträge**, Website-Besitzer sehen alle. Das Webpart filtert zusätzlich selbst nach der angemeldeten Person.
 - Hinweis: Weil jede Person ihre eigenen Einträge bearbeiten kann, ist die Liste ein Verlauf, kein manipulationssicheres Prüfprotokoll. Für Revisionszwecke den Power-Platform-Verlauf („Solutions → Verlauf“) bzw. das Microsoft-Purview-Überwachungsprotokoll nutzen.
 
 ## 4. Webpart einfügen und einstellen
 
-Seite bearbeiten → **+** → „Solution Transfer“ → Stift-Symbol:
+Seite bearbeiten → **+** → „Power Platform Transfer“ → Stift-Symbol:
 
 | Einstellung | Empfehlung |
 |---|---|

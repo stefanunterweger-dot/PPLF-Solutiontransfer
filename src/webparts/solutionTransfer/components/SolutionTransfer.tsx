@@ -23,6 +23,7 @@ import { AddEnvironmentDialog } from './AddEnvironmentDialog';
 import { AccessCheckView, ContentSummary, DependencyReportView } from './PreflightViews';
 import { isDefaultEnvironment } from '../services/environments';
 import { filterEnvironmentsByRole } from '../services/EnvironmentRoleFilter';
+import { environmentHint, IEnvFilterInfo } from './environmentHint';
 import { DataverseService } from '../services/DataverseService';
 import { PowerPlatformService } from '../services/PowerPlatformService';
 import { buildSteps, ITransferPlan, runTransfer } from '../services/TransferService';
@@ -109,23 +110,6 @@ function writeNoAccess(user: string, ids: Set<string>): void {
   } catch {
     // Speicher nicht verfügbar – nur für diese Ansicht merken
   }
-}
-
-interface IEnvFilterInfo { candidates: number; unknown: number; unchecked: number; discoveryFailed: boolean }
-
-/** Erklärung an der Umgebungsanzahl: welche Umgebungen angezeigt werden. */
-function environmentHint(total: number, info: IEnvFilterInfo): string {
-  let text = `${total} Umgebungen, in denen du System Administrator oder System Customizer bist (aus ${info.candidates} Umgebungen mit Dataverse, auf die du Zugriff hast).`;
-  if (info.unknown > 0) {
-    text += ` Bei ${info.unknown} war die Prüfung gerade nicht möglich – sie werden vorsichtshalber angezeigt.`;
-  }
-  if (info.unchecked > 0) {
-    text += ` ${info.unchecked} weitere sind noch nicht geprüft – du findest sie unter „Umgebung fehlt?“.`;
-  }
-  if (info.discoveryFailed) {
-    text += ' Hinweis: Die Vorabprüfung (Global Discovery) war nicht erreichbar.';
-  }
-  return `${text} Neue Rolle bekommen? Oben rechts „Umgebungen neu laden“.`;
 }
 
 const KIND_ICONS: Record<TransferKind, string> = { solution: 'Package', flow: 'Flow', app: 'AppIconDefault', agent: 'Robot' };
@@ -431,6 +415,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
 
   /** Quelle wechseln (auch über "Umgebung fehlt?"): im Objektmodus Auswahl und Paket verwerfen */
   const changeSource = (env: IEnvironment | undefined): void => {
+    if (addingMissing) {
+      return; // während „Fehlende Teile hinzufügen“ nicht wechseln
+    }
     if (isObjectMode && (!env || !source || env.id !== source.id)) {
       discardPackage();
       setSelectedObject(undefined);
@@ -444,7 +431,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   };
 
   const selectObject = (o: ITransferObject | undefined): void => {
-    if (running || preparing || (o && selectedObject && o.id === selectedObject.id)) {
+    if (running || preparing || addingMissing || (o && selectedObject && o.id === selectedObject.id)) {
       return;
     }
     discardPackage();
@@ -763,7 +750,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   React.useEffect(() => {
     setAcceptMissing(false);
     setAddMissingResult(undefined);
-  }, [source?.id, solution?.solutionid]);
+  }, [source?.id, target?.id, solution?.solutionid]);
 
   /** Fehlende Teile (Vollständigkeit) in die Quell-Solution bzw. das Transfer-Paket aufnehmen und neu prüfen. */
   const addMissingParts = async (): Promise<void> => {
@@ -777,7 +764,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       return;
     }
     setAddMissingResult(undefined);
+    setAcceptMissing(false); // eine frühere Bestätigung gilt nicht für die neue Prüfung
     setAddingMissing({ done: 0, total: items.length });
+    // Quelle und Solution sind während des Hinzufügens gesperrt (Auswahl, Transfer, Export)
     try {
       const r = await DataverseService.get(aadHttpClientFactory, source.instanceUrl)
         .addMissingComponents(solution.uniquename, items, (done, total) => setAddingMissing({ done, total }));
@@ -970,9 +959,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   // Erst starten, wenn alle Prüfungen fertig sind (Rechte, Inhalt → Plug-ins/Rollen, Abhängigkeiten)
   const checksPending = sourceAccessLoading || targetAccessLoading || contentLoading || depLoading;
   const objectReady = !isObjectMode || (!!selectedObject && preparedObjectId === selectedObject.id);
-  const canTransfer = !!source && !!target && !!solution && objectReady && !analyzing && !checksPending && !running && !preparing &&
+  const canTransfer = !!source && !!target && !!solution && objectReady && !analyzing && !checksPending && !running && !preparing && !addingMissing &&
     !hasErrors && targetSolution !== undefined && !analysisError;
-  const canExport = !!source && !!solution && objectReady && !sourceAccessLoading && !running && !preparing && !sourceBlocked &&
+  const canExport = !!source && !!solution && objectReady && !sourceAccessLoading && !running && !preparing && !addingMissing && !sourceBlocked &&
     !(bumpVersion && !isValidVersion(options.newVersion));
 
   // ------------------------------------------------------------ Fortschritt (Gleis) und Prüf-Übersicht
@@ -1195,7 +1184,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         backupTarget: exportOnly || isObjectMode ? false : options.backupTarget,
         publishBeforeExport: isObjectMode ? false : options.publishBeforeExport,
         // Im Flow-/App-/Agent-Modus immer gezielt veröffentlichen (z. B. mitgenommene Tabellen)
-        publishSolution: isObjectMode ? true : options.publishSolution !== false
+        publishSolution: options.publishSolution !== false
       },
       envVarValues: exportOnly ? [] : envVars
         .map(v => ({ schemaname: v.schemaname, value: envVarValues[v.schemaname.toLowerCase()] || '' }))
@@ -1351,7 +1340,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     environments={environments}
                     selectedId={source?.id}
                     noAccessIds={noAccessIds}
-                    disabled={running || preparing}
+                    disabled={running || preparing || !!addingMissing}
                     onChange={changeSource}
                   />
                   <div />
@@ -1366,7 +1355,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       service={DataverseService.get(aadHttpClientFactory, source.instanceUrl)}
                       environmentId={source.id}
                       selectedId={selectedObject?.id}
-                      disabled={running || preparing}
+                      disabled={running || preparing || !!addingMissing}
                       onSelect={selectObject}
                       forceOnlyMine={ownOnly}
                     />
@@ -1418,7 +1407,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       loading={solLoading}
                       error={solError}
                       selectedId={solution?.solutionid}
-                      onSelect={s => { if (!running) { setSolution(s); } }}
+                      onSelect={s => { if (!running && !addingMissing) { setSolution(s); } }}
                       hiddenPatterns={props.hiddenSolutions}
                       ownOnly={ownOnly}
                       onRefresh={() => {
@@ -1448,7 +1437,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     selectedId={target?.id}
                     excludeId={source?.id}
                     noAccessIds={noAccessIds}
-                    disabled={running}
+                    disabled={running || !!addingMissing}
                     onChange={setTarget}
                   />
                   <Stack tokens={{ childrenGap: 6 }} className={styles.alignToField}>
@@ -1646,8 +1635,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       onChange={(_, c) => setOptions({ ...options, publishSolution: !!c })}
                     />
                     <Text variant="small" className={styles.muted} styles={{ root: { marginTop: -6 } }}>
-                      Veröffentlicht nur Tabellen, Formulare, Ansichten, Webressourcen und Apps dieser Solution – unveröffentlichte Änderungen
-                      kämen sonst nicht mit. Änderungen anderer Personen bleiben unberührt.
+                      Veröffentlicht die Tabellen (samt Formularen und Ansichten), Webressourcen, Auswahlen und Apps dieser Solution –
+                      unveröffentlichte Änderungen kämen sonst nicht mit. Andere Tabellen und Teile der Umgebung bleiben unberührt; offene
+                      Änderungen anderer an genau diesen Tabellen werden mitveröffentlicht.
                     </Text>
                     <Checkbox
                       label="Stattdessen alle Anpassungen der Umgebung veröffentlichen"
@@ -1663,6 +1653,14 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       <Text variant="small" className={styles.muted}>
                         Für Produktionsumgebungen ist nur die schreibgeschützte Version erlaubt – sie wurde automatisch ausgewählt.
                       </Text>
+                    )}
+                    {isObjectMode && (
+                      <Checkbox
+                        label="Änderungen im Transfer-Paket vor dem Export veröffentlichen (empfohlen, z. B. mitgenommene Tabellen)"
+                        checked={options.publishSolution !== false}
+                        disabled={running}
+                        onChange={(_, c) => setOptions({ ...options, publishSolution: !!c })}
+                      />
                     )}
                     <Checkbox
                       label={isObjectMode

@@ -1,13 +1,13 @@
 define([], function () {
   return {
-    PropertyPaneDescription: 'Einstellungen für den Solution Transfer. Farben, Logo, Hintergrundbilder und Texte findest du auf der Seite „Design“ – unten auf „Weiter“ klicken.',
+    PropertyPaneDescription: 'Einstellungen für „Power Platform Transfer“. Farben, Logo, Hintergrundbilder und Texte findest du auf der Seite „Design“ – unten auf „Weiter“ klicken.',
     GeneralGroupName: 'Allgemein',
     SafetyGroupName: 'Sicherheit',
     LogGroupName: 'Protokoll',
     TitleFieldLabel: 'Titel',
     LogListFieldLabel: 'Protokoll-Liste',
     LogListNone: '(kein Protokoll)',
-    LogListHint: 'Liste mit dem Skript scripts/New-SolutionTransferLogList.ps1 anlegen.',
+    LogListHint: 'Liste mit dem Skript scripts/New-PowerPlatformTransferLogList.ps1 anlegen.',
     DefaultManagedLabel: 'Standardmäßig als verwaltet (managed) exportieren',
     AllowProductionLabel: 'Import in Produktions-Environments erlauben',
     AllowUnmanagedToProductionLabel: 'Nicht verwaltete Solutions in Produktion erlauben',

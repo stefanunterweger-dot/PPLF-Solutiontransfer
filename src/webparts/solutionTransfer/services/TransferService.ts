@@ -124,15 +124,24 @@ export async function runTransfer(
         const what = [
           t.entities.length ? `${t.entities.length} Tabelle${t.entities.length === 1 ? '' : 'n'}` : '',
           t.webresources.length ? `${t.webresources.length} Webressource${t.webresources.length === 1 ? '' : 'n'}` : '',
-          t.optionsets.length ? `${t.optionsets.length} Auswahl${t.optionsets.length === 1 ? '' : 'en'}` : '',
-          t.appmodules.length ? `${t.appmodules.length} App${t.appmodules.length === 1 ? '' : 's'}` : ''
+          !r.minimal && t.optionsets.length ? `${t.optionsets.length} Auswahl${t.optionsets.length === 1 ? '' : 'en'}` : '',
+          !r.minimal && t.appmodules.length ? `${t.appmodules.length} App${t.appmodules.length === 1 ? '' : 's'}` : ''
         ].filter(x => !!x).join(', ');
         cb.onLog('info', r.published ? `Veröffentlicht: ${what}.` : 'Nichts zu veröffentlichen (keine Tabellen, Webressourcen oder Apps in der Solution).');
+        if (r.minimal) {
+          cb.onLog('warning', 'Globale Auswahlen und modellgesteuerte Apps konnten nicht gezielt veröffentlicht werden. ' +
+            'Haben sie unveröffentlichte Änderungen, vorher im Maker-Portal „Alle Anpassungen veröffentlichen“ ausführen.');
+        }
+        if (r.unresolvedOptionsets > 0) {
+          cb.onLog('warning', `${r.unresolvedOptionsets} globale Auswahl${r.unresolvedOptionsets === 1 ? '' : 'en'} konnte${r.unresolvedOptionsets === 1 ? '' : 'n'} nicht zugeordnet und daher nicht veröffentlicht werden.`);
+        }
         step('publishSolution', r.published ? 'done' : 'skipped', r.published ? what : 'nichts zu veröffentlichen');
       } catch (e) {
-        throw new Error(`Die Änderungen der Solution konnten nicht veröffentlicht werden: ${errorMessage(e)}. ` +
-          'Ohne Veröffentlichen kämen unveröffentlichte Änderungen nicht mit. Tipp: unter „Optionen“ „Alle Anpassungen veröffentlichen“ wählen ' +
-          'oder im Maker-Portal in der Solution „Alle Anpassungen veröffentlichen“ ausführen und den Transfer wiederholen.');
+        throw new Error(`Die Änderungen ${plan.object ? 'des Transfer-Pakets' : 'der Solution'} konnten nicht veröffentlicht werden: ${errorMessage(e)}. ` +
+          'Ohne Veröffentlichen kämen unveröffentlichte Änderungen nicht mit. ' +
+          (plan.object
+            ? 'Tipp: in einigen Minuten erneut versuchen, oder unter „Optionen“ das Veröffentlichen abwählen, wenn du sicher alles veröffentlicht hast.'
+            : 'Tipp: unter „Optionen“ „Stattdessen alle Anpassungen der Umgebung veröffentlichen“ wählen oder im Maker-Portal „Alle Anpassungen veröffentlichen“ ausführen und den Transfer wiederholen.'));
       }
     }
 

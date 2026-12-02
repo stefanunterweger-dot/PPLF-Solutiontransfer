@@ -34,7 +34,7 @@ const App: React.FC = () => {
   const [design, setDesign] = React.useState<IDesignSettings>(initialDesign);
   const [paneOpen, setPaneOpen] = React.useState(/pane=1/.test(location.hash));
   const props = {
-    title: 'Solution Transfer', logListId: 'demo', defaultManaged: true, allowProductionTarget: true,
+    title: 'Power Platform Transfer', logListId: 'demo', defaultManaged: true, allowProductionTarget: true,
     allowUnmanagedToProduction: false, hiddenSolutions: ['Work_progress_tracker_*', 'Content_scheduler_*', 'Recruitment_tracker_*', 'Media_library_?????', 'Invoices_?????'], diagnosticsMode: true, userDisplayName: 'Vorschau', userLogin: 'vorschau@contoso.com', userSpId: 7, canManageSite: true,
     aadHttpClientFactory: {}, powerPlatform, logService, design, instanceId: 'vorschau', firstName: 'Stefan'
   } as unknown as React.ComponentProps<typeof SolutionTransfer>;

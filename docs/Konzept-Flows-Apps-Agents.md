@@ -41,7 +41,7 @@ Vier große Kacheln. Jede öffnet denselben Assistenten:
    - Einstellungen der Ziel-Umgebung
 5. **Los!** Zusammenfassung → Ausführen mit Fortschritt → Checkliste „Jetzt noch erledigen“.
 
-Das **Protokoll** (Liste „Solution Transfers“) bekommt zusätzlich **Typ**, **Weg** und **Quell-ID → Ziel-ID**. So kann ein späterer Transfer desselben Objekts das Ziel **aktualisieren**, statt eine Kopie anzulegen.
+Das **Protokoll** (Liste „Power Platform Transfer“) bekommt zusätzlich **Typ**, **Weg** und **Quell-ID → Ziel-ID**. So kann ein späterer Transfer desselben Objekts das Ziel **aktualisieren**, statt eine Kopie anzulegen.
 
 ## 3. Wege je Typ
 
@@ -173,7 +173,7 @@ Die bestehende Rechteprüfung wird um diese Fälle erweitert.
 | `Microsoft Flow Service` / `Flows.Manage.All` | Quell-Flow automatisch ausschalten | optional (sonst Link) |
 | *keine neue* | Apps (BAP/PowerApps), Agents und Solution-Weg (Dataverse) | – |
 
-Hinweis: SPFx-Freigaben gelten **tenantweit für alle SPFx-Lösungen**. Deshalb nur die schmalste Freigabe (Read) beantragen. Das Skript `scripts/Grant-SolutionTransferPermissions.ps1` wird entsprechend erweitert.
+Hinweis: SPFx-Freigaben gelten **tenantweit für alle SPFx-Lösungen**. Deshalb nur die schmalste Freigabe (Read) beantragen. Das Skript `scripts/Grant-PowerPlatformTransferPermissions.ps1` wird entsprechend erweitert.
 
 ## 7. Im Tenant zu testen (Proof of Concept)
 

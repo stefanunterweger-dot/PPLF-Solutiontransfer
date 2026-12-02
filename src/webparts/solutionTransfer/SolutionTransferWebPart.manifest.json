@@ -12,14 +12,14 @@
   "preconfiguredEntries": [{
     "groupId": "5c03119e-3074-46fd-976b-c60198311f70",
     "group": { "default": "Advanced" },
-    "title": { "default": "Solution Transfer", "de-DE": "Solution Transfer" },
+    "title": { "default": "Power Platform Transfer", "de-DE": "Power Platform Transfer" },
     "description": {
-      "default": "Transfers Power Platform solutions between environments",
-      "de-DE": "Transferiert Power Platform Solutions zwischen Environments"
+      "default": "Transfers Power Platform solutions, cloud flows, canvas apps and agents between environments",
+      "de-DE": "Überträgt Solutions, Cloud-Flows, Canvas-Apps und Agents zwischen Power-Platform-Umgebungen"
     },
     "officeFabricIconFontName": "Switch",
     "properties": {
-      "title": "Solution Transfer",
+      "title": "Power Platform Transfer",
       "logListId": "",
       "helpUrl": "",
       "ownOnlyInDefault": true,

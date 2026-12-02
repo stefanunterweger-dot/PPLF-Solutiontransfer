@@ -4,6 +4,7 @@ import { OebbLogo } from '../design/OebbLogo';
 import { backgroundStyle, isCustomImage, isSafeImageUrl } from '../design/backgrounds';
 import { useDesign } from '../design/DesignScope';
 import { greetingText, OEBB_RED } from '../design/designSettings';
+import { APP_NAME } from '../appName';
 import styles from './SolutionTransfer.module.scss';
 
 export interface IAppHeaderProps {
@@ -80,7 +81,7 @@ export const AppHeader: React.FC<IAppHeaderProps> = ({ title, firstName, environ
           {s.logoMode !== 'aus' && (s.logoMode === 'oebb' || customLogo) && <span className={styles.headerDivider} aria-hidden="true" />}
           <div className={styles.headerText}>
             {greeting && <p className={styles.headerGreeting}><span className={styles.greetDash} aria-hidden="true" />{greeting}</p>}
-            <h2 className={styles.headerTitle}>{title || 'Solution Transfer'}</h2>
+            <h2 className={styles.headerTitle}>{title || APP_NAME}</h2>
             {s.subtitle && <p className={styles.headerSubtitle}>{s.subtitle}</p>}
           </div>
         </div>

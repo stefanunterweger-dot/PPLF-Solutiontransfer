@@ -11,7 +11,7 @@ export interface IPublishTargets {
   webresources: string[];
   /** Namen globaler Auswahlen (Optionssätze) */
   optionsets: string[];
-  /** eindeutige Namen modellgesteuerter Apps */
+  /** IDs modellgesteuerter Apps (appmoduleid) */
   appmodules: string[];
 }
 
@@ -36,7 +36,7 @@ export function cleanPublishTargets(t: IPublishTargets): IPublishTargets {
     entities: unique(t.entities, NAME).map(e => e.toLowerCase()),
     webresources: unique(t.webresources, GUID),
     optionsets: unique(t.optionsets, NAME),
-    appmodules: unique(t.appmodules, NAME)
+    appmodules: unique(t.appmodules, GUID)
   };
 }
 
@@ -55,6 +55,6 @@ export function buildPublishXml(targets: IPublishTargets, minimal: boolean = fal
   return '<importexportxml>' +
     section('entities', 'entity', t.entities) +
     section('webresources', 'webresource', t.webresources, v => `{${v}}`) +
-    (minimal ? '' : section('optionsets', 'optionset', t.optionsets) + section('appmodules', 'appmodule', t.appmodules)) +
+    (minimal ? '' : section('optionsets', 'optionset', t.optionsets) + section('appmodules', 'appmodule', t.appmodules, v => `{${v}}`)) +
     '</importexportxml>';
 }

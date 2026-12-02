@@ -1,13 +1,13 @@
 define([], function () {
   return {
-    PropertyPaneDescription: 'Settings for Solution Transfer. Colours, logo, background images and texts are on the "Design" page – click "Next" at the bottom.',
+    PropertyPaneDescription: 'Settings for Power Platform Transfer. Colours, logo, background images and texts are on the "Design" page – click "Next" at the bottom.',
     GeneralGroupName: 'General',
     SafetyGroupName: 'Safety',
     LogGroupName: 'Log',
     TitleFieldLabel: 'Title',
     LogListFieldLabel: 'Log list',
     LogListNone: '(no log)',
-    LogListHint: 'Create the list with scripts/New-SolutionTransferLogList.ps1.',
+    LogListHint: 'Create the list with scripts/New-PowerPlatformTransferLogList.ps1.',
     DefaultManagedLabel: 'Export as managed by default',
     AllowProductionLabel: 'Allow import into production environments',
     AllowUnmanagedToProductionLabel: 'Allow unmanaged solutions in production',

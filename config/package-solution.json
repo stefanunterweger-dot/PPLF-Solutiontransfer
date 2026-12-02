@@ -1,10 +1,10 @@
 {
   "$schema": "https://developer.microsoft.com/json-schemas/spfx-build/package-solution.schema.json",
   "solution": {
-    "name": "pplf-solution-transfer-client-side-solution",
-    "title": "PPLF Solution Transfer",
+    "name": "pplf-power-platform-transfer-client-side-solution",
+    "title": "PPLF Power Platform Transfer",
     "id": "5b0d7c3e-8f4a-4e21-9a6d-2c1f7e3b9a41",
-    "version": "1.2.8.0",
+    "version": "1.3.0.0",
     "includeClientSideAssets": true,
     "skipFeatureDeployment": true,
     "isDomainIsolated": false,
@@ -20,22 +20,22 @@
       "mpnId": "Undefined-1.24.2"
     },
     "metadata": {
-      "shortDescription": { "default": "Transferiert Power Platform Solutions zwischen Environments" },
-      "longDescription": { "default": "SharePoint-Webpart zum Exportieren einer Solution aus einem Power Platform Environment und Importieren in ein anderes – inkl. Umgebungsvariablen, Verbindungsreferenzen, Backup, Upgrade und Protokoll." },
+      "shortDescription": { "default": "Überträgt Solutions, Cloud-Flows, Canvas-Apps und Agents zwischen Power-Platform-Umgebungen" },
+      "longDescription": { "default": "SharePoint-Webpart zum Übertragen von Solutions, Cloud-Flows, Canvas-Apps und Agents zwischen Power-Platform-Umgebungen – mit Prüfung von Rechten, Vollständigkeit und Verbindungen, Umgebungsvariablen, Backup, Upgrade und Verlauf." },
       "screenshotPaths": [],
       "videoUrl": "",
       "categories": []
     },
     "features": [
       {
-        "title": "PPLF Solution Transfer Feature",
-        "description": "Stellt das Solution-Transfer-Webpart bereit.",
+        "title": "PPLF Power Platform Transfer Feature",
+        "description": "Stellt das Webpart Power Platform Transfer bereit.",
         "id": "a3c9e1d2-6b7f-4c58-8e0a-1f2d3c4b5a69",
-        "version": "1.2.8.0"
+        "version": "1.3.0.0"
       }
     ]
   },
   "paths": {
-    "zippedPackage": "solution/pplf-solution-transfer.sppkg"
+    "zippedPackage": "solution/pplf-power-platform-transfer.sppkg"
   }
 }

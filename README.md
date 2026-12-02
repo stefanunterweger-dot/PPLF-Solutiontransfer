@@ -1,4 +1,4 @@
-# PPLF Solution Transfer – SharePoint-Webpart
+# PPLF Power Platform Transfer – SharePoint-Webpart
 
 Mit diesem SPFx-Webpart (React, Fluent UI) überträgst du eine **Power Platform Solution von einem Environment in ein anderes**.
 Es läuft direkt auf einer SharePoint-Seite und arbeitet immer **im Kontext des angemeldeten Benutzers**: kein Client Secret, keine eigene App-Registrierung.
@@ -121,17 +121,17 @@ Konzept und weitere Etappen: [docs/Konzept-Flows-Apps-Agents.md](docs/Konzept-Fl
 
 Eine Schritt-für-Schritt-Checkliste mit allen Vorbereitungen steht in **[docs/Einrichtung.md](docs/Einrichtung.md)**.
 
-1. **Paket bereitstellen:** `sppkg/pplf-solution-transfer.sppkg` in den App-Katalog hochladen und *mandantenweit bereitstellen* auswählen.
+1. **Paket bereitstellen:** `sppkg/pplf-power-platform-transfer.sppkg` in den App-Katalog hochladen und *mandantenweit bereitstellen* auswählen.
 2. **API-Zugriff genehmigen.** Dafür gibt es zwei Wege:
    - SharePoint Admin Center → *Erweitert → API-Zugriff* → die Anfragen **Dynamics CRM / user_impersonation** und **PowerApps Service / User** genehmigen, **oder**
-   - `scripts/Grant-SolutionTransferPermissions.ps1` ausführen. Das Skript läuft über Microsoft Graph im Kontext des angemeldeten Benutzers, erteilt nur **delegierte** Berechtigungen und überspringt, was andere SPFx-Lösungen schon erteilt haben.
+   - `scripts/Grant-PowerPlatformTransferPermissions.ps1` ausführen. Das Skript läuft über Microsoft Graph im Kontext des angemeldeten Benutzers, erteilt nur **delegierte** Berechtigungen und überspringt, was andere SPFx-Lösungen schon erteilt haben.
 3. **Protokoll-Liste (optional):**
    ```powershell
-   .\scripts\New-SolutionTransferLogList.ps1 -SiteUrl https://<tenant>.sharepoint.com/sites/<site>
+   .\scripts\New-PowerPlatformTransferLogList.ps1 -SiteUrl https://<tenant>.sharepoint.com/sites/<site>
    ```
    Das Skript fragt die Client ID deiner PnP-App-Registrierung ab und meldet sich interaktiv an.
    Es stellt die Liste so ein, dass **jeder Benutzer nur seine eigenen Einträge sieht und bearbeitet** (Zugriff auf Elementebene). Site-Besitzer sehen alle Einträge. Indizes auf „Erstellt von“ und „Erstellt“ halten die Liste auch bei mehr als 5.000 Einträgen schnell.
-4. Das Webpart **„Solution Transfer“** auf einer Seite einfügen und in den Einstellungen die Protokoll-Liste auswählen.
+4. Das Webpart **„Power Platform Transfer“** auf einer Seite einfügen und in den Einstellungen die Protokoll-Liste auswählen.
 
 ### Berechtigungen der Benutzer
 
@@ -165,7 +165,7 @@ Nach Auswahl der Solution zeigt der Abschnitt „Prüfung“:
 
 ![Vollständigkeit: fehlendes Teil mit einem Klick hinzufügen](preview/screenshots/48-vollstaendigkeit-fehlt.png)
 
-**Veröffentlichen vor dem Export:** Standardmäßig veröffentlicht das Webpart vor dem Export **nur die Teile dieser Solution** (Tabellen samt Spalten, Formularen und Ansichten, Webressourcen, globale Auswahlen, modellgesteuerte Apps – über `PublishXml`). Unveröffentlichte Änderungen daran kämen sonst nicht mit; Änderungen anderer Personen bleiben unberührt. Die Option „Alle Anpassungen der Umgebung veröffentlichen“ gibt es weiterhin. Canvas-Apps und Flows werden darüber nicht veröffentlicht.
+**Veröffentlichen vor dem Export:** Standardmäßig veröffentlicht das Webpart vor dem Export **nur die Teile dieser Solution** (Tabellen samt Spalten, Formularen und Ansichten, Webressourcen, globale Auswahlen, modellgesteuerte Apps – über `PublishXml`). Unveröffentlichte Änderungen daran kämen sonst nicht mit. Andere Tabellen und Teile der Umgebung bleiben unberührt; offene Änderungen anderer an genau diesen Tabellen werden mitveröffentlicht. Klappt das gezielte Veröffentlichen von Auswahlen oder Apps nicht, steht das als Warnung im Protokoll. Die Option „Alle Anpassungen der Umgebung veröffentlichen“ gibt es weiterhin. Canvas-Apps und Flows werden darüber nicht veröffentlicht.
 
 Beim Transfer prüft das Ziel das Paket zusätzlich vorab (`StageSolution`). Fehlen dort Abhängigkeiten, startet der Import gar nicht erst, und das Protokoll listet auf, was fehlt.
 
@@ -177,7 +177,7 @@ Beim Transfer prüft das Ziel das Paket zusätzlich vorab (`StageSolution`). Feh
 
 | Einstellung | Standard |
 |---|---|
-| Titel | Solution Transfer |
+| Titel | Power Platform Transfer |
 | Standardmäßig als verwaltet exportieren | Ja |
 | In der Standardumgebung nur eigene Solutions, Flows, Apps und Agents | An – in der Standardumgebung (Default) zeigt das Webpart nur Solutions, die die Person **angelegt** hat (Ersteller), und nur Flows, Apps und Agents, die ihr **gehören** (ohne Umschalter). Gefiltert wird schon beim Abruf. Alle anderen Umgebungen zeigen alle nicht verwalteten Solutions. Hinweis: Das ist eine Einschränkung im Webpart, keine Sperre – über make.powerapps.com bleibt mit passenden Rechten alles erreichbar |
 | Ausgeblendete Solutions | `Work_progress_tracker_*`, `Content_scheduler_*`, `Recruitment_tracker_*` (Microsoft-Lists-Vorlagen) und `Media_library_?????`, `Invoices_?????` (SharePoint-Dokumentbibliothek-Vorlagen „Medienbibliothek“ und „Rechnungen“, genau 5 Zeichen Kürzel) – Solutions, die Microsoft für Vorlagen mit vorgefertigten Flows automatisch anlegt. Eine Zeile je Muster (eindeutiger Name, `*` = beliebig viele Zeichen, `?` = genau ein Zeichen). Muster der Form `Name*` werden schon beim Abruf ausgeschlossen, die übrigen im Browser. Welche Namen in einer Umgebung gehäuft vorkommen, zeigt der Diagnose-Reiter („Solution-Namen auswerten“) |

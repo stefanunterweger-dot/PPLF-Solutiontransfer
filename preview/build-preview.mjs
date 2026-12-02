@@ -28,7 +28,7 @@ const plugin = {
 const r = await esbuild.build({ entryPoints: [resolve(here, 'preview-entry.tsx')], bundle: true, minify: process.env.PREVIEW_DEBUG ? false : true, write: false, format: 'iife',
   plugins: [plugin], define: { 'process.env.NODE_ENV': '"production"' }, target: 'es2019', logLevel: 'warning' });
 const js = r.outputFiles[0].text.replace(/<\/script/g, '<\\/script');
-writeFileSync(resolve(here, 'index.html'), `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Solution Transfer – Vorschau</title>
+writeFileSync(resolve(here, 'index.html'), `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Power Platform Transfer – Vorschau</title>
 <style>body{margin:0;background:#fff;font-family:"Segoe UI",Arial,sans-serif}#wrap{max-width:1280px;margin:0 auto;padding:0;background:#f5f5f5;min-height:100vh}.note{background:#111b42;color:#fff;padding:8px 20px;font-size:13px}</style></head>
 <body><div id="wrap"><div class="note">Vorschau mit Testdaten (600 Environments simuliert) – keine echten Aufrufe. Tipp: Quelle „PPLF Entwicklung“, Solution „Urlaubsantrag“, Ziel „PPLF Produktion“.</div><div id="root"></div></div><script>${js}</script></body></html>`);
 console.log('preview/index.html geschrieben', Math.round(js.length / 1024), 'KB');

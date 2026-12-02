@@ -604,12 +604,13 @@ describe('Vollständigkeit: fehlende Teile hinzufügen und gezielt veröffentlic
       entities: ['pplf_Urlaub', 'pplf_urlaub', 'x</entity><evil>'],
       webresources: ['11111111-2222-3333-4444-555555555555', 'keine-guid'],
       optionsets: ['pplf_status'],
-      appmodules: ['pplf_App']
+      appmodules: ['cccccccc-0000-0000-0000-000000000003', 'pplf_App']
     });
     expect(xml).toBe('<importexportxml><entities><entity>pplf_urlaub</entity></entities>' +
       '<webresources><webresource>{11111111-2222-3333-4444-555555555555}</webresource></webresources>' +
-      '<optionsets><optionset>pplf_status</optionset></optionsets><appmodules><appmodule>pplf_App</appmodule></appmodules></importexportxml>');
-    expect(px.buildPublishXml({ entities: ['a'], webresources: [], optionsets: ['o'], appmodules: ['m'] }, true))
+      '<optionsets><optionset>pplf_status</optionset></optionsets>' +
+      '<appmodules><appmodule>{cccccccc-0000-0000-0000-000000000003}</appmodule></appmodules></importexportxml>');
+    expect(px.buildPublishXml({ entities: ['a'], webresources: [], optionsets: ['o'], appmodules: ['cccccccc-0000-0000-0000-000000000003'] }, true))
       .toBe('<importexportxml><entities><entity>a</entity></entities></importexportxml>');
     expect(px.hasPublishTargets(px.cleanPublishTargets({ entities: [], webresources: [], optionsets: [], appmodules: [] }))).toBe(false);
   });
@@ -663,10 +664,12 @@ describe('Vollständigkeit: fehlende Teile hinzufügen und gezielt veröffentlic
     });
     const r = await svc.publishSolutionComponents('dddddddd-0000-0000-0000-000000000004');
     expect(r.published).toBe(true);
+    // Rückfall wird gemeldet: Apps/Auswahlen dann NICHT veröffentlicht
+    expect(r.minimal).toBe(true);
     expect(r.targets.entities).toEqual(['pplf_urlaub']);
-    expect(r.targets.appmodules).toEqual(['pplf_UrlaubApp']);
+    expect(r.targets.appmodules).toEqual(['cccccccc-0000-0000-0000-000000000003']);
     expect(posts.length).toBe(2);
-    expect(String(posts[0].body.ParameterXml)).toContain('<appmodule>pplf_UrlaubApp</appmodule>');
+    expect(String(posts[0].body.ParameterXml)).toContain('<appmodule>{cccccccc-0000-0000-0000-000000000003}</appmodule>');
     expect(String(posts[1].body.ParameterXml)).toBe('<importexportxml><entities><entity>pplf_urlaub</entity></entities>' +
       '<webresources><webresource>{bbbbbbbb-0000-0000-0000-000000000002}</webresource></webresources></importexportxml>');
   });

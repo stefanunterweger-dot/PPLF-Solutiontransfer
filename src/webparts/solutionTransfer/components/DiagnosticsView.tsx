@@ -79,7 +79,7 @@ export const DiagnosticsView: React.FC<IDiagnosticsViewProps> = ({ environments,
   };
 
   const asText = (): string => [
-    `Diagnose Solution Transfer – ${env ? `${env.displayName} (${env.id}, ${env.sku})` : ''} – ${new Date().toLocaleString('de-AT')}`,
+    `Diagnose Power Platform Transfer – ${env ? `${env.displayName} (${env.id}, ${env.sku})` : ''} – ${new Date().toLocaleString('de-AT')}`,
     ...results.map(r => `[${ICON[r.status].label}] ${r.title}: ${r.summary}${r.details ? ` | ${r.details}` : ''}`)
   ].join('\n');
 

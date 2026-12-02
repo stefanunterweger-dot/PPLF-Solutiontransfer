@@ -1160,7 +1160,7 @@ export class DataverseService {
       uniquename: uniqueName,
       friendlyname: friendlyName.substring(0, 255),
       version,
-      description: 'Hilfs-Lösung des Webparts "Solution Transfer". In der Quelle nach dem Transfer überflüssig (wird automatisch gelöscht). ' +
+      description: 'Hilfs-Lösung des Webparts "Power Platform Transfer". In der Quelle nach dem Transfer überflüssig (wird automatisch gelöscht). ' +
         'Im Ziel als verwaltete Version installiert: NICHT löschen – das würde das übertragene Objekt entfernen.',
       'publisherid@odata.bind': `/publishers(${publisherId})`
     }, { 'Prefer': 'return=representation' });
@@ -1219,35 +1219,41 @@ export class DataverseService {
    * beim Export nicht mit. Wenige Aufrufe: Komponentenliste, Namen, ein PublishXml.
    * Rückfall: nur Tabellen und Webressourcen, falls die Umgebung weitere Abschnitte nicht annimmt.
    */
-  public async publishSolutionComponents(solutionId: string): Promise<{ targets: IPublishTargets; published: boolean }> {
+  public async publishSolutionComponents(solutionId: string): Promise<{ targets: IPublishTargets; published: boolean; minimal: boolean; unresolvedOptionsets: number }> {
     const rows = await this._getAll<{ componenttype: number; objectid: string }>(
       `solutioncomponents?$select=componenttype,objectid&$filter=${encodeURIComponent(
         `_solutionid_value eq ${solutionId} and (componenttype eq 1 or componenttype eq 61 or componenttype eq 9 or componenttype eq 80)`)}`);
     const ids = (type: number): string[] => rows.filter(r => Number(r.componenttype) === type).map(r => r.objectid);
     const tables = await this.getTableInfo(ids(1));
+    // Namen globaler Auswahlen: ein Aufruf für alle (nur Name und ID), dann im Browser zuordnen
+    const optionsetIds = ids(9).map(id => id.toLowerCase());
     const optionsets: string[] = [];
-    for (const id of ids(9).slice(0, 20)) {
-      await this._get<{ Name?: string }>(`GlobalOptionSetDefinitions(${id})?$select=Name`).then(o => { if (o.Name) { optionsets.push(o.Name); } }, () => undefined);
+    if (optionsetIds.length > 0) {
+      const all = await this._get<IODataList<{ MetadataId: string; Name?: string }>>('GlobalOptionSetDefinitions?$select=Name')
+        .then(r => r.value, () => [] as { MetadataId: string; Name?: string }[]);
+      all.forEach(o => { if (o.Name && optionsetIds.indexOf((o.MetadataId || '').toLowerCase()) >= 0) { optionsets.push(o.Name); } });
     }
-    const appmodules: string[] = [];
-    for (const part of chunk(ids(80), 40)) {
-      const apps = await this._getAll<{ uniquename?: string }>(
-        `appmodules?$select=uniquename&$filter=${encodeURIComponent(part.map(id => `appmoduleid eq ${id}`).join(' or '))}`).catch(() => []);
-      apps.forEach(a => { if (a.uniquename) { appmodules.push(a.uniquename); } });
-    }
-    const targets = cleanPublishTargets({ entities: tables.map(t => t.logicalName), webresources: ids(61), optionsets, appmodules });
+    const unresolvedOptionsets = optionsetIds.length - optionsets.length;
+    // Modellgesteuerte Apps: PublishXml erwartet die appmoduleid (= objectid der Komponente)
+    const targets = cleanPublishTargets({ entities: tables.map(t => t.logicalName), webresources: ids(61), optionsets, appmodules: ids(80) });
     if (!hasPublishTargets(targets)) {
-      return { targets, published: false };
+      return { targets, published: false, minimal: false, unresolvedOptionsets };
     }
     try {
       await this._post('PublishXml', { ParameterXml: buildPublishXml(targets) });
+      return { targets, published: true, minimal: false, unresolvedOptionsets };
     } catch (e) {
       if (!targets.optionsets.length && !targets.appmodules.length) {
         throw e;
       }
-      await this._post('PublishXml', { ParameterXml: buildPublishXml(targets, true) });
+      // Rückfall: nur Tabellen und Webressourcen (Auswahlen und Apps werden dann NICHT veröffentlicht – Aufrufer meldet das)
+      const minimalTargets: IPublishTargets = { entities: targets.entities, webresources: targets.webresources, optionsets: [], appmodules: [] };
+      if (!hasPublishTargets(minimalTargets)) {
+        throw e;
+      }
+      await this._post('PublishXml', { ParameterXml: buildPublishXml(minimalTargets, true) });
+      return { targets, published: true, minimal: true, unresolvedOptionsets };
     }
-    return { targets, published: true };
   }
 
   /**

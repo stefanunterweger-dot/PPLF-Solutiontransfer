@@ -68,7 +68,7 @@ export const PreviewPropertyPane: React.FC<IPaneProps> = ({ page, properties, on
       boxShadow: '0 0 24px rgba(0,0,0,.25)', overflowY: 'auto', fontFamily: '"Segoe UI", Arial, sans-serif'
     }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px', borderBottom: '1px solid #edebe9' }}>
-        <Text variant="large" style={{ fontWeight: 600 }}>Solution Transfer</Text>
+        <Text variant="large" style={{ fontWeight: 600 }}>Power Platform Transfer</Text>
         <IconButton iconProps={{ iconName: 'Cancel' }} ariaLabel="Schließen" onClick={onClose} />
       </div>
       {page.header && page.header.description && (

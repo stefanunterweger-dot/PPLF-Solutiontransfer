@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Erteilt die API-Berechtigungen für das Webpart "PPLF Solution Transfer".
+  Erteilt die API-Berechtigungen für das Webpart "PPLF Power Platform Transfer".
 
 .DESCRIPTION
   Das Webpart ruft im Kontext des angemeldeten Benutzers auf:
@@ -22,7 +22,7 @@
   Benötigte Rolle: Globaler Administrator oder Privilegierter Rollenadministrator / Cloud-Anwendungsadministrator.
 
 .EXAMPLE
-  .\Grant-SolutionTransferPermissions.ps1
+  .\Grant-PowerPlatformTransferPermissions.ps1
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param()

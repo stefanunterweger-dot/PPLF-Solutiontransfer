@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Legt die Protokoll-Liste "Solution Transfers" für das Webpart "PPLF Solution Transfer" an.
+  Legt die Protokoll-Liste "Power Platform Transfer" für das Webpart "PPLF Power Platform Transfer" an.
 
 .DESCRIPTION
   Erstellt (oder ergänzt) eine benutzerdefinierte Liste mit den Spalten, die das Webpart schreibt,
@@ -9,6 +9,9 @@
   Datenschutz: Jeder Benutzer sieht und bearbeitet NUR seine eigenen Einträge (Zugriff auf Elementebene).
   Site-Besitzer bzw. Benutzer mit "Listenverhalten außer Kraft setzen" (Vollzugriff) sehen weiterhin alle Einträge.
   Wird auch auf eine bereits bestehende Liste angewendet.
+
+  Umbenennung: Gibt es noch die Liste unter dem früheren Namen "Solution Transfers" (und noch keine unter dem neuen),
+  wird sie umbenannt – Einträge, Adresse und Verknüpfung im Webpart bleiben erhalten.
 
   Anmeldung: PnP.PowerShell, interaktiv, mit deiner bestehenden Azure-App-Registrierung (Client ID).
 
@@ -19,16 +22,20 @@
   Client ID deiner Azure-App-Registrierung für PnP.PowerShell. Wird abgefragt, wenn nicht angegeben.
 
 .PARAMETER ListTitle
-  Titel der Liste (Standard: "Solution Transfers").
+  Titel der Liste (Standard: "Power Platform Transfer", wie das Webpart).
+
+.PARAMETER OldListTitle
+  Früherer Titel, der umbenannt wird, falls vorhanden (Standard: "Solution Transfers").
 
 .EXAMPLE
-  .\New-SolutionTransferLogList.ps1 -SiteUrl https://contoso.sharepoint.com/sites/powerplatform
+  .\New-PowerPlatformTransferLogList.ps1 -SiteUrl https://contoso.sharepoint.com/sites/powerplatform
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $SiteUrl,
     [string] $ClientId,
-    [string] $ListTitle = 'Solution Transfers'
+    [string] $ListTitle = 'Power Platform Transfer',
+    [string] $OldListTitle = 'Solution Transfers'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,11 +53,20 @@ Connect-PnPOnline -Url $SiteUrl -ClientId $ClientId -Interactive
 
 $isNew = $false
 $list = Get-PnPList -Identity $ListTitle -ErrorAction SilentlyContinue
+if (-not $list -and $OldListTitle -and $OldListTitle -ne $ListTitle) {
+    # Liste unter dem früheren Namen vorhanden → umbenennen (Einträge, Adresse und Verknüpfung im Webpart bleiben)
+    $old = Get-PnPList -Identity $OldListTitle -ErrorAction SilentlyContinue
+    if ($old) {
+        Set-PnPList -Identity $old -Title $ListTitle | Out-Null
+        Write-Host "Liste '$OldListTitle' in '$ListTitle' umbenannt." -ForegroundColor Green
+        $list = Get-PnPList -Identity $ListTitle
+    }
+}
 if (-not $list) {
     Write-Host "Lege Liste '$ListTitle' an ..." -ForegroundColor Cyan
     # Adresse aus dem Titel ableiten (nur Buchstaben/Ziffern), damit -ListTitle auch für eine zweite Liste funktioniert
     $urlName = ($ListTitle -replace '[^A-Za-z0-9]', '')
-    if (-not $urlName) { $urlName = 'SolutionTransfers' }
+    if (-not $urlName) { $urlName = 'PowerPlatformTransfer' }
     $list = New-PnPList -Title $ListTitle -Template GenericList -Url "Lists/$urlName" -EnableVersioning
     $isNew = $true
     # Spalte "Titel" verständlich benennen (nur bei neuer Liste)

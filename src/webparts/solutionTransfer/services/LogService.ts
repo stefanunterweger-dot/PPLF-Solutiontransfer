@@ -2,7 +2,7 @@ import { SPHttpClient, SPHttpClientResponse } from '@microsoft/sp-http';
 import { IHistoryEntry } from '../models/types';
 import { toApiError } from './http';
 
-/** Interne Feldnamen der Protokoll-Liste (siehe scripts/New-SolutionTransferLogList.ps1). */
+/** Interne Feldnamen der Protokoll-Liste (siehe scripts/New-PowerPlatformTransferLogList.ps1). */
 export const LOG_FIELDS = {
   solutionName: 'PPLFSolutionName',
   version: 'PPLFSolutionVersion',

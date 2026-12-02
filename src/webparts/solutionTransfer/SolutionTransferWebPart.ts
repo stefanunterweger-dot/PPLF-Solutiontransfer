@@ -19,6 +19,7 @@ import { LogService } from './services/LogService';
 import { AssetService } from './services/AssetService';
 import { DEFAULT_DESIGN, normalizeDesign, type IDesignSettings } from './design/designSettings';
 import { DEFAULT_HIDDEN_SOLUTIONS, parseHiddenPatterns, PREVIOUS_DEFAULT_HIDDEN_SOLUTIONS } from './services/solutionFilter';
+import { APP_NAME, PREVIOUS_APP_NAMES } from './appName';
 // Die Einstellungsseite (Farbwähler, Bildfeld …) wird nur beim Öffnen der Einstellungen geladen – nicht für jeden Leser
 import type * as DesignPane from './propertyPane/designPage';
 import type * as PaneFields from './propertyPane/customFields';
@@ -82,6 +83,10 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
     });
 
     // Bestehende Webparts: Standard-Muster für ausgeblendete Solutions eintragen (in den Einstellungen sichtbar und änderbar)
+    // Neuer App-Name: ein unverändert übernommener alter Standardtitel wird ersetzt (eigene Titel bleiben)
+    if (typeof this.properties.title === 'string' && PREVIOUS_APP_NAMES.indexOf(this.properties.title.trim()) >= 0) {
+      this.properties.title = APP_NAME;
+    }
     // Bestehende Webparts: „nur eigene in der Standardumgebung“ ist standardmäßig an
     if (typeof this.properties.ownOnlyInDefault !== 'boolean') {
       this.properties.ownOnlyInDefault = true;

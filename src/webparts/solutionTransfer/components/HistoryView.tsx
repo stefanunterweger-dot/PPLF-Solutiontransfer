@@ -118,7 +118,7 @@ export const HistoryView: React.FC<IHistoryViewProps> = ({ logService, listId, r
       <div className={styles.card}>
         <h3 className={styles.cardTitle}>Transfer-Verlauf</h3>
         <MessageBar messageBarType={MessageBarType.info} isMultiline>
-          Kein Protokoll konfiguriert. Lege die Liste mit <code>scripts/New-SolutionTransferLogList.ps1</code> an
+          Kein Protokoll konfiguriert. Lege die Liste mit <code>scripts/New-PowerPlatformTransferLogList.ps1</code> an
           und wähle sie in den Webpart-Einstellungen unter „Protokoll-Liste“ aus.
         </MessageBar>
       </div>
