@@ -111,7 +111,9 @@ So funktioniert es bei Flow, App und Agent:
 
 Nach jedem Transfer zeigt das Webpart eine Checkliste **„Jetzt noch erledigen“** mit Direktlinks, z. B. Flow einschalten oder Quell-Flow ausschalten, App teilen, Anmeldung und Kanäle des Agents einrichten.
 
-**Diagnosemodus (für Admins):** Ist in den Webpart-Einstellungen *Diagnosemodus* aktiv, erscheint der Tab „Diagnose“ – nur für Personen, die die Website verwalten dürfen. Er prüft, welche Microsoft-Schnittstellen in eurem Tenant aus SharePoint funktionieren. Das ist die Grundlage für Etappe 2 und 3. Das Ergebnis lässt sich per „Ergebnis kopieren“ weitergeben.
+**Diagnosemodus (für Admins):** Ist in den Webpart-Einstellungen *Diagnosemodus* aktiv, erscheint der Tab „Diagnose“ – nur für Personen, die die Website verwalten dürfen. Dort gibt es auch **„Solution-Namen auswerten“**: Es listet für eine Umgebung Solutions mit wiederkehrendem Namen und Zufallskürzel (z. B. aus Microsoft-Lists-Vorlagen), zeigt, ob sie schon ausgeblendet sind, und kopiert fehlende Muster für die Einstellung „Ausgeblendete Solutions“.
+
+![Diagnose: wiederkehrende Solution-Namen](preview/screenshots/46-diagnose-solution-namen.png) Er prüft, welche Microsoft-Schnittstellen in eurem Tenant aus SharePoint funktionieren. Das ist die Grundlage für Etappe 2 und 3. Das Ergebnis lässt sich per „Ergebnis kopieren“ weitergeben.
 
 Konzept und weitere Etappen: [docs/Konzept-Flows-Apps-Agents.md](docs/Konzept-Flows-Apps-Agents.md)
 
@@ -173,6 +175,7 @@ Beim Transfer prüft das Ziel das Paket zusätzlich vorab (`StageSolution`). Feh
 |---|---|
 | Titel | Solution Transfer |
 | Standardmäßig als verwaltet exportieren | Ja |
+| Ausgeblendete Solutions | `Work_progress_tracker_*`, `Content_scheduler_*`, `Recruitment_tracker_*` – Solutions, die Microsoft für Microsoft-Lists-Vorlagen automatisch anlegt. Eine Zeile je Muster (eindeutiger Name, `*` als Platzhalter). Muster der Form `Name*` werden schon beim Abruf ausgeschlossen. Welche Namen in einer Umgebung gehäuft vorkommen, zeigt der Diagnose-Reiter („Solution-Namen auswerten“) |
 | Import in Produktions-Environments erlauben | Ja (mit Bestätigung) |
 | Nicht verwaltete Solutions in Produktion erlauben | Nein |
 | Protokoll-Liste | Auswahl aus den Listen der Site |

@@ -18,6 +18,7 @@ import { PowerPlatformService } from './services/PowerPlatformService';
 import { LogService } from './services/LogService';
 import { AssetService } from './services/AssetService';
 import { DEFAULT_DESIGN, normalizeDesign, type IDesignSettings } from './design/designSettings';
+import { DEFAULT_HIDDEN_SOLUTIONS, parseHiddenPatterns } from './services/solutionFilter';
 // Die Einstellungsseite (Farbwähler, Bildfeld …) wird nur beim Öffnen der Einstellungen geladen – nicht für jeden Leser
 import type * as DesignPane from './propertyPane/designPage';
 import type * as PaneFields from './propertyPane/customFields';
@@ -48,6 +49,8 @@ export interface ISolutionTransferWebPartProps extends IDesignSettings {
   defaultManaged: boolean;
   allowProductionTarget: boolean;
   allowUnmanagedToProduction: boolean;
+  /** Ausgeblendete Solutions: ein Muster je Zeile (eindeutiger Name, * als Platzhalter) */
+  hiddenSolutions: string;
 }
 
 export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolutionTransferWebPartProps> {
@@ -75,6 +78,11 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
         props[k] = (DEFAULT_DESIGN as unknown as Record<string, unknown>)[k];
       }
     });
+
+    // Bestehende Webparts: Standard-Muster für ausgeblendete Solutions eintragen (in den Einstellungen sichtbar und änderbar)
+    if (typeof this.properties.hiddenSolutions !== 'string') {
+      this.properties.hiddenSolutions = DEFAULT_HIDDEN_SOLUTIONS.join('\n');
+    }
 
     this._loadFirstName();
   }
@@ -140,6 +148,7 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
       defaultManaged: this.properties.defaultManaged !== false,
       allowProductionTarget: this.properties.allowProductionTarget !== false,
       allowUnmanagedToProduction: !!this.properties.allowUnmanagedToProduction,
+      hiddenSolutions: parseHiddenPatterns(this.properties.hiddenSolutions),
       userDisplayName: this.context.pageContext.user.displayName,
       userLogin: this.context.pageContext.user.loginName || '',
       userSpId: this._userSpId(),
@@ -228,6 +237,14 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
               groupFields: [
                 PropertyPaneTextField('title', { label: strings.TitleFieldLabel }),
                 PropertyPaneToggle('defaultManaged', { label: strings.DefaultManagedLabel, onText: 'Ja', offText: 'Nein' }),
+                PropertyPaneTextField('hiddenSolutions', {
+                  label: strings.HiddenSolutionsLabel,
+                  description: strings.HiddenSolutionsDescription,
+                  multiline: true,
+                  rows: 4,
+                  onGetErrorMessage: (v: string) => (v || '').split(/[\r\n,;]+/).some(p => !!p.trim() && !/^[A-Za-z0-9_*]+$/.test(p.trim()))
+                    ? strings.HiddenSolutionsInvalid : ''
+                }),
                 PropertyPaneTextField('helpUrl', {
                   label: strings.HelpUrlLabel,
                   description: strings.HelpUrlDescription,

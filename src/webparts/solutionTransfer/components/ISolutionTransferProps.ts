@@ -13,6 +13,8 @@ export interface ISolutionTransferProps {
   defaultManaged: boolean;
   allowProductionTarget: boolean;
   allowUnmanagedToProduction: boolean;
+  /** Ausgeblendete Solutions (Muster für eindeutige Namen, * als Platzhalter) */
+  hiddenSolutions?: string[];
   userDisplayName: string;
   /** Anmeldename (für Merker je Benutzer im Browser-Speicher) */
   userLogin: string;

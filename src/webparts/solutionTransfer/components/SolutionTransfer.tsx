@@ -358,7 +358,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     let cancelled = false;
     setSolLoading(true);
-    DataverseService.get(aadHttpClientFactory, source.instanceUrl).getSolutions(true)
+    DataverseService.get(aadHttpClientFactory, source.instanceUrl).getSolutions(true, props.hiddenSolutions || [])
       .then(r => {
         if (!cancelled) {
           setSolutions(r);
@@ -368,7 +368,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       .catch(e => { if (!cancelled) { setSolError(errorMessage(e)); } })
       .then(() => { if (!cancelled) { setSolLoading(false); } }, () => undefined);
     return () => { cancelled = true; };
-  }, [source?.id, solReload, kind]);
+  }, [source?.id, solReload, kind, (props.hiddenSolutions || []).join('|')]);
 
   // ------------------------------------------------------------ Einzelobjekte (Flow, App, Agent)
 
@@ -1369,6 +1369,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       error={solError}
                       selectedId={solution?.solutionid}
                       onSelect={s => { if (!running) { setSolution(s); } }}
+                      hiddenPatterns={props.hiddenSolutions}
                       onRefresh={() => {
                         if (source) {
                           const svc = DataverseService.get(aadHttpClientFactory, source.instanceUrl);
@@ -1753,7 +1754,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         </div>
         )}
         {tab === 'diagnose' && props.diagnosticsMode && props.canManageSite && (
-          <DiagnosticsView environments={environments} factory={aadHttpClientFactory} powerPlatform={powerPlatform} />
+          <DiagnosticsView environments={environments} factory={aadHttpClientFactory} powerPlatform={powerPlatform}
+            hiddenPatterns={props.hiddenSolutions || []} />
         )}
         {tab === 'history' && (
           <HistoryView logService={logService} listId={props.logListId} refreshToken={historyToken}

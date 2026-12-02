@@ -15,6 +15,9 @@ declare interface ISolutionTransferWebPartStrings {
   HelpUrlInvalid: string;
   DiagnosticsModeLabel: string;
   DiagnosticsModeHint: string;
+  HiddenSolutionsLabel: string;
+  HiddenSolutionsDescription: string;
+  HiddenSolutionsInvalid: string;
 }
 
 declare module 'SolutionTransferWebPartStrings' {

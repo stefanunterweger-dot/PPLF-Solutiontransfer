@@ -3,6 +3,7 @@ import { IAccessCheck, IConnectionReference, IEnvironmentVariable, ISolution, IS
 import { ApiError, chunk, delay, isApiError, odataString, requestJson } from './http';
 import { pageHidden, pollDelayMs, PromiseCache } from './throttle';
 import { IFlowConnectionInfo, parseFlowConnections } from './flowConnections';
+import { isHiddenSolution, odataExclusion, serverPrefixes } from './solutionFilter';
 
 interface IODataList<T> {
   value: T[];
@@ -173,8 +174,13 @@ export class DataverseService {
   // ---------------------------------------------------------------- Solutions
 
   /** Alle sichtbaren Solutions (ohne System-Solutions). */
-  public getSolutions(onlyUnmanaged: boolean): Promise<ISolution[]> {
-    return this._analysis.get(`list|${onlyUnmanaged}`, () => this._loadSolutions(onlyUnmanaged));
+  /**
+   * Solutions der Umgebung. `hiddenPatterns`: ausgeblendete eindeutige Namen (Einstellung „Ausgeblendete Solutions“) –
+   * Muster der Form „Name*“ werden schon beim Abruf ausgeschlossen (weniger Daten), alle übrigen im Browser.
+   */
+  public getSolutions(onlyUnmanaged: boolean, hiddenPatterns: string[] = []): Promise<ISolution[]> {
+    return this._analysis.get(`list|${onlyUnmanaged}|${hiddenPatterns.join(',').toLowerCase()}`,
+      () => this._loadSolutions(onlyUnmanaged, hiddenPatterns));
   }
 
   /**
@@ -210,16 +216,17 @@ export class DataverseService {
     return this._analysis.get(`x|${key}`, load);
   }
 
-  private async _loadSolutions(onlyUnmanaged: boolean): Promise<ISolution[]> {
+  private async _loadSolutions(onlyUnmanaged: boolean, hiddenPatterns: string[]): Promise<ISolution[]> {
     let filter = 'isvisible eq true';
     if (onlyUnmanaged) {
       filter += ' and ismanaged eq false';
     }
+    filter += odataExclusion(serverPrefixes(hiddenPatterns));
     const raw = await this._getAll<IRawSolution>(
       `solutions?$select=solutionid,uniquename,friendlyname,version,ismanaged,modifiedon,installedon,description` +
       `&$expand=publisherid($select=friendlyname)&$filter=${encodeURIComponent(filter)}&$orderby=friendlyname`);
     return raw
-      .filter(s => SYSTEM_SOLUTIONS.indexOf(s.uniquename) < 0)
+      .filter(s => SYSTEM_SOLUTIONS.indexOf(s.uniquename) < 0 && !isHiddenSolution(s.uniquename, hiddenPatterns))
       .map(DataverseService._mapSolution);
   }
 

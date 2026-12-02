@@ -1,5 +1,6 @@
 /* Vorschau-Mock: simuliert Dataverse mit Testdaten (keine echten Aufrufe). */
 import { IAccessCheck, IConnectionReference, IEnvironmentVariable, ISolution, ISolutionContent, ITransferObject } from '../../src/webparts/solutionTransfer/models/types';
+import { isHiddenSolution } from '../../src/webparts/solutionTransfer/services/solutionFilter';
 
 const wait = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
 
@@ -16,6 +17,17 @@ const SOLUTIONS: ISolution[] = [
   solutionid: `0000000${i}-0000-0000-0000-000000000000`,
   friendlyname: s[0], uniquename: s[1], version: s[2], publisherName: s[3],
   ismanaged: false, modifiedon: new Date(Date.now() - i * 86400000 * 3).toISOString()
+}));
+
+/** Testfall: automatisch angelegte Solutions aus Microsoft-Lists-Vorlagen (Zufallskürzel) */
+const TEMPLATE_SOLUTIONS: ISolution[] = [
+  ['Arbeitsstatus-Tracker', 'Work_progress_tracker_rg83l'], ['Arbeitsstatus-Tracker', 'Work_progress_tracker_jsypg'],
+  ['Arbeitsstatus-Tracker', 'Work_progress_tracker_6hjuw'], ['Arbeitsstatus-Tracker', 'Work_progress_tracker_uyf54'],
+  ['Inhaltsplaner', 'Content_scheduler_jof1z'], ['Inhaltsplaner', 'Content_scheduler_t8vaj'], ['Inhaltsplaner', 'Content_scheduler_747ic'],
+  ['Problemverfolgung', 'Issue_tracker_a1b2c'], ['Problemverfolgung', 'Issue_tracker_x9y8z'], ['Problemverfolgung', 'Issue_tracker_k3l4m']
+].map((t, i) => ({
+  solutionid: `1000000${i}-0000-0000-0000-000000000000`, friendlyname: t[0], uniquename: t[1], version: '1.0.0.1',
+  publisherName: 'CDS Default Publisher', ismanaged: false, modifiedon: new Date(Date.now() - (i + 30) * 86400000).toISOString()
 }));
 
 export interface IImportFailure { component: string; error: string; }
@@ -35,7 +47,10 @@ export class DataverseService {
   constructor(public readonly instanceUrl: string) {}
   private get isTarget(): boolean { return this.instanceUrl.indexOf('prod') >= 0 || this.instanceUrl.indexOf('test') >= 0; }
 
-  public async getSolutions(): Promise<ISolution[]> { await wait(600); return SOLUTIONS; }
+  public async getSolutions(_unmanaged?: boolean, hidden: string[] = []): Promise<ISolution[]> {
+    await wait(600);
+    return SOLUTIONS.concat(TEMPLATE_SOLUTIONS).filter(s => !isHiddenSolution(s.uniquename, hidden));
+  }
   public async getSolutionByUniqueName(name: string): Promise<ISolution | undefined> {
     await wait(400);
     if (name === 'PPLF_Urlaubsantrag' && this.isTarget) {

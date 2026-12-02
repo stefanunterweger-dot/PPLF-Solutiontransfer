@@ -495,3 +495,51 @@ describe('Rollenfilter – Ablauf und Aufrufe', () => {
     expect(calls.some(c => c.indexOf('https://t3-nuradmin.') === 0)).toBe(false);
   });
 });
+
+describe('Ausgeblendete Solutions', () => {
+  const sf = require('./solutionFilter') as typeof import('./solutionFilter');
+
+  it('liest die Einstellung: ohne Wert die drei Lists-Vorlagen, sonst eine Zeile je Muster, unsichere Muster verworfen', () => {
+    expect(sf.parseHiddenPatterns(undefined)).toEqual(['Work_progress_tracker_*', 'Content_scheduler_*', 'Recruitment_tracker_*']);
+    expect(sf.parseHiddenPatterns('')).toEqual([]);
+    expect(sf.parseHiddenPatterns("Issue_tracker_*\n  Asset_*  ;foo') or (x\n*\nissue_tracker_*")).toEqual(['Issue_tracker_*', 'Asset_*']);
+    expect(sf.parseHiddenPatterns(42)).toEqual([]);
+  });
+
+  it('schließt Präfix-Muster schon beim Abruf aus, alle Muster zusätzlich im Browser', () => {
+    const patterns = ['Work_progress_tracker_*', 'Content_*_x', 'Exakt'];
+    expect(sf.serverPrefixes(patterns)).toEqual(['Work_progress_tracker_']);
+    expect(sf.odataExclusion(['A_'])).toBe(" and not startswith(uniquename,'A_')");
+    expect(sf.isHiddenSolution('Work_progress_tracker_rg83l', patterns)).toBe(true);
+    expect(sf.isHiddenSolution('work_PROGRESS_tracker_rg83l', patterns)).toBe(true);
+    expect(sf.isHiddenSolution('Content_scheduler_x', patterns)).toBe(true);
+    expect(sf.isHiddenSolution('Exakt', patterns)).toBe(true);
+    expect(sf.isHiddenSolution('Exakt2', patterns)).toBe(false);
+    expect(sf.isHiddenSolution('PPLF_Urlaubsantrag', patterns)).toBe(false);
+  });
+
+  it('findet wiederkehrende Namen mit Zufallskürzel (mind. 3×) und zeigt, ob sie schon ausgeblendet sind', () => {
+    const sol = (u: string, f: string): { uniquename: string; friendlyname: string; publisherName: string } => ({ uniquename: u, friendlyname: f, publisherName: 'CDS Default Publisher' });
+    const list = sf.findRecurringNamePatterns([
+      sol('Work_progress_tracker_rg83l', 'Arbeitsstatus-Tracker'), sol('Work_progress_tracker_jsypg', 'Arbeitsstatus-Tracker'),
+      sol('Work_progress_tracker_6hjuw', 'Arbeitsstatus-Tracker'), sol('Issue_tracker_a1b2c', 'Problemverfolgung'),
+      sol('Issue_tracker_x9y8z', 'Problemverfolgung'), sol('Issue_tracker_k3l4m', 'Problemverfolgung'), sol('Issue_tracker_k3l4n', 'Problemverfolgung'),
+      sol('Einzel_abcde', 'Einzeln'), sol('PPLF_Urlaubsantrag', 'Urlaubsantrag'), sol('Grossbuchstaben_ABCDE', 'x')
+    ], ['Work_progress_tracker_*']);
+    expect(list.map(p => `${p.pattern}:${p.count}:${p.hidden}`)).toEqual(['Issue_tracker_*:4:false', 'Work_progress_tracker_*:3:true']);
+    expect(list[0].sampleName).toBe('Problemverfolgung');
+  });
+});
+
+describe('Platzhalter-Vergleich', () => {
+  const sf = require('./solutionFilter') as typeof import('./solutionFilter');
+  it('vergleicht * an Anfang, Mitte und Ende korrekt', () => {
+    expect(sf.isHiddenSolution('abc_x_def', ['abc*def'])).toBe(true);
+    expect(sf.isHiddenSolution('abcdef', ['abc*def'])).toBe(true);
+    expect(sf.isHiddenSolution('abdef', ['abc*def'])).toBe(false);
+    expect(sf.isHiddenSolution('x_test_y', ['*test*'])).toBe(true);
+    expect(sf.isHiddenSolution('a_b_c', ['a*b*c'])).toBe(true);
+    expect(sf.isHiddenSolution('a_c_b', ['a*b*c'])).toBe(false);
+    expect(sf.isHiddenSolution('abc', ['abc*bc'])).toBe(false);
+  });
+});
