@@ -44,16 +44,21 @@ Import-Module PnP.PowerShell
 
 Connect-PnPOnline -Url $SiteUrl -ClientId $ClientId -Interactive
 
+$isNew = $false
 $list = Get-PnPList -Identity $ListTitle -ErrorAction SilentlyContinue
 if (-not $list) {
     Write-Host "Lege Liste '$ListTitle' an ..." -ForegroundColor Cyan
-    $list = New-PnPList -Title $ListTitle -Template GenericList -Url 'Lists/SolutionTransfers' -EnableVersioning
+    # Adresse aus dem Titel ableiten (nur Buchstaben/Ziffern), damit -ListTitle auch für eine zweite Liste funktioniert
+    $urlName = ($ListTitle -replace '[^A-Za-z0-9]', '')
+    if (-not $urlName) { $urlName = 'SolutionTransfers' }
+    $list = New-PnPList -Title $ListTitle -Template GenericList -Url "Lists/$urlName" -EnableVersioning
+    $isNew = $true
+    # Spalte "Titel" verständlich benennen (nur bei neuer Liste)
+    Set-PnPField -List $list -Identity 'Title' -Values @{ Title = 'Solution' } | Out-Null
 }
 else {
-    Write-Host "Liste '$ListTitle' existiert bereits – ergänze fehlende Spalten." -ForegroundColor Cyan
+    Write-Host "Liste '$ListTitle' existiert bereits – ergänze fehlende Spalten, Indizes und Ansichten (bestehende Spalten und Ansichten bleiben unverändert)." -ForegroundColor Cyan
 }
-
-Set-PnPField -List $list -Identity 'Title' -Values @{ Title = 'Solution' } | Out-Null
 
 # Interne Namen müssen zu src/webparts/solutionTransfer/services/LogService.ts (LOG_FIELDS) passen
 $fields = @(
@@ -101,13 +106,15 @@ foreach ($indexField in @('Author', 'Created')) {
     }
 }
 
-# Standardansicht: neueste zuerst
+# Standardansicht: neueste zuerst (nur bei neuer Liste – eine angepasste Ansicht bleibt unverändert)
 $viewFields = @('Title', 'PPLFTransferType', 'PPLFSolutionVersion', 'PPLFSourceEnvironment', 'PPLFTargetEnvironment', 'PPLFManaged', 'PPLFStatus', 'PPLFDurationSec', 'Author', 'Created')
-$view = Get-PnPView -List $list | Where-Object { $_.DefaultView } | Select-Object -First 1
-Set-PnPView -List $list -Identity $view.Id -Fields $viewFields -Values @{
-    ViewQuery = '<OrderBy><FieldRef Name="Created" Ascending="FALSE" /></OrderBy>'
-    RowLimit  = 100
-} | Out-Null
+if ($isNew) {
+    $view = Get-PnPView -List $list | Where-Object { $_.DefaultView } | Select-Object -First 1
+    Set-PnPView -List $list -Identity $view.Id -Fields $viewFields -Values @{
+        ViewQuery = '<OrderBy><FieldRef Name="Created" Ascending="FALSE" /></OrderBy>'
+        RowLimit  = 100
+    } | Out-Null
+}
 
 # Fehlgeschlagene Transfers als eigene Ansicht
 if (-not (Get-PnPView -List $list -Identity 'Fehlgeschlagen' -ErrorAction SilentlyContinue)) {

@@ -76,8 +76,11 @@ export const HistoryView: React.FC<IHistoryViewProps> = ({ logService, listId, r
   const [loading, setLoading] = React.useState(false);
   const [loadingMore, setLoadingMore] = React.useState(false);
   const [error, setError] = React.useState<string>();
+  const [moreError, setMoreError] = React.useState<string>();
   const [search, setSearch] = React.useState('');
   const [reload, setReload] = React.useState(0);
+  // Generation des Ladevorgangs – nachgeladene Seiten eines älteren Stands werden verworfen
+  const genRef = React.useRef(0);
 
   // Gleicher Stand (kein neuer Transfer, kein „Neu laden“) → zwischengespeichertes Ergebnis, kein Aufruf
   React.useEffect(() => {
@@ -85,9 +88,11 @@ export const HistoryView: React.FC<IHistoryViewProps> = ({ logService, listId, r
       return;
     }
     let cancelled = false;
+    genRef.current++;
     setLoading(true);
     setError(undefined);
-    logService.getHistory(listId, { top: 50, authorId, cacheToken: `${refreshToken}|${reload}` })
+    setMoreError(undefined);
+    logService.getHistory(listId, { top: 50, authorId, cacheToken: String(refreshToken) })
       .then(r => { if (!cancelled) { setItems(r.items); setMore(r.more); } })
       .catch(e => { if (!cancelled) { setError(errorMessage(e)); } })
       .then(() => { if (!cancelled) { setLoading(false); } }, () => undefined);
@@ -99,10 +104,12 @@ export const HistoryView: React.FC<IHistoryViewProps> = ({ logService, listId, r
     if (!last || loadingMore) {
       return;
     }
+    const gen = genRef.current;
     setLoadingMore(true);
+    setMoreError(undefined);
     logService.getHistory(listId, { top: 50, authorId, beforeId: last.id })
-      .then(r => { setItems(prev => prev.concat(r.items)); setMore(r.more); })
-      .catch(e => setError(errorMessage(e)))
+      .then(r => { if (gen === genRef.current) { setItems(prev => prev.concat(r.items)); setMore(r.more); } })
+      .catch(e => { if (gen === genRef.current) { setMoreError(errorMessage(e)); } })
       .then(() => setLoadingMore(false), () => undefined);
   };
 
@@ -127,7 +134,7 @@ export const HistoryView: React.FC<IHistoryViewProps> = ({ logService, listId, r
       <div className={styles.cardHead}>
         <h3 className={styles.cardTitle}>Transfer-Verlauf</h3>
         <div className={styles.cardHeadRight}>
-          <IconButton iconProps={{ iconName: 'Refresh' }} title="Neu laden" ariaLabel="Verlauf neu laden" onClick={() => setReload(r => r + 1)} />
+          <IconButton iconProps={{ iconName: 'Refresh' }} title="Neu laden" ariaLabel="Verlauf neu laden" onClick={() => { logService.clearHistoryCache(); setReload(r => r + 1); }} />
         </div>
       </div>
       <Stack tokens={{ childrenGap: 8 }}>
@@ -149,6 +156,7 @@ export const HistoryView: React.FC<IHistoryViewProps> = ({ logService, listId, r
                 compact
               />
             </div>
+            {moreError && <MessageBar messageBarType={MessageBarType.warning}>Ältere Transfers konnten nicht geladen werden: {moreError}</MessageBar>}
             {more && (
               <DefaultButton text={loadingMore ? 'Wird geladen …' : 'Ältere Transfers laden'} iconProps={{ iconName: 'ChevronDown' }}
                 disabled={loadingMore} onClick={loadMore} styles={{ root: { alignSelf: 'flex-start' } }} />

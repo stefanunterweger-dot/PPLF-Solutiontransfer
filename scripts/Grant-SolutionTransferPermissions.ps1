@@ -6,8 +6,9 @@
   Das Webpart ruft im Kontext des angemeldeten Benutzers auf:
     - Dynamics CRM      / user_impersonation  (Dataverse Web API aller Environments: Export, Import, Solutions)
     - PowerApps Service / User                (Environment-Liste über die BAP-API, Verbindungen im Ziel)
-  Dieselbe Berechtigung "Dynamics CRM / user_impersonation" deckt auch die Dataverse Global Discovery API ab
-  (globaldisco.crm.dynamics.com – findet Umgebungen, in denen jemand nur System Customizer ist).
+  Dieselbe Berechtigung "Dynamics CRM / user_impersonation" ist laut Microsoft-Doku auch die Berechtigung für die
+  Dataverse Global Discovery API (globaldisco.crm.dynamics.com – findet Umgebungen, in denen jemand nur System Customizer ist).
+  Ob der Aufruf aus SharePoint im Mandanten klappt, zeigt der Diagnose-Reiter des Webparts.
 
   Nur delegierte Berechtigungen (im Namen der angemeldeten Person) – keine Anwendungsberechtigungen.
   Bereits erteilte Berechtigungen (z. B. durch andere SPFx-Lösungen) werden erkannt und nicht doppelt angelegt.
@@ -29,13 +30,20 @@ param()
 $ErrorActionPreference = 'Stop'
 
 # Get-MgServicePrincipal liegt in Microsoft.Graph.Applications,
-# Get-/New-/Update-MgOauth2PermissionGrant in Microsoft.Graph.Identity.SignIns
-foreach ($module in @('Microsoft.Graph.Authentication', 'Microsoft.Graph.Applications', 'Microsoft.Graph.Identity.SignIns')) {
-    if (-not (Get-Module -ListAvailable -Name $module)) {
-        Write-Host "Installiere $module ..." -ForegroundColor Yellow
-        Install-Module $module -Scope CurrentUser -Force
+# Get-/New-/Update-MgOauth2PermissionGrant in Microsoft.Graph.Identity.SignIns.
+# Alle Graph-Module müssen dieselbe Version haben (sonst Fehler beim Laden von Microsoft.Graph.Authentication).
+$graphModules = @('Microsoft.Graph.Authentication', 'Microsoft.Graph.Applications', 'Microsoft.Graph.Identity.SignIns')
+$auth = Get-Module -ListAvailable -Name 'Microsoft.Graph.Authentication' | Sort-Object Version -Descending | Select-Object -First 1
+$graphVersion = if ($auth) { $auth.Version } else { (Find-Module -Name 'Microsoft.Graph.Authentication').Version }
+foreach ($module in $graphModules) {
+    if (-not (Get-Module -ListAvailable -Name $module | Where-Object { $_.Version -eq $graphVersion })) {
+        Write-Host "Installiere $module $graphVersion ..." -ForegroundColor Yellow
+        # -WhatIf:$false: Module auch bei einem Probelauf (-WhatIf) installieren, sonst kann das Skript nicht prüfen
+        Install-Module -Name $module -RequiredVersion $graphVersion -Scope CurrentUser -Force -WhatIf:$false
     }
-    Import-Module $module
+}
+foreach ($module in $graphModules) {
+    Import-Module -Name $module -RequiredVersion $graphVersion
 }
 
 Connect-MgGraph -Scopes 'DelegatedPermissionGrant.ReadWrite.All', 'Application.Read.All' -NoWelcome

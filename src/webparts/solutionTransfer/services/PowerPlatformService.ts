@@ -2,8 +2,11 @@ import { AadHttpClient, AadHttpClientFactory } from '@microsoft/sp-http';
 import { IConnection, IEnvironment } from '../models/types';
 import { requestJson } from './http';
 import {
-  checkViews, envCacheKey, IBapEnvironment, IDiscoveryInstance, IEnvironmentList, mergeEnvironments, readEnvCache, ViewResult
+  checkViews, ENV_CACHE_FRESH_MS, envCacheKey, IBapEnvironment, IDiscoveryInstance, IEnvironmentList, mergeEnvironments, readEnvCache, ViewResult
 } from './environments';
+
+/** Ist Global Discovery fehlgeschlagen, gilt die (evtl. unvollständige) Liste nur so lange als frisch */
+const DISCOVERY_RETRY_MS = 10 * 60 * 1000;
 
 const POWERAPPS_RESOURCE = 'https://service.powerapps.com/';
 const BAP = 'https://api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform';
@@ -101,6 +104,10 @@ export class PowerPlatformService {
       if (cached) {
         return { ...cached.data, environments: this._withManual(cached.data.environments), stale: cached.stale };
       }
+      if (raw) {
+        // abgelaufen oder unlesbar → aufräumen
+        try { localStorage.removeItem(envCacheKey(this._userKey)); } catch { /* egal */ }
+      }
     }
     // Gleichzeitige Anfragen (z. B. Hintergrund-Erneuerung und Klick auf „neu laden“) teilen sich einen Abruf
     if (!this._loading) {
@@ -121,11 +128,15 @@ export class PowerPlatformService {
       settle(this._getAll<IBapEnvironment>(client, `${BAP}/environments?api-version=2021-04-01`)),
       this._getDiscoveryInstances()
     ]);
+    const discoveryFailed = !!this.lastDiscoveryError;
     const views = checkViews(adminRes, userRes);
     const environments = mergeEnvironments(views.admin, views.user, discovery);
     const result: IEnvironmentList = { environments, adminCount: views.admin.length, userCount: views.user.length, discoveryCount: discovery.length };
     try {
-      localStorage.setItem(envCacheKey(this._userKey), JSON.stringify({ time: Date.now(), ...result }));
+      // Discovery fehlgeschlagen (z. B. kurz gedrosselt): Liste kann unvollständig sein → nur 10 Minuten als frisch merken,
+      // danach still im Hintergrund erneuern (nicht 4 Stunden lang ohne die Discovery-Umgebungen)
+      const time = discoveryFailed ? Date.now() - ENV_CACHE_FRESH_MS + DISCOVERY_RETRY_MS : Date.now();
+      localStorage.setItem(envCacheKey(this._userKey), JSON.stringify({ time, ...result }));
     } catch {
       // Speicher voll oder deaktiviert – egal
     }

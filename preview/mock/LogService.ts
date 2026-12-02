@@ -2,6 +2,7 @@ import { IHistoryEntry } from '../../src/webparts/solutionTransfer/models/types'
 export interface ILogEntry { title: string }
 export class LogService {
   public async write(): Promise<void> { /* */ }
+  public clearHistoryCache(): void { /* */ }
   public async getHistory(): Promise<{ items: IHistoryEntry[]; more: boolean }> {
     return { items: await this._items(), more: false };
   }

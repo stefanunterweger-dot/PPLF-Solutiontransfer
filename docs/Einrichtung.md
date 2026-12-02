@@ -30,7 +30,7 @@ Das Webpart braucht genau zwei **delegierte** Berechtigungen für den SharePoint
 
 | API | Berechtigung | Wofür |
 |---|---|---|
-| **Dynamics CRM** | `user_impersonation` | Dataverse Web API aller Umgebungen (Solutions, Export, Import, Rechte) und Dataverse Global Discovery (Umgebungen für reine System Customizer) |
+| **Dynamics CRM** | `user_impersonation` | Dataverse Web API aller Umgebungen (Solutions, Export, Import, Rechte) und – laut Microsoft-Doku mit derselben Berechtigung – Dataverse Global Discovery (Umgebungen für reine System Customizer; im Mandanten mit der Diagnose bestätigen, Schritt 6) |
 | **PowerApps Service** | `User` | Umgebungsliste (BAP-API) und Verbindungen im Ziel |
 
 **Erst prüfen, ob schon vorhanden:** Andere SPFx-Lösungen (z. B. das CoE Cockpit) haben diese Berechtigungen oft schon erteilt – sie gelten mandantenweit für alle SPFx-Lösungen.
@@ -46,7 +46,7 @@ Unter „Ausstehend“ erscheinende Anfragen dieses Pakets dann einfach genehmig
 
 - Anmeldung interaktiv mit deinem eigenen Konto (`Connect-MgGraph`), keine eigene App.
 - Nötige Rolle: Globaler Administrator oder Privilegierter Rollenadministrator.
-- Installiert bei Bedarf die Module `Microsoft.Graph.Authentication`, `Microsoft.Graph.Applications` und `Microsoft.Graph.Identity.SignIns` (nur für dein Benutzerkonto).
+- Installiert bei Bedarf die Module `Microsoft.Graph.Authentication`, `Microsoft.Graph.Applications` und `Microsoft.Graph.Identity.SignIns` in einheitlicher Version (nur für dein Benutzerkonto) – auch beim Probelauf mit `-WhatIf`.
 
 ## 3. Protokoll-Liste (empfohlen)
 
@@ -57,7 +57,7 @@ Ohne Liste funktioniert alles, nur der Reiter „Verlauf“ bleibt leer.
 ```
 
 - Fragt die **Client ID deiner bestehenden PnP-App-Registrierung** ab (oder `-ClientId` angeben) und meldet sich interaktiv an.
-- Legt die Liste „Solution Transfers“ (anderer Name mit `-ListTitle`) mit allen Spalten, Ansichten und Indizes an. Ist die Liste schon da, werden nur fehlende Spalten ergänzt – vorhandene bleiben unverändert.
+- Legt die Liste „Solution Transfers“ (anderer Name mit `-ListTitle`) mit allen Spalten, Ansichten und Indizes an. Ist die Liste schon da, ergänzt es nur fehlende Spalten, Indizes und die Ansicht „Fehlgeschlagen“ – vorhandene Spalten und die Standardansicht bleiben unverändert. Die Einstellung „nur eigene Einträge“ setzt es in jedem Fall.
 - Zugriff auf Elementebene: **Jede Person sieht und bearbeitet nur ihre eigenen Einträge**, Website-Besitzer sehen alle. Das Webpart filtert zusätzlich selbst nach der angemeldeten Person.
 - Hinweis: Weil jede Person ihre eigenen Einträge bearbeiten kann, ist die Liste ein Verlauf, kein manipulationssicheres Prüfprotokoll. Für Revisionszwecke den Power-Platform-Verlauf („Solutions → Verlauf“) bzw. das Microsoft-Purview-Überwachungsprotokoll nutzen.
 
@@ -86,7 +86,7 @@ Das ist die einzige laufende Aufgabe – sie liegt bei den Power-Platform- bzw. 
 | optional | **Environment Maker** | Umgebung erscheint auch ohne Discovery sicher in der Auswahl |
 
 - Empfehlung: je Umgebung eine **Entra-Gruppe mit Gruppen-Team** und diesen Rollen.
-- Umgebungen, in denen jemand Dataverse-Benutzer ist, findet das Webpart automatisch (Global Discovery). Bei Zugriff über ein Gruppen-Team, das die Person noch nie benutzt hat, kann eine Umgebung fehlen – dann hilft „Umgebung fehlt?“ mit der Umgebungs-URL.
+- Umgebungen, in denen jemand Dataverse-Benutzer ist, findet das Webpart automatisch über Global Discovery (sofern die Diagnose in Schritt 6 grün ist). Bei Zugriff über ein Gruppen-Team, das die Person noch nie benutzt hat, kann eine Umgebung fehlen – dann hilft „Umgebung fehlt?“ mit der Umgebungs-URL.
 - Verbindungen im Ziel legen die Benutzer selbst an (Knopf „Verbindung anlegen“).
 
 ## 6. Erster Test im Mandanten
@@ -106,5 +106,5 @@ Alle bisherigen Tests liefen mit Testdaten. Bitte einmal live prüfen:
 ## Gut zu wissen
 
 - **Netzwerk:** Die Browser der Benutzer müssen `api.bap.microsoft.com`, `api.powerapps.com`, `globaldisco.crm.dynamics.com` und die Dataverse-Adressen (`*.crm*.dynamics.com`) erreichen. Das ist bei Power-Platform-Nutzung normalerweise schon der Fall.
-- **Browser-Speicher je Person** (für weniger Aufrufe): Umgebungsliste (Namen und Adressen) bis 24 Stunden, Merker „kein Zugriff“ bis 24 Stunden, Vorname für die Begrüßung für die Sitzung. Keine Inhalte aus Solutions, keine Zugangsdaten.
+- **Browser-Speicher je Person** (für weniger Aufrufe): Umgebungsliste (Namen und Adressen) und Merker „kein Zugriff“ werden höchstens 24 Stunden verwendet; die Einträge bleiben im Browser, bis sie beim nächsten Laden ersetzt bzw. aufgeräumt oder die Websitedaten gelöscht werden. Der Vorname für die Begrüßung gilt nur für die Sitzung. Keine Inhalte aus Solutions, keine Zugangsdaten.
 - **Was nicht nötig ist:** keine App-Registrierung, kein Client Secret, keine Anwendungsberechtigungen, kein CoE Starter Kit, keine Power-Automate-Flows im Hintergrund, keine Premium-Lizenz für das Webpart selbst.

@@ -12,6 +12,7 @@ import { checkViews, envCacheKey, IBapEnvironment, mergeEnvironments, readEnvCac
 const http = require('./http') as typeof import('./http');
 const preflight = require('./PreflightService') as typeof import('./PreflightService');
 const logs = require('./LogService') as typeof import('./LogService');
+const dataverse = require('./DataverseService') as typeof import('./DataverseService');
 
 interface IFakeResponse { ok: boolean; status: number; statusText: string; headers: { get: (n: string) => string | undefined }; text: () => Promise<string>; json: () => Promise<unknown> }
 
@@ -261,5 +262,90 @@ describe('Protokoll-Liste', () => {
   it('lehnt eine ungültige Listen-ID ab (landet im REST-Pfad)', async () => {
     const svc = new logs.LogService({} as never, 'https://contoso.sharepoint.com/sites/x');
     await expect(svc.getHistory("x')/delete", {})).rejects.toThrow('Ungültige Protokoll-Liste');
+  });
+});
+
+describe('Dataverse-Dienst', () => {
+  /** Kleine Dataverse-Attrappe: Antworten je URL-Muster, alle Aufrufe werden mitgeschrieben. */
+  function fakeDataverse(url: string, routes: [RegExp, (u: string, init: { method: string; body?: string }) => IFakeResponse][]): { svc: ReturnType<typeof dataverse.DataverseService.get>; calls: string[] } {
+    const calls: string[] = [];
+    const client = {
+      fetch: (u: string, _c: unknown, init: { method: string; body?: string }) => {
+        calls.push(`${init.method} ${decodeURIComponent(u)}`);
+        for (const [re, fn] of routes) {
+          if (re.test(decodeURIComponent(u))) {
+            return Promise.resolve(fn(u, init));
+          }
+        }
+        return Promise.resolve(response(404, { error: { message: 'nicht gefunden' } }));
+      }
+    };
+    const factory = { getClient: () => Promise.resolve(client) };
+    return { svc: dataverse.DataverseService.get(factory as never, url), calls };
+  }
+
+  it('sperrt die Hilfs-Lösung, wenn eine andere Person sie gerade geändert hat (nicht nach Ersteller)', async () => {
+    const recent = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+    const { svc } = fakeDataverse('https://sperre1.crm4.dynamics.com', [
+      [/WhoAmI/, () => response(200, { UserId: 'ich' })],
+      [/solutions\?\$select/, () => response(200, { value: [{ solutionid: 's1', uniquename: 'pplf_xfer_flow_x', friendlyname: 'T', version: '1.0', ismanaged: false,
+        modifiedon: recent, _modifiedby_value: 'andere', modifiedby: { fullname: 'Max Muster' }, _createdby_value: 'ich' }] })]
+    ]);
+    await expect(svc.ensureTransferSolution('pplf_xfer_flow_x', 'T', '1.0.1')).rejects.toThrow('Max Muster überträgt dieses Objekt gerade');
+  });
+
+  it('lässt die eigene, kürzlich geänderte Hilfs-Lösung weiterverwenden (auch wenn sie jemand anderes angelegt hat)', async () => {
+    const recent = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+    const { svc, calls } = fakeDataverse('https://sperre2.crm4.dynamics.com', [
+      [/WhoAmI/, () => response(200, { UserId: 'ich' })],
+      [/solutions\?\$select/, () => response(200, { value: [{ solutionid: 's1', uniquename: 'pplf_xfer_flow_x', friendlyname: 'T', version: '1.0', ismanaged: false,
+        modifiedon: recent, _modifiedby_value: 'ICH', _createdby_value: 'andere' }] })],
+      [/solutions\(s1\)/, () => response(204, '')]
+    ]);
+    const r = await svc.ensureTransferSolution('pplf_xfer_flow_x', 'T', '1.0.1');
+    expect(r.existed).toBe(true);
+    expect(calls.some(c => c.indexOf('PATCH') === 0)).toBe(true);
+  });
+
+  it('meldet bei „nur meine“ ohne Benutzer-ID einen Fehler statt still alle zu zeigen', async () => {
+    const { svc } = fakeDataverse('https://mine.crm4.dynamics.com', [
+      [/WhoAmI/, () => response(500, { error: { message: 'kaputt' } })],
+      [/workflows/, () => response(200, { value: [] })]
+    ]);
+    await expect(svc.listObjects('flow', '', true)).rejects.toThrow('nicht ermittelt');
+  });
+
+  it('filtert eine vollständige Objektliste im Browser und lädt erst nach „neu laden“ erneut', async () => {
+    const { svc, calls } = fakeDataverse('https://liste.crm4.dynamics.com', [
+      [/WhoAmI/, () => response(200, { UserId: 'ich' })],
+      [/workflows/, () => response(200, { value: [
+        { workflowid: 'w1', name: 'Urlaub – Antrag', statecode: 1, _ownerid_value: 'ich' },
+        { workflowid: 'w2', name: 'Rechnung', statecode: 0, _ownerid_value: 'ich' }
+      ] })]
+    ]);
+    const all = await svc.listObjects('flow', '', true);
+    expect(all.items.length).toBe(2);
+    const hit = await svc.listObjects('flow', 'urlaub', true);
+    expect(hit.items.map(i => i.id)).toEqual(['w1']);
+    expect(calls.filter(c => c.indexOf('workflows') >= 0).length).toBe(1);
+    svc.invalidateObjectLists();
+    await svc.listObjects('flow', '', true);
+    expect(calls.filter(c => c.indexOf('workflows') >= 0).length).toBe(2);
+  });
+
+  it('löst Namen gebündelt auf: ein Aufruf je Komponententyp', async () => {
+    const { svc, calls } = fakeDataverse('https://namen.crm4.dynamics.com', [
+      [/EntityDefinitions\(LogicalName='connectionreference'\)/, () => response(200, { ObjectTypeCode: 10001 })],
+      [/^https:\/\/namen[^?]+\/workflows\?/, () => response(200, { value: [{ workflowid: 'a', name: 'Flow A' }, { workflowid: 'b', name: 'Flow B' }] })],
+      [/roles\?/, () => response(200, { value: [{ roleid: 'r', name: 'Rolle R' }] })]
+    ]);
+    const names = await svc.resolveComponentNames([{ type: 29, id: 'a' }, { type: 29, id: 'b' }, { type: 20, id: 'r' }]);
+    expect(names.get('29|a')).toBe('Prozess/Flow „Flow A“');
+    expect(names.get('20|r')).toBe('Sicherheitsrolle „Rolle R“');
+    expect(calls.filter(c => c.indexOf('/workflows?') >= 0).length).toBe(1);
+    // zweiter Aufruf: aus dem Sitzungsspeicher
+    const before = calls.length;
+    await svc.resolveComponentNames([{ type: 29, id: 'a' }]);
+    expect(calls.length).toBe(before);
   });
 });

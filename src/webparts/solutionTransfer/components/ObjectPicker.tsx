@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
   DetailsList, DetailsListLayoutMode, IColumn, Selection, SelectionMode, SearchBox, Stack, Text, Spinner,
-  MessageBar, MessageBarType, CheckboxVisibility, Toggle, Link
+  MessageBar, MessageBarType, CheckboxVisibility, Toggle, Link, IconButton
 } from '@fluentui/react';
 import { ITransferObject } from '../models/types';
 import { DataverseService } from '../services/DataverseService';
@@ -32,13 +32,15 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
   const [more, setMore] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string>();
+  const [reload, setReload] = React.useState(0);
   const onSelectRef = React.useRef(onSelect);
   onSelectRef.current = onSelect;
 
   // Suche erst nach einer Tipp-Pause (600 ms) und ab 2 Zeichen auslösen. Liegt die Liste schon vollständig vor,
   // filtert der Dienst im Browser – dann entsteht gar kein Aufruf.
   React.useEffect(() => {
-    const t = window.setTimeout(() => setQuery(prev => search.trim().length === 1 ? prev : search), 600);
+    // Bei genau einem Zeichen: kein Serveraufruf – die ungefilterte Liste wird unten im Browser gefiltert
+    const t = window.setTimeout(() => setQuery(search.trim().length === 1 ? '' : search), 600);
     return () => window.clearTimeout(t);
   }, [search]);
 
@@ -51,7 +53,11 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
       .catch(e => { if (!cancelled) { setItems([]); setError(errorMessage(e)); } })
       .then(() => { if (!cancelled) { setLoading(false); } }, () => undefined);
     return () => { cancelled = true; };
-  }, [service, kind, query, onlyMine]);
+  }, [service, kind, query, onlyMine, reload]);
+
+  // Ein einzelnes Zeichen nur im Browser filtern (passt so immer zum Suchfeld)
+  const one = search.trim().length === 1 ? search.trim().toLowerCase() : '';
+  const shown = React.useMemo(() => one ? items.filter(i => i.name.toLowerCase().indexOf(one) >= 0) : items, [items, one]);
 
   const selection = React.useMemo(() => new Selection({
     getKey: item => (item as ITransferObject).id,
@@ -65,12 +71,12 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
 
   React.useEffect(() => {
     selection.setChangeEvents(false);
-    selection.setItems(items as unknown as { key: string }[], false);
-    if (selectedId) {
+    selection.setItems(shown as unknown as { key: string }[], false);
+    if (selectedId && shown.some(i => i.id === selectedId)) {
       selection.setKeySelected(selectedId, true, false);
     }
     selection.setChangeEvents(true, true);
-  }, [items, selectedId, disabled]);
+  }, [shown, selectedId, disabled]);
 
   const columns: IColumn[] = [
     {
@@ -109,6 +115,13 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
           onChange={(_, c) => setOnlyMine(!!c)}
           styles={{ root: { margin: 0 } }}
         />
+        <IconButton
+          iconProps={{ iconName: 'Refresh' }}
+          title="Liste neu laden"
+          ariaLabel={`${labels.many} neu laden`}
+          disabled={disabled || loading}
+          onClick={() => { service.invalidateObjectLists(); setReload(r => r + 1); }}
+        />
       </div>
       {loading && <Spinner label={`${labels.many} werden geladen …`} />}
       {error && (
@@ -119,15 +132,15 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
       {!loading && !error && (
         <>
           <Text variant="small" className={styles.muted}>
-            {items.length === 0
+            {shown.length === 0
               ? `Keine ${labels.many} gefunden.`
-              : `${items.length}${more ? '+' : ''} ${labels.many}${more ? ' – bitte Suche verwenden, um weitere zu finden' : ''}`}
+              : `${shown.length}${more ? '+' : ''} ${labels.many}${more ? ' – bitte Suche verwenden, um weitere zu finden' : ''}`}
           </Text>
-          {items.length > 0 && (
+          {shown.length > 0 && (
             <div className={styles.solutionList} data-is-scrollable="true" aria-disabled={disabled}
               style={disabled ? { pointerEvents: 'none', opacity: 0.7 } : undefined}>
               <DetailsList
-                items={items}
+                items={shown}
                 columns={columns}
                 selection={selection}
                 selectionMode={SelectionMode.single}

@@ -81,6 +81,11 @@ export class LogService {
 
   constructor(private _spHttp: SPHttpClient, private _webUrl: string) {}
 
+  /** Zwischengespeicherten Verlauf verwerfen („Neu laden“). */
+  public clearHistoryCache(): void {
+    this._historyCache = undefined;
+  }
+
   public async getLists(): Promise<{ id: string; title: string }[]> {
     const url = `${this._webUrl}/_api/web/lists?$select=Id,Title&$filter=Hidden eq false and BaseTemplate eq 100&$orderby=Title`;
     const response = await this._spHttp.get(url, SPHttpClient.configurations.v1, { headers: { Accept: NOMETA } });

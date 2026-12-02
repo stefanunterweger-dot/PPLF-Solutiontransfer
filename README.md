@@ -63,7 +63,7 @@ Das Webpart greift **nicht** auf die CoE-Starter-Kit-Tabellen zu. Alle Daten kom
 | Schnittstelle | Berechtigung | Wofür |
 |---|---|---|
 | **Power Platform Admin API (BAP)** `api.bap.microsoft.com` | PowerApps Service / User | Umgebungsliste: Admin-Sicht und Benutzer-Sicht (je ein gepagter Aufruf) |
-| **Dataverse Global Discovery** `globaldisco.crm.dynamics.com` | Dynamics CRM / user_impersonation | ergänzt Umgebungen, in denen jemand Dataverse-Benutzer ist, aber nicht Environment Maker (z. B. reiner System Customizer). Best effort – schlägt der Aufruf fehl, bleibt die Liste aus BAP |
+| **Dataverse Global Discovery** `globaldisco.crm.dynamics.com` | Dynamics CRM / user_impersonation | ergänzt Umgebungen, in denen jemand Dataverse-Benutzer ist, aber nicht Environment Maker (z. B. reiner System Customizer). Best effort – schlägt der Aufruf fehl, bleibt die Liste aus BAP (dann nur 10 Minuten gemerkt). Ob der Aufruf aus SharePoint im Mandanten klappt, zeigt der Diagnose-Reiter |
 | **PowerApps API** `api.powerapps.com` | PowerApps Service / User | Verbindungen im Ziel (für Verbindungsreferenzen) |
 | **Dataverse Web API** von Quelle und Ziel | Dynamics CRM / user_impersonation | siehe unten |
 | **SharePoint REST** der aktuellen Website | (Webpart-Kontext) | Protokoll-Liste lesen/schreiben, Vorname für die Begrüßung, Bild-Upload in die Website-Ressourcen |
@@ -81,16 +81,16 @@ Es gibt keine Schleifen pro Benutzer, Gruppe oder Umgebung. Zusätzlich:
 
 | Was | Wie |
 |---|---|
-| **Umgebungsliste** | je Person bis 4 Stunden im Browser gemerkt (0 Aufrufe), bis 24 Stunden sofort angezeigt und still im Hintergrund erneuert |
+| **Umgebungsliste** | je Person bis 4 Stunden im Browser gemerkt (0 Aufrufe), bis 24 Stunden sofort angezeigt und still im Hintergrund erneuert; „Umgebungen neu laden“ holt sie sofort frisch |
 | **Rechte** | ein Aufruf-Paket je Umgebung für alle Rechte – dieselbe Umgebung als Quelle und Ziel wird nicht doppelt geprüft, nach einem Transfer nicht erneut |
-| **Quell-Analyse** | Inhalt, Variablen, Verbindungsreferenzen und Abhängigkeiten 5 Minuten zwischengespeichert. Zielwechsel und Nachlauf nach dem Transfer lesen nur das Ziel |
+| **Quell-Analyse** | Inhalt, Variablen, Verbindungsreferenzen und Abhängigkeiten 5 Minuten zwischengespeichert – ein Zielwechsel liest nur das Ziel. Nach einem Transfer und bei „Solutions neu laden“ wird frisch gelesen |
 | **Namen der Abhängigkeiten** | gebündelt: ein Aufruf je Komponententyp (Blöcke zu 40) statt einer je Komponente, für die Sitzung gemerkt |
 | **Benötigte Solutions im Ziel** | ein Aufruf für alle |
 | **Warten auf Export/Import** | gestaffelt: 5 s in der ersten Minute, dann 10 s, 20 s, 30 s; Fortschritt nur jede dritte Abfrage; im verborgenen Tab höchstens alle 30 s (10-Minuten-Import: ca. 70 statt 240 Abfragen) |
-| **Drosselung (429/503)** | zentrale Wiederholung mit `Retry-After` (sonst 1 s / 2 s / 4 s), höchstens drei Versuche; schreibende Aufrufe nach 504 nie wiederholt |
+| **Drosselung (429/503/504)** | zentrale Wiederholung mit `Retry-After` (sonst 1 s / 2 s / 4 s, höchstens 60 s), bis zu drei Wiederholungen; 429 immer, 503/504 nur bei lesenden Aufrufen – schreibende Aufrufe werden dann nie doppelt ausgeführt |
 | **Neue Verbindungen erkennen** | nur im sichtbaren Tab, alle 30 s, Ende nach 5 Minuten |
-| **Objektliste / Suche** | vollständige Listen werden im Browser gefiltert; Server-Suche erst ab 2 Zeichen und 600 ms Pause |
-| **Verlauf** | 50 Einträge je Seite, beim Reiterwechsel nicht neu geladen |
+| **Objektliste / Suche** | 5 Minuten zwischengespeichert (Knopf „Liste neu laden“); vollständige Listen werden im Browser gefiltert; Server-Suche erst ab 2 Zeichen und 600 ms Pause |
+| **Verlauf** | 50 Einträge je Seite; die erste Seite wird beim Reiterwechsel nicht neu geladen (erst nach einem Transfer oder „Neu laden“) |
 
 ## Was kann übertragen werden?
 
@@ -156,7 +156,7 @@ Nach Auswahl der Solution zeigt der Abschnitt „Prüfung“:
 1. **Inhalt der Solution:** Apps, Cloud-Flows, Tabellen, Rollen, Umgebungsvariablen usw. – Flows, Prozesse, Tabellen, Canvas- und Model-driven Apps sowie Rollen auch mit Namen („Namen anzeigen“).
 2. **Vollständigkeit:** Komponenten, die die Solution braucht, aber nicht enthält. Außerdem benötigte Solutions, die im Ziel fehlen.
 3. **Deine Rechte:** Ampel für Quelle und Ziel. Fehlt ein Pflichtrecht, ist „Transfer starten“ gesperrt. „Rechte erneut prüfen“ lädt die Rechte neu, z. B. nach einer Rollenvergabe.
-4. **Benötigte Verbindungen:** siehe oben. Nutzt ein Flow Verbindungen direkt (ohne Verbindungsreferenz), weist das Webpart darauf hin: Diese Verbindungen müssen nach dem Transfer im Ziel im Flow neu ausgewählt werden.
+4. **Benötigte Verbindungen:** siehe oben. Beim Übertragen eines einzelnen Cloud-Flows (Kachel „Cloud-Flow“) weist das Webpart darauf hin, wenn der Flow Verbindungen direkt nutzt (ohne Verbindungsreferenz): Diese müssen nach dem Transfer im Ziel im Flow neu ausgewählt werden. Bei Solutions wird das nicht geprüft (Flows in Solutions verwenden in der Regel Verbindungsreferenzen).
 
 Beim Transfer prüft das Ziel das Paket zusätzlich vorab (`StageSolution`). Fehlen dort Abhängigkeiten, startet der Import gar nicht erst, und das Protokoll listet auf, was fehlt.
 

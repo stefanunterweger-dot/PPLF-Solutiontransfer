@@ -186,7 +186,18 @@ export class DataverseService {
       this._analysis.clear();
       return;
     }
-    ['list|', 'vars|', 'refs|', 'content|', 'deps|', 'x|'].forEach(p => this._analysis.clear(p));
+    ['list|', 'vars|', 'refs|', 'content|', 'deps|', 'x|', 'flowconn|'].forEach(p => this._analysis.clear(p));
+  }
+
+  /** Flow-, App- und Agent-Listen sowie Flow-Verbindungen neu laden (Knopf „Liste neu laden“). */
+  public invalidateObjectLists(): void {
+    this._analysis.clear('obj|');
+    this._analysis.clear('flowconn|');
+  }
+
+  /** Rechte-Zwischenspeicher aller bekannten Umgebungen leeren (z. B. bei „Umgebungen neu laden“). */
+  public static clearAllAccessCaches(): void {
+    DataverseService._instances.forEach(s => s.clearAccessCache());
   }
 
   /** Nur die zwischengespeicherte Solution-Liste verwerfen (z. B. nach dem Erhöhen der Version). */
@@ -649,22 +660,20 @@ export class DataverseService {
     }
 
     // Prozesse nach Kategorie unterscheiden (Cloud-Flow, Geschäftsregel, …) inkl. Namen
+    // Fehler hier nicht abfangen: Ohne Prozess-Arten wäre der Rechte-Bedarf (Geschäftsregeln, Echtzeit-Prozesse)
+    // unvollständig – dann lieber „nicht lesbar“ anzeigen und nichts zwischenspeichern
     for (const part of chunk(workflowIds, 40)) {
-      try {
-        const filter = part.map(id => `workflowid eq ${id}`).join(' or ');
-        const wfs = await this._getAll<{ workflowid: string; name: string; category: number; mode?: number }>(
-          `workflows?$select=workflowid,name,category,mode&$filter=${encodeURIComponent(filter)}`);
-        wfs.forEach(w => {
-          const c = Number(w.category);
-          wfFlags.br = wfFlags.br || c === 2;
-          wfFlags.bpf = wfFlags.bpf || c === 4;
-          wfFlags.rt = wfFlags.rt || c === 3 || (c === 0 && Number(w.mode) === 1);
-          const cat = WORKFLOW_CATEGORIES[w.category] || { key: 'wf', label: 'Prozesse' };
-          add(cat.key, cat.label, w.name);
-        });
-      } catch {
-        part.forEach(() => add('wf', 'Prozesse'));
-      }
+      const filter = part.map(id => `workflowid eq ${id}`).join(' or ');
+      const wfs = await this._getAll<{ workflowid: string; name: string; category: number; mode?: number }>(
+        `workflows?$select=workflowid,name,category,mode&$filter=${encodeURIComponent(filter)}`);
+      wfs.forEach(w => {
+        const c = Number(w.category);
+        wfFlags.br = wfFlags.br || c === 2;
+        wfFlags.bpf = wfFlags.bpf || c === 4;
+        wfFlags.rt = wfFlags.rt || c === 3 || (c === 0 && Number(w.mode) === 1);
+        const cat = WORKFLOW_CATEGORIES[w.category] || { key: 'wf', label: 'Prozesse' };
+        add(cat.key, cat.label, w.name);
+      });
     }
 
     const list = Array.from(groups.values()).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'de'));
@@ -955,6 +964,10 @@ export class DataverseService {
 
   private async _loadObjects(kind: 'flow' | 'app' | 'agent', search: string, onlyMine: boolean): Promise<{ items: ITransferObject[]; more: boolean }> {
     const me = await this.getUserId().then(id => id, () => undefined);
+    if (onlyMine && !me) {
+      // Sonst käme still die ungefilterte Liste – und würde als „nur meine“ zwischengespeichert
+      throw new Error('Dein Benutzer konnte in dieser Umgebung nicht ermittelt werden. Bitte erneut versuchen oder „Nur von mir erstellte“ ausschalten.');
+    }
     const userId = onlyMine ? me : undefined;
     const term = (search || '').trim().replace(/'/g, "''");
     const filters: string[] = [];
@@ -1043,9 +1056,9 @@ export class DataverseService {
    * Der eindeutige Name ist je Objekt fest – so aktualisiert ein erneuter Transfer das Ziel statt zu duplizieren.
    */
   public async ensureTransferSolution(uniqueName: string, friendlyName: string, version: string): Promise<{ solution: ISolution; existed: boolean }> {
-    const found = await this._get<IODataList<IRawSolution & { _createdby_value?: string; createdby?: { fullname?: string } }>>(
-      `solutions?$select=solutionid,uniquename,friendlyname,version,ismanaged,modifiedon,_createdby_value` +
-      `&$expand=createdby($select=fullname)&$filter=${encodeURIComponent(`uniquename eq ${odataString(uniqueName)}`)}`);
+    const found = await this._get<IODataList<IRawSolution & { _modifiedby_value?: string; modifiedby?: { fullname?: string } }>>(
+      `solutions?$select=solutionid,uniquename,friendlyname,version,ismanaged,modifiedon,_modifiedby_value` +
+      `&$expand=modifiedby($select=fullname)&$filter=${encodeURIComponent(`uniquename eq ${odataString(uniqueName)}`)}`);
     const raw = found.value[0];
     if (raw) {
       const existing = DataverseService._mapSolution(raw);
@@ -1053,11 +1066,11 @@ export class DataverseService {
         throw new Error('In dieser Umgebung ist das Objekt eine fertige, schreibgeschützte Version (aus einem früheren Transfer). ' +
           'Bitte aus der ursprünglichen Umgebung übertragen.');
       }
-      // Gerade von jemand anderem in Arbeit? (gleiches Objekt, Paket in den letzten 30 Minuten geändert)
+      // Gerade von jemand anderem in Arbeit? (gleiches Objekt, Paket in den letzten 30 Minuten von einer anderen Person geändert)
       const me = await this.getUserId();
       const recent = !!raw.modifiedon && Date.now() - new Date(raw.modifiedon).getTime() < 30 * 60 * 1000;
-      if (recent && raw._createdby_value && raw._createdby_value.toLowerCase() !== me.toLowerCase()) {
-        const who = raw.createdby && raw.createdby.fullname ? raw.createdby.fullname : 'Eine andere Person';
+      if (recent && raw._modifiedby_value && raw._modifiedby_value.toLowerCase() !== me.toLowerCase()) {
+        const who = raw.modifiedby && raw.modifiedby.fullname ? raw.modifiedby.fullname : 'Eine andere Person';
         throw new Error(`${who} überträgt dieses Objekt gerade. Bitte in etwa einer halben Stunde erneut versuchen.`);
       }
       await this.setSolutionVersion(existing.solutionid, version);

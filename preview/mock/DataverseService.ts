@@ -107,6 +107,9 @@ export class DataverseService {
     return p;
   }
   public invalidateAnalysis(): void { this._cache.clear(); }
+  public invalidateObjectLists(): void { /* */ }
+  public invalidateSolutionList(): void { /* */ }
+  public static clearAllAccessCaches(): void { /* */ }
   public async resolveComponentNames(items: { type: number; id: string }[]): Promise<Map<string, string>> {
     await wait(200);
     const names: Record<string, string> = {

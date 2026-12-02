@@ -68,27 +68,41 @@ function noAccessKey(user: string): string {
   return `pplf-solutiontransfer-noaccess-v2|${(user || '').toLowerCase()}`;
 }
 
-function readNoAccess(user: string): Set<string> {
+/** Gespeicherte Merker lesen: je Umgebung mit eigenem Zeitpunkt; abgelaufene fallen weg. */
+function readNoAccessTimes(user: string): Record<string, number> {
+  const result: Record<string, number> = {};
   try {
     const raw = localStorage.getItem(noAccessKey(user));
-    const parsed = raw ? JSON.parse(raw) as { time?: number; ids?: string[] } : undefined;
-    if (!parsed || !Array.isArray(parsed.ids) || typeof parsed.time !== 'number' || Date.now() - parsed.time > NO_ACCESS_TTL_MS) {
-      return new Set<string>();
-    }
-    return new Set<string>(parsed.ids.filter(id => typeof id === 'string'));
+    const parsed = raw ? JSON.parse(raw) as { ids?: unknown } : undefined;
+    const ids = parsed && parsed.ids && typeof parsed.ids === 'object' && !Array.isArray(parsed.ids) ? parsed.ids as Record<string, unknown> : {};
+    const now = Date.now();
+    Object.keys(ids).forEach(id => {
+      const t = ids[id];
+      if (typeof t === 'number' && now - t >= 0 && now - t < NO_ACCESS_TTL_MS) {
+        result[id] = t;
+      }
+    });
   } catch {
-    return new Set<string>();
+    // Speicher nicht verfügbar
   }
+  return result;
 }
 
+function readNoAccess(user: string): Set<string> {
+  return new Set<string>(Object.keys(readNoAccessTimes(user)));
+}
+
+/** Merker schreiben: neue Umgebungen bekommen den aktuellen Zeitpunkt, bestehende behalten ihren (keine Verlängerung). */
 function writeNoAccess(user: string, ids: Set<string>): void {
   try {
-    const list: string[] = [];
-    ids.forEach(id => list.push(id));
-    if (list.length === 0) {
+    const known = readNoAccessTimes(user);
+    const next: Record<string, number> = {};
+    let count = 0;
+    ids.forEach(id => { next[id] = known[id] || Date.now(); count++; });
+    if (count === 0) {
       localStorage.removeItem(noAccessKey(user));
     } else {
-      localStorage.setItem(noAccessKey(user), JSON.stringify({ time: Date.now(), ids: list }));
+      localStorage.setItem(noAccessKey(user), JSON.stringify({ ids: next }));
     }
   } catch {
     // Speicher nicht verfügbar – nur für diese Ansicht merken
@@ -159,6 +173,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const [waitingForConnection, setWaitingForConnection] = React.useState(false);
   // Flow: Verbindungen, die direkt im Flow stecken (ohne Verbindungsreferenz) – werden im Ziel nicht automatisch gesetzt
   const [embeddedConnectors, setEmbeddedConnectors] = React.useState<string[]>([]);
+  const [flowConnError, setFlowConnError] = React.useState(false);
   const [connRefreshing, setConnRefreshing] = React.useState(false);
 
   // Optionen
@@ -251,9 +266,11 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     setEnvLoading(true);
     setEnvError(undefined);
     if (force) {
-      // Ausdrücklich neu laden: auch die Merker „kein Zugriff“ zurücksetzen (Rollen können sich geändert haben)
+      // Ausdrücklich neu laden: Merker „kein Zugriff“ zurücksetzen und Rechte neu prüfen (Rollen können sich geändert haben)
       writeNoAccess(props.userLogin, new Set<string>());
       setNoAccessIds(new Set<string>());
+      DataverseService.clearAllAccessCaches();
+      setAccessReload(x => x + 1);
     }
     powerPlatform.getEnvironments(force)
       .then(r => {
@@ -635,14 +652,15 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   // Flow: direkt eingebettete Verbindungen erkennen (ein Aufruf je Flow, zwischengespeichert)
   React.useEffect(() => {
     setEmbeddedConnectors([]);
+    setFlowConnError(false);
     if (!source || !isObjectMode || kind !== 'flow' || !selectedObject) {
       return;
     }
     let cancelled = false;
     DataverseService.get(aadHttpClientFactory, source.instanceUrl).getFlowConnectionInfo(selectedObject.id)
-      .then(r => { if (!cancelled) { setEmbeddedConnectors(r.embedded); } }, () => undefined);
+      .then(r => { if (!cancelled) { setEmbeddedConnectors(r.embedded); } }, () => { if (!cancelled) { setFlowConnError(true); } });
     return () => { cancelled = true; };
-  }, [source?.id, kind, selectedObject?.id]);
+  }, [source?.id, kind, selectedObject?.id, analysisReload]);
 
   // Inhalt der Solution
   React.useEffect(() => {
@@ -810,6 +828,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         targetId: `${idBase}-sec31`
       });
     }
+    if (flowConnError) {
+      list.push({ level: 'warning', text: 'Die Verbindungen im Flow konnten nicht geprüft werden. Nach dem Transfer im Ziel kontrollieren, ob der Flow eingeschaltet ist.', targetId: `${idBase}-sec34` });
+    }
     if (embeddedConnectors.length > 0) {
       list.push({
         level: 'warning',
@@ -838,7 +859,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     return list;
   }, [solution, target, targetSolution, options, bumpVersion, envVars, envVarValues, connRefs, connectionSelection, effectiveVersion,
-    sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content, analysisError, unboundJoined, embeddedConnectors]);
+    sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content, analysisError, unboundJoined, embeddedConnectors, flowConnError]);
 
   const hasErrors = issues.some(i => i.level === 'error');
   // Erst starten, wenn alle Prüfungen fertig sind (Rechte, Inhalt → Plug-ins/Rollen, Abhängigkeiten)
@@ -964,9 +985,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     },
     {
       key: 'verbindungen', icon: 'PlugConnected', label: 'Verbindungen', targetId: secId(34),
-      state: (analyzing ? 'pending' : analysisError ? 'warning' : embeddedConnectors.length > 0 ? 'warning'
+      state: (analyzing ? 'pending' : analysisError || flowConnError ? 'warning' : embeddedConnectors.length > 0 ? 'warning'
         : connRefs.length === 0 ? 'ok' : !target ? 'idle' : unboundRefs > 0 ? 'warning' : 'ok') as CheckState,
-      value: analyzing ? 'wird geprüft …' : analysisError ? 'nicht prüfbar'
+      value: analyzing ? 'wird geprüft …' : analysisError || flowConnError ? 'nicht prüfbar'
         : embeddedConnectors.length > 0 && (connRefs.length === 0 || unboundRefs === 0) ? 'im Ziel neu wählen'
         : connRefs.length === 0 ? 'keine nötig' : !target ? `${connRefs.length} benötigt`
         : unboundRefs > 0 ? `${unboundRefs} noch offen` : 'alle zugeordnet'
@@ -1126,8 +1147,12 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       setRunning(false);
       setHistoryToken(t => t + 1);
       if (!exportOnly) {
-        // Nur den Ziel-Zustand neu lesen (Version, Werte, Bindungen) – die Quell-Analyse ist zwischengespeichert,
-        // Rechte ändern sich durch einen Transfer nicht („Rechte erneut prüfen“ bleibt verfügbar)
+        // Nach dem Transfer frisch lesen: Das Ziel hat sich geändert, und die Quelle kann zwischendurch im Portal
+        // geändert worden sein. Rechte ändern sich durch einen Transfer nicht („Rechte erneut prüfen“ bleibt verfügbar).
+        DataverseService.get(aadHttpClientFactory, plan.source.instanceUrl).invalidateAnalysis(true);
+        if (plan.target) {
+          DataverseService.get(aadHttpClientFactory, plan.target.instanceUrl).invalidateAnalysis();
+        }
         setAnalysisReload(x => x + 1);
       }
     }
@@ -1285,7 +1310,13 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       onSelect={s => { if (!running) { setSolution(s); } }}
                       onRefresh={() => {
                         if (source) {
-                          DataverseService.get(aadHttpClientFactory, source.instanceUrl).invalidateAnalysis();
+                          const svc = DataverseService.get(aadHttpClientFactory, source.instanceUrl);
+                          svc.invalidateAnalysis();
+                          // Rechte nur neu prüfen, wenn sie nicht in Ordnung waren (z. B. Rolle inzwischen vergeben)
+                          if (sourceAccess && sourceAccess.status !== 'ok') {
+                            svc.clearAccessCache();
+                            setAccessReload(x => x + 1);
+                          }
                         }
                         setSolReload(x => x + 1);
                         setAnalysisReload(x => x + 1);
