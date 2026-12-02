@@ -326,6 +326,26 @@ describe('Dataverse-Dienst', () => {
     await expect(svc.listObjects('flow', '', true)).rejects.toThrow('nicht ermittelt');
   });
 
+  it('blendet Flows aus, die schon in einer Solution stecken (nicht: System-Solutions, Hilfs-Pakete, ausgeblendete Vorlagen)', async () => {
+    const { svc, calls } = fakeDataverse('https://inloesung.crm4.dynamics.com', [
+      [/WhoAmI/, () => response(200, { UserId: 'ich' })],
+      [/solutions\?\$select=solutionid,uniquename,friendlyname/, () => response(200, { value: [
+        { solutionid: 's1', uniquename: 'pplf_urlaub', friendlyname: 'Urlaub' },
+        { solutionid: 'fd140aad-4df4-11dd-bd17-0019b9312238', uniquename: 'Default', friendlyname: 'Default Solution' },
+        { solutionid: 's3', uniquename: 'pplf_xfer_flow_x', friendlyname: 'Hilfs-Paket' },
+        { solutionid: 's4', uniquename: 'Work_progress_tracker_ab', friendlyname: 'Vorlage' }] })],
+      [/solutioncomponents\?\$select=objectid,_solutionid_value/, u => response(200, { value: decodeURIComponent(u).indexOf('_solutionid_value eq s1') >= 0
+        ? [{ objectid: 'F1', _solutionid_value: 's1' }] : [] })],
+      [/workflows\?\$select=workflowid,name/, () => response(200, { value: [
+        { workflowid: 'f1', name: 'In Solution' }, { workflowid: 'f2', name: 'Ohne Solution' }, { workflowid: 'f3', name: 'Im Hilfs-Paket' }] })]
+    ]);
+    const r = await svc.listObjects('flow', '', false, ['Work_progress_tracker*']);
+    expect(r.items.map(i => i.name)).toEqual(['Im Hilfs-Paket', 'Ohne Solution']);
+    // Nur die echte Solution wird abgefragt; es wird eine Zeile mehr gelesen, damit nach dem Ausblenden bis zu 200 übrig bleiben
+    expect(calls.filter(c => c.indexOf('solutioncomponents') >= 0)[0]).toContain('_solutionid_value eq s1)');
+    expect(calls.filter(c => c.indexOf('workflows?') >= 0)[0]).toContain('$top=202');
+  });
+
   it('filtert eine vollständige Objektliste im Browser und lädt erst nach „neu laden“ erneut', async () => {
     const { svc, calls } = fakeDataverse('https://liste.crm4.dynamics.com', [
       [/WhoAmI/, () => response(200, { UserId: 'ich' })],

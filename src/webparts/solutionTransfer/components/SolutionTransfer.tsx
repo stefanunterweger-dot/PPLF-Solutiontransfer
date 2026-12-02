@@ -1397,6 +1397,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       disabled={running || preparing || !!addingMissing}
                       onSelect={selectObject}
                       forceOnlyMine={ownOnly}
+                      hiddenPatterns={props.hiddenSolutions || []}
                     />
                     {selectedObject && transferredObjectId === selectedObject.id && !preparedObjectId && (
                       <MessageBar messageBarType={MessageBarType.success} isMultiline>

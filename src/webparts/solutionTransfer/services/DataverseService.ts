@@ -5,6 +5,7 @@ import { pageHidden, pollDelayMs, PromiseCache } from './throttle';
 import { IFlowConnectionInfo, parseFlowConnections } from './flowConnections';
 import { isHiddenSolution, odataExclusion, serverPrefixes } from './solutionFilter';
 import { buildPublishXml, cleanPublishTargets, hasPublishTargets, IPublishTargets } from './publishXml';
+import { isIgnorableSolution } from './movePlan';
 
 interface IODataList<T> {
   value: T[];
@@ -1037,29 +1038,64 @@ export class DataverseService {
    * Flows, Canvas-Apps oder Agents in diesem Environment (nur was in Dataverse liegt).
    * Serverseitig gefiltert (Suche, "nur meine") und auf 200 Einträge begrenzt – bei großen Environments suchen.
    */
-  public listObjects(kind: 'flow' | 'app' | 'agent', search: string, onlyMine: boolean): Promise<{ items: ITransferObject[]; more: boolean }> {
+  /**
+   * Flows, Apps bzw. Agents der Quelle – ohne solche, die schon in einer Solution stecken (die werden über die Solution
+   * übertragen). Als Solution zählen nicht: Standard-/System-Solutions, die Hilfs-Pakete des Webparts und die
+   * ausgeblendeten Microsoft-Vorlagen (hiddenPatterns).
+   */
+  public listObjects(kind: 'flow' | 'app' | 'agent', search: string, onlyMine: boolean, hiddenPatterns: string[] = []): Promise<{ items: ITransferObject[]; more: boolean }> {
     const term = (search || '').trim();
-    const base = `obj|${kind}|${onlyMine}|`;
+    const base = `obj|${kind}|${onlyMine}|${hiddenPatterns.join(',').toLowerCase()}|`;
     if (term) {
       // Liegt die ungefilterte Liste schon vollständig vor, nur im Browser filtern (kein Aufruf)
-      return this._analysis.get(base, () => this._loadObjects(kind, '', onlyMine)).then(all => {
+      return this._analysis.get(base, () => this._loadObjects(kind, '', onlyMine, hiddenPatterns)).then(all => {
         if (!all.more) {
           const t = term.toLowerCase();
           return { items: all.items.filter(i => i.name.toLowerCase().indexOf(t) >= 0), more: false };
         }
-        return this._analysis.get(base + term.toLowerCase(), () => this._loadObjects(kind, term, onlyMine));
+        return this._analysis.get(base + term.toLowerCase(), () => this._loadObjects(kind, term, onlyMine, hiddenPatterns));
       });
     }
-    return this._analysis.get(base, () => this._loadObjects(kind, '', onlyMine));
+    return this._analysis.get(base, () => this._loadObjects(kind, '', onlyMine, hiddenPatterns));
   }
 
-  private async _loadObjects(kind: 'flow' | 'app' | 'agent', search: string, onlyMine: boolean): Promise<{ items: ITransferObject[]; more: boolean }> {
+  /**
+   * IDs der Flows/Apps/Agents, die in einer „echten“ nicht verwalteten Solution stecken (ID → Name der Solution).
+   * 1 Aufruf für die Solutions + 1 je 40 Solutions; je Umgebung und Art 5 Minuten gemerkt (mit „Liste neu laden“ geleert).
+   */
+  private _solutionBoundIds(kind: 'flow' | 'app' | 'agent', hiddenPatterns: string[]): Promise<Record<string, string>> {
+    return this._analysis.get(`obj|bound|${kind}|${hiddenPatterns.join(',').toLowerCase()}`, async () => {
+      const type = kind === 'flow' ? 29 : kind === 'app' ? 300 : await this.getEntityTypeCode('bot');
+      if (type === undefined) {
+        throw new Error('Typ der Agents nicht ermittelbar');
+      }
+      const sols = (await this._getAll<{ solutionid: string; uniquename: string; friendlyname: string }>(
+        `solutions?$select=solutionid,uniquename,friendlyname&$filter=${encodeURIComponent('ismanaged eq false and isvisible eq true')}`))
+        .filter(s => !isIgnorableSolution(s) && SYSTEM_SOLUTIONS.indexOf(s.uniquename) < 0 && !isHiddenSolution(s.uniquename, hiddenPatterns));
+      const result: Record<string, string> = {};
+      for (const part of chunk(sols, 40)) {
+        const rows = await this._getAll<{ objectid: string; _solutionid_value: string }>(`solutioncomponents?$select=objectid,_solutionid_value&$filter=${
+          encodeURIComponent(`componenttype eq ${type} and (${part.map(s => `_solutionid_value eq ${s.solutionid}`).join(' or ')})`)}`);
+        rows.forEach(r => {
+          const s = part.filter(x => x.solutionid.toLowerCase() === (r._solutionid_value || '').toLowerCase())[0];
+          result[(r.objectid || '').toLowerCase()] = s ? s.friendlyname : '';
+        });
+      }
+      return result;
+    });
+  }
+
+  private async _loadObjects(kind: 'flow' | 'app' | 'agent', search: string, onlyMine: boolean, hiddenPatterns: string[] = []): Promise<{ items: ITransferObject[]; more: boolean }> {
     const me = await this.getUserId().then(id => id, () => undefined);
     if (onlyMine && !me) {
       // Sonst käme still die ungefilterte Liste – und würde als „nur meine“ zwischengespeichert
       throw new Error('Dein Benutzer konnte in dieser Umgebung nicht ermittelt werden. Bitte erneut versuchen oder „Nur von mir erstellte“ ausschalten.');
     }
     const userId = onlyMine ? me : undefined;
+    // Teile einer Solution ausblenden; ist das nicht prüfbar, wie bisher alle zeigen (Auswahl ist nicht zerstörend)
+    const bound = await this._solutionBoundIds(kind, hiddenPatterns).catch(() => ({} as Record<string, string>));
+    // So viele mehr lesen, wie ausgeblendet werden könnten – damit nach dem Ausblenden noch bis zu 200 übrig bleiben
+    const top = 201 + Math.min(Object.keys(bound).length, 1800);
     const term = (search || '').trim().replace(/'/g, "''");
     const filters: string[] = [];
     let path: string;
@@ -1067,7 +1103,7 @@ export class DataverseService {
       filters.push('category eq 5', 'type eq 1', 'ismanaged eq false');
       if (term) { filters.push(`contains(name,'${term}')`); }
       if (userId) { filters.push(`_ownerid_value eq ${userId}`); }
-      path = `workflows?$select=workflowid,name,statecode,modifiedon,_ownerid_value&$orderby=name&$top=201&$filter=${encodeURIComponent(filters.join(' and '))}`;
+      path = `workflows?$select=workflowid,name,statecode,modifiedon,_ownerid_value&$orderby=name&$top=${top}&$filter=${encodeURIComponent(filters.join(' and '))}`;
     } else if (kind === 'app') {
       // Nur klassische Canvas-Apps (keine Komponentenbibliotheken/benutzerdefinierten Seiten), nur bearbeitbare
       filters.push('canvasapptype eq 0', 'ismanaged eq false');
@@ -1079,12 +1115,13 @@ export class DataverseService {
       filters.push('statecode eq 0', 'ismanaged eq false');
       if (term) { filters.push(`contains(name,'${term}')`); }
       if (userId) { filters.push(`_ownerid_value eq ${userId}`); }
-      path = `bots?$select=botid,name,schemaname,statuscode,publishedon,modifiedon,_ownerid_value&$orderby=name&$top=201&$filter=${encodeURIComponent(filters.join(' and '))}`;
+      path = `bots?$select=botid,name,schemaname,statuscode,publishedon,modifiedon,_ownerid_value&$orderby=name&$top=${top}&$filter=${encodeURIComponent(filters.join(' and '))}`;
     }
     // canvasapps kennt $top/$orderby nicht überall – Seitengröße per Prefer-Header begrenzen (nur erste Seite lesen)
     const res = await requestJson<IODataList<Record<string, unknown>>>(await this._clientPromise, 'GET', this._api + path, undefined,
-      kind === 'app' ? { 'Prefer': 'odata.maxpagesize=201' } : undefined);
-    const rows = res.value || [];
+      kind === 'app' ? { 'Prefer': `odata.maxpagesize=${top}` } : undefined);
+    const idField = kind === 'flow' ? 'workflowid' : kind === 'app' ? 'canvasappid' : 'botid';
+    const rows = (res.value || []).slice(0, top).filter(r => bound[String(r[idField] || '').toLowerCase()] === undefined);
     const items: ITransferObject[] = rows.slice(0, 201).map(r => {
       const owner = (r._ownerid_value as string || '').toLowerCase();
       const isMine = !!me && owner === me.toLowerCase();
@@ -1108,7 +1145,8 @@ export class DataverseService {
     });
     // canvasapps unterstützt $orderby/$top nicht überall – clientseitig sortieren/begrenzen
     items.sort((a, b) => a.name.localeCompare(b.name, 'de'));
-    return { items: items.slice(0, 200), more: items.length > 200 || (kind === 'app' && !!res['@odata.nextLink']) };
+    // Volle Seite gelesen → es gibt vermutlich weitere (auch wenn nach dem Ausblenden weniger als 200 übrig sind)
+    return { items: items.slice(0, 200), more: items.length > 200 || (res.value || []).length >= top || (kind === 'app' && !!res['@odata.nextLink']) };
   }
 
   /** Verbindungen eines Cloud-Flows: über Verbindungsreferenz oder direkt eingebettet (ein Aufruf, zwischengespeichert). */

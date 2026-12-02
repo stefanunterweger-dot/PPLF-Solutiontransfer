@@ -104,6 +104,7 @@ Die Startseite fragt **„Was möchtest du übertragen?“**:
 | **Agent** | ✔ Copilot-Studio-Agents, werden im Ziel automatisch bereitgestellt und veröffentlicht |
 
 So funktioniert es bei Flow, App und Agent:
+- **Nur, was noch in keiner Solution steckt:** Flows, Apps und Agents, die schon in einer (nicht verwalteten) Solution enthalten sind, erscheinen in der Auswahl nicht – sie werden über die Kachel „Solution“ mit der ganzen Solution übertragen. Nicht als Solution zählen die Standard- und System-Solutions, die Hilfs-Pakete des Webparts und die ausgeblendeten Microsoft-Vorlagen. Dafür liest das Webpart einmal die Solutions der Umgebung und deren Flows/Apps/Agents (1 Aufruf + 1 je 40 Solutions, 5 Minuten gemerkt).
 - Das Webpart packt das Objekt in ein **vorübergehendes Transfer-Paket** in der Quelle (`pplf_xfer_<typ>_<id>`). Benötigte Teile wie Verbindungsreferenzen und Umgebungsvariablen nimmt es mit (`AddSolutionComponent` mit `AddRequiredComponents`).
 - Danach laufen alle bekannten Prüfungen und der Solution-Transfer.
 - Am Ende wird das Paket in der Quelle wieder entfernt. Die Komponenten selbst bleiben unverändert.

@@ -18,6 +18,8 @@ export interface IObjectPickerProps {
   onSelect: (obj: ITransferObject | undefined) => void;
   /** Standardumgebung: nur eigene Objekte, ohne Umschalter */
   forceOnlyMine?: boolean;
+  /** Ausgeblendete Solutions (Microsoft-Vorlagen) – zählen nicht als „steckt in einer Solution“ */
+  hiddenPatterns?: string[];
 }
 
 /**
@@ -51,12 +53,12 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
     let cancelled = false;
     setLoading(true);
     setError(undefined);
-    service.listObjects(kind, query, onlyMine)
+    service.listObjects(kind, query, onlyMine, props.hiddenPatterns || [])
       .then(r => { if (!cancelled) { setItems(r.items); setMore(r.more); } })
       .catch(e => { if (!cancelled) { setItems([]); setError(errorMessage(e)); } })
       .then(() => { if (!cancelled) { setLoading(false); } }, () => undefined);
     return () => { cancelled = true; };
-  }, [service, kind, query, onlyMine, reload]);
+  }, [service, kind, query, onlyMine, reload, (props.hiddenPatterns || []).join('|')]);
 
   // Ein einzelnes Zeichen nur im Browser filtern (passt so immer zum Suchfeld)
   const one = search.trim().length === 1 ? search.trim().toLowerCase() : '';
@@ -162,19 +164,19 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
               In der Standardumgebung siehst du nur {labels.many}, die dir gehören.
             </Text>
           )}
-          {kind !== 'agent' && (
-            <MessageBar messageBarType={MessageBarType.info} isMultiline>
-              {kind === 'flow'
-                ? <><strong>Dein Flow fehlt?</strong> {forceOnlyMine ? '1. In der Standardumgebung erscheinen nur Flows, die dir gehören. ' : '1. Schalte „Nur von mir erstellte“ aus – dann siehst du auch Flows, die andere mit dir geteilt haben. '}2. Fehlt er immer noch, wurde er außerhalb einer Lösung erstellt (in Power
-                  Automate unter „Meine Flows“). Solche Flows kann das Webpart bald übertragen. Bis dahin kannst du ihn selbst
-                  in eine Lösung holen: in Power Automate links „Lösungen“ → Lösung öffnen → „Vorhandene hinzufügen“ →
-                  „Automatisierung“ → „Cloud-Flow“ → „Außerhalb von Dataverse“.</>
-                : <><strong>Deine App fehlt?</strong> {forceOnlyMine ? '1. In der Standardumgebung erscheinen nur Apps, die dir gehören. ' : '1. Schalte „Nur von mir erstellte“ aus – dann siehst du auch Apps, die andere mit dir geteilt haben. '}2. Fehlt sie immer noch, wurde sie außerhalb einer Lösung erstellt. Solche Apps
-                  kann das Webpart bald übertragen. Bis dahin kannst du sie selbst in eine Lösung holen: in Power Apps links
-                  „Lösungen“ → Lösung öffnen → „Vorhandene hinzufügen“ → „App“ → „Canvas-App“ → „Außerhalb von Dataverse“.</>}
-              {' '}<Link href={portalLink} target="_blank" rel="noreferrer" underline>Im Portal öffnen</Link>
-            </MessageBar>
-          )}
+          <MessageBar messageBarType={MessageBarType.info} isMultiline>
+            <strong>{kind === 'flow' ? 'Dein Flow fehlt?' : kind === 'app' ? 'Deine App fehlt?' : 'Dein Agent fehlt?'}</strong>{' '}
+            {labels.many}, die schon in einer Solution stecken, erscheinen hier nicht – übertrage dann
+            die ganze Solution (Kachel „Solution“).{' '}
+            {forceOnlyMine
+              ? `In der Standardumgebung erscheinen außerdem nur ${labels.many}, die dir gehören.`
+              : `Schalte „Nur von mir erstellte“ aus, dann siehst du auch ${labels.many}, die andere mit dir geteilt haben.`}
+            {kind === 'flow' && ' Flows, die außerhalb von Dataverse gespeichert sind (ältere „Meine Flows“), kann das Webpart nicht übertragen – ' +
+              'hole sie in Power Automate in eine Lösung („Vorhandene hinzufügen“ → „Automatisierung“ → „Cloud-Flow“ → „Außerhalb von Dataverse“) und übertrage die Lösung.'}
+            {kind === 'app' && ' Apps, die außerhalb von Dataverse gespeichert sind, kann das Webpart nicht übertragen – hole sie in Power Apps in eine Lösung ' +
+              '(„Vorhandene hinzufügen“ → „App“ → „Canvas-App“ → „Außerhalb von Dataverse“) und übertrage die Lösung.'}
+            {' '}<Link href={portalLink} target="_blank" rel="noreferrer" underline>Im Portal öffnen</Link>
+          </MessageBar>
         </>
       )}
     </Stack>
