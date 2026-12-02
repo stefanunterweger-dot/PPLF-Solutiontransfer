@@ -1,8 +1,9 @@
 /**
  * Mit welchem Konto läuft eine Verbindung? (Anzeige „läuft als …“, Vergleich Quelle ↔ Ziel, Hinweis bei persönlichen
- * Verbindungen in Produktion). Maßgeblich ist das Konto, mit dem in der Verbindung angemeldet wurde – nicht, wer sie
- * angelegt hat: Wer eine Verbindung anlegt, kann sich dabei mit einem anderen Konto (z. B. Service-Konto) anmelden.
- * Liefert die API das angemeldete Konto nicht, gilt ersatzweise der Ersteller.
+ * Verbindungen in Produktion). Maßgeblich ist das Konto, mit dem in der Verbindung angemeldet wurde (API-Feld
+ * properties.accountName) – nicht, wer sie angelegt hat: Wer eine Verbindung anlegt, kann sich dabei mit einem anderen
+ * Konto (z. B. Service-Konto) anmelden. Meldet die API kein Konto, gilt es als unbekannt – der Ersteller wird dann nur
+ * als Ersteller genannt, nie stillschweigend als ausführendes Konto verwendet.
  * Reine Funktionen ohne SPFx-Abhängigkeit (mit Jest testbar).
  */
 import { IConnection, IConnectionOwner, IConnectionReference } from '../models/types';
@@ -15,37 +16,52 @@ export interface ICurrentUser {
 
 const same = (a: string | undefined, b: string | undefined): boolean => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
-/** Anmeldename des Kontos, mit dem die Verbindung läuft: angemeldetes Konto, sonst Ersteller. Leer = unbekannt */
-export function runAccount(c: IConnection): string {
-  return (c.accountName || c.createdByUpn || '').trim();
+/** Sieht wie ein Anmeldename / eine Mail-Adresse aus (ohne Leerzeichen, genau ein @, Domain mit Punkt) */
+const LOGIN_LIKE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Angemeldetes Konto aus den Rohdaten einer Verbindung (api.powerapps.com): properties.accountName, ersatzweise
+ * authenticatedUser.name; fehlen beide, der Name der Verbindung, wenn er wie eine Mail-Adresse aussieht (beim Anlegen
+ * wird er standardmäßig so gesetzt, kann aber umbenannt sein) – dann nur „vermutlich“.
+ */
+export function accountFromConnection(props: { accountName?: string; authenticatedUser?: { name?: string }; displayName?: string }):
+  { name: string; guessed: boolean } {
+  const direct = ((props && (props.accountName || (props.authenticatedUser && props.authenticatedUser.name))) || '').trim();
+  if (direct) {
+    return { name: direct, guessed: false };
+  }
+  const display = ((props && props.displayName) || '').trim();
+  return LOGIN_LIKE.test(display) ? { name: display, guessed: true } : { name: '', guessed: false };
 }
 
-/** Läuft die Verbindung mit dem Konto der angemeldeten Person? (Anmeldename, sonst Anzeigename des Erstellers) */
+/** Anmeldename des Kontos, mit dem die Verbindung läuft. Leer = unbekannt */
+export function runAccount(c: IConnection): string {
+  return (c.accountName || '').trim();
+}
+
+/** Läuft die Verbindung mit dem Konto der angemeldeten Person? (nur, wenn das angemeldete Konto bekannt ist) */
 export function isOwnConnection(c: IConnection | undefined, user: ICurrentUser | undefined): boolean {
-  if (!c || !user) {
-    return false;
-  }
-  const account = runAccount(c);
-  if (account && user.login) {
-    return same(account, user.login);
-  }
-  return !c.accountName && same(c.createdBy, user.displayName);
+  return !!c && !!user && same(runAccount(c), user.login);
 }
 
 /** Kurze Beschreibung des Kontos, mit dem die Verbindung läuft („dein Konto“, „svc@contoso.com (von dir angelegt)“ …). */
 export function ownerLabel(c: IConnection, user: ICurrentUser | undefined): string {
+  const byYou = !!user && same(c.createdByUpn, user.login);
+  const account = runAccount(c);
+  if (!account) {
+    return byYou ? 'Konto unbekannt (von dir angelegt)' : `Konto unbekannt (angelegt von ${c.createdBy || c.createdByUpn || 'unbekannt'})`;
+  }
+  const guess = c.accountGuessed ? ' (vermutlich)' : '';
   if (isOwnConnection(c, user)) {
-    return 'dein Konto';
+    return `dein Konto${guess}`;
   }
-  if (c.accountName) {
-    return user && same(c.createdByUpn, user.login) ? `${c.accountName} (von dir angelegt)` : c.accountName;
-  }
-  return c.createdBy || c.createdByUpn || 'unbekanntes Konto';
+  return `${account}${guess}${byYou ? ' (von dir angelegt)' : ''}`;
 }
 
 /** Konto hinter einer Verbindung (für den Vergleich Quelle ↔ Ziel). */
 export function ownerOf(c: IConnection): IConnectionOwner {
-  return { name: c.accountName || c.createdBy || c.createdByUpn || '', upn: runAccount(c) };
+  const account = runAccount(c);
+  return account ? { name: account, upn: account, guessed: c.accountGuessed || undefined } : { name: '', upn: '', unknown: true };
 }
 
 /**
@@ -66,17 +82,11 @@ export function attachSourceOwners(refs: IConnectionReference[], sourceConnectio
 
 /** Gleiches Konto? undefined = nicht feststellbar */
 export function sameAccount(owner: IConnectionOwner, c: IConnection): boolean | undefined {
-  if (owner.hidden) {
+  const upn = runAccount(c);
+  if (owner.hidden || owner.unknown || !owner.upn || !upn) {
     return undefined;
   }
-  const upn = runAccount(c);
-  if (owner.upn && upn) {
-    return same(owner.upn, upn);
-  }
-  if (owner.name && c.createdBy && !c.accountName) {
-    return same(owner.name, c.createdBy);
-  }
-  return undefined;
+  return same(owner.upn, upn);
 }
 
 /** Konto der Quell-Verbindung in Worten („dein Konto“, „max@contoso.com“, „ein anderes Konto …“). */
@@ -84,10 +94,14 @@ export function sourceOwnerLabel(owner: IConnectionOwner, user: ICurrentUser | u
   if (owner.hidden) {
     return 'ein anderes Konto (Verbindung nicht mit dir geteilt)';
   }
-  if (user && same(owner.upn, user.login)) {
-    return 'dein Konto';
+  if (owner.unknown) {
+    return 'Konto unbekannt (wird nicht gemeldet)';
   }
-  return owner.upn || owner.name || 'unbekanntes Konto';
+  const guess = owner.guessed ? ' (vermutlich)' : '';
+  if (user && same(owner.upn, user.login)) {
+    return `dein Konto${guess}`;
+  }
+  return `${owner.upn || owner.name || 'unbekanntes Konto'}${guess}`;
 }
 
 /**

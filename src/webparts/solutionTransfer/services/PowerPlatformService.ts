@@ -1,6 +1,7 @@
 import { AadHttpClient, AadHttpClientFactory } from '@microsoft/sp-http';
 import { IConnection, IEnvironment } from '../models/types';
 import { requestJson } from './http';
+import { accountFromConnection } from './connectionOwner';
 import {
   checkViews, countAdminOnly, ENV_CACHE_FRESH_MS, envCacheKey, IBapEnvironment, IDiscoveryInstance, IEnvironmentList, mergeEnvironments,
   readEnvCache, ViewResult
@@ -54,6 +55,10 @@ interface IPowerAppsConnection {
     apiId?: string;
     statuses?: { status?: string }[];
     createdBy?: { displayName?: string; userPrincipalName?: string };
+    /** Konto, mit dem in der Verbindung angemeldet wurde (kann vom Ersteller abweichen; nicht bei jedem Connector vorhanden) */
+    accountName?: string;
+    /** Ersatzfeld (bei anderen Verbindungs-Endpunkten belegt) – nur, wenn accountName fehlt */
+    authenticatedUser?: { name?: string };
     connectionParametersSet?: unknown;
   };
 }
@@ -346,6 +351,7 @@ export class PowerPlatformService {
     const props = c.properties || {};
     const apiName = PowerPlatformService.apiNameFromConnectorId(props.apiId || '');
     const status = props.statuses && props.statuses.length > 0 ? props.statuses[0].status || '' : '';
+    const account = accountFromConnection(props);
     return {
       id: c.name,
       displayName: props.displayName || c.name,
@@ -353,7 +359,9 @@ export class PowerPlatformService {
       connectorDisplayName: this._connectorNames.get(apiName) || apiName.replace(/^shared_/, ''),
       status,
       createdBy: props.createdBy?.displayName || props.createdBy?.userPrincipalName || '',
-      createdByUpn: props.createdBy?.userPrincipalName || ''
+      createdByUpn: props.createdBy?.userPrincipalName || '',
+      accountName: account.name || undefined,
+      accountGuessed: account.guessed || undefined
     };
   }
 

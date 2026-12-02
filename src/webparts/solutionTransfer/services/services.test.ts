@@ -677,32 +677,46 @@ describe('Vollständigkeit: fehlende Teile hinzufügen und gezielt veröffentlic
 
 describe('Besitzer einer Verbindung', () => {
   const co = require('./connectionOwner') as typeof import('./connectionOwner');
-  const conn = (createdBy: string, createdByUpn?: string): import('../models/types').IConnection =>
-    ({ id: 'c', displayName: 'x', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy, createdByUpn });
+  // Verbindung: Ersteller (Anzeigename, Anmeldename) und angemeldetes Konto (accountName)
+  const conn = (createdBy: string, createdByUpn?: string, accountName?: string): import('../models/types').IConnection =>
+    ({ id: 'c', displayName: 'x', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy, createdByUpn, accountName });
   const me = { displayName: 'Stefan Unterweger', login: 'Stefan.Unterweger@contoso.com' };
 
-  it('erkennt die eigene Verbindung am Anmeldenamen, sonst am Anzeigenamen', () => {
-    expect(co.isOwnConnection(conn('Stefan Unterweger', 'stefan.unterweger@contoso.com'), me)).toBe(true);
-    expect(co.isOwnConnection(conn('Stefan Unterweger', 'svc@contoso.com'), me)).toBe(false);
-    expect(co.isOwnConnection(conn('Stefan Unterweger'), me)).toBe(true);
-    expect(co.isOwnConnection(conn('Service Account', 'svc-powerplatform@contoso.com'), me)).toBe(false);
+  it('erkennt die eigene Verbindung am angemeldeten Konto – ohne gemeldetes Konto ist es unbekannt', () => {
+    expect(co.isOwnConnection(conn('Stefan Unterweger', 'stefan.unterweger@contoso.com', 'stefan.unterweger@contoso.com'), me)).toBe(true);
+    expect(co.isOwnConnection(conn('Stefan Unterweger', 'stefan.unterweger@contoso.com', 'svc@contoso.com'), me)).toBe(false);
+    expect(co.isOwnConnection(conn('Stefan Unterweger', 'stefan.unterweger@contoso.com'), me)).toBe(false);
+    expect(co.isOwnConnection(conn('Service Account', 'svc-powerplatform@contoso.com', 'svc-powerplatform@contoso.com'), me)).toBe(false);
   });
 
   it('beschreibt das Konto, mit dem die Aktionen laufen', () => {
-    expect(co.ownerLabel(conn('Stefan Unterweger', 'stefan.unterweger@contoso.com'), me)).toBe('dein Konto');
-    expect(co.ownerLabel(conn('Service Account', 'svc-powerplatform@contoso.com'), me)).toBe('Service Account');
-    expect(co.ownerLabel(conn('', 'svc@contoso.com'), me)).toBe('svc@contoso.com');
+    expect(co.ownerLabel(conn('Stefan Unterweger', 'stefan.unterweger@contoso.com', 'stefan.unterweger@contoso.com'), me)).toBe('dein Konto');
+    expect(co.ownerLabel(conn('Service Account', 'svc-powerplatform@contoso.com', 'svc-powerplatform@contoso.com'), me)).toBe('svc-powerplatform@contoso.com');
+    expect(co.ownerLabel(conn('Stefan Unterweger', 'stefan.unterweger@contoso.com'), me)).toBe('Konto unbekannt (von dir angelegt)');
+    expect(co.ownerLabel(conn('Max Muster', 'max@contoso.com'), me)).toBe('Konto unbekannt (angelegt von Max Muster)');
   });
-  // Fall aus dem Mandanten: SPService läuft in der Quelle über ein Service-Konto, SPUS über die eigene Verbindung
+
+  it('liest das angemeldete Konto aus der API-Antwort (accountName, Ersatz, Name der Verbindung nur „vermutlich“)', () => {
+    expect(co.accountFromConnection({ accountName: ' dwds_s@contoso.com ', displayName: 'SPTESTService' })).toEqual({ name: 'dwds_s@contoso.com', guessed: false });
+    expect(co.accountFromConnection({ authenticatedUser: { name: 'svc@contoso.com' } })).toEqual({ name: 'svc@contoso.com', guessed: false });
+    expect(co.accountFromConnection({ accountName: 'a@contoso.com', authenticatedUser: { name: 'b@contoso.com' } }).name).toBe('a@contoso.com');
+    expect(co.accountFromConnection({ displayName: 'stefan.unterweger@contoso.com' })).toEqual({ name: 'stefan.unterweger@contoso.com', guessed: true });
+    expect(co.accountFromConnection({ displayName: 'SPTESTService' })).toEqual({ name: '', guessed: false });
+    expect(co.accountFromConnection({ displayName: 'Meine Verbindung @ Team' })).toEqual({ name: '', guessed: false });
+    const guessed = { ...conn('Stefan Unterweger', 'stefan.unterweger@contoso.com', 'svc@contoso.com'), accountGuessed: true };
+    expect(co.ownerLabel(guessed, me)).toBe('svc@contoso.com (vermutlich) (von dir angelegt)');
+  });
+  // Fall aus dem Mandanten: SPService läuft in der Quelle über ein Service-Konto, SPUS über das eigene Konto
   const c2 = (id: string, createdBy: string, createdByUpn: string): import('../models/types').IConnection =>
-    ({ id, displayName: createdByUpn, apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy, createdByUpn });
+    ({ id, displayName: createdByUpn, apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy, createdByUpn, accountName: createdByUpn });
   const ref = (logicalName: string, sourceConnectionId?: string): import('../models/types').IConnectionReference =>
     ({ logicalName, displayName: logicalName, connectorId: '/providers/Microsoft.PowerApps/apis/shared_sharepointonline', sourceConnectionId });
   const sourceConns = [c2('src-svc', 'DWDS Service', 'dwds_s@contoso.com'), c2('src-own', 'Stefan Unterweger', 'stefan.unterweger@contoso.com')];
 
   it('ermittelt das Konto der Verbindung in der Quelle (nicht sichtbar = gehört jemand anderem)', () => {
     const refs = co.attachSourceOwners([ref('SPService', 'SRC-SVC'), ref('SPUS', 'src-own'), ref('Fremd', 'src-unbekannt'), ref('Offen')], sourceConns);
-    expect(refs[0].sourceOwner).toEqual({ name: 'DWDS Service', upn: 'dwds_s@contoso.com' });
+    expect(refs[0].sourceOwner?.upn).toBe('dwds_s@contoso.com');
+    expect(refs[0].sourceOwner?.unknown).toBeUndefined();
     expect(refs[1].sourceOwner?.upn).toBe('stefan.unterweger@contoso.com');
     expect(refs[2].sourceOwner?.hidden).toBe(true);
     expect(refs[3].sourceOwner).toBeUndefined();
@@ -761,8 +775,10 @@ describe('Angemeldetes Konto einer Verbindung', () => {
     expect(co.runAccount(selbstAngelegtService)).toBe('dwds_s@contoso.com');
     // Von jemand anderem angelegt, aber mit dem eigenen Konto angemeldet → eigenes Konto
     expect(co.isOwnConnection(c('x', 'kollege@contoso.com', 'Stefan.Unterweger@contoso.com'), me)).toBe(true);
-    // Ohne angemeldetes Konto: Rückfall auf den Ersteller
-    expect(co.isOwnConnection(c('y', 'stefan.unterweger@contoso.com'), me)).toBe(true);
+    // Ohne angemeldetes Konto: unbekannt – der Ersteller zählt nicht als ausführendes Konto, und es gibt keine Warnung
+    expect(co.isOwnConnection(c('y', 'stefan.unterweger@contoso.com'), me)).toBe(false);
+    expect(co.sameAccount({ name: 'svc@contoso.com', upn: 'svc@contoso.com' }, c('y', 'stefan.unterweger@contoso.com'))).toBeUndefined();
+    expect(co.sameAccount(co.ownerOf(c('y', 'stefan.unterweger@contoso.com')), c('t', 'x@contoso.com', 'x@contoso.com'))).toBeUndefined();
     expect(co.ownerLabel(c('z', 'svc@contoso.com', 'svc@contoso.com'), me)).toBe('svc@contoso.com');
   });
 

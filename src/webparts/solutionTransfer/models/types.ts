@@ -69,6 +69,10 @@ export interface IConnectionOwner {
   upn: string;
   /** Verbindung ist für die angemeldete Person nicht sichtbar (gehört jemand anderem und ist nicht mit ihr geteilt) */
   hidden?: boolean;
+  /** Verbindung sichtbar, aber das angemeldete Konto meldet die API nicht (z. B. Connector ohne Benutzerkonto) */
+  unknown?: boolean;
+  /** Konto nur aus dem Namen der Verbindung geschlossen – „vermutlich“ */
+  guessed?: boolean;
 }
 
 export interface IConnection {
@@ -88,6 +92,8 @@ export interface IConnection {
    * abweichen (z. B. selbst angelegt, aber mit einem Service-Konto angemeldet). Leer = von der API nicht geliefert.
    */
   accountName?: string;
+  /** accountName nur aus dem Namen der Verbindung geschlossen (sieht wie eine Mail-Adresse aus) – „vermutlich“ */
+  accountGuessed?: boolean;
 }
 
 export interface ITransferOptions {

@@ -39,7 +39,7 @@ export class PowerPlatformService {
     // dabei mit dem Service-Konto der Quelle angemeldet → wird automatisch zugeordnet)
     const created: IConnection[] = this._calls > 1
       ? [
-        { id: 'conn-teams-new', displayName: 'max.muster@contoso.com', apiName: 'shared_teams', connectorDisplayName: 'Teams', status: 'Connected', createdBy: 'Max Muster' },
+        { id: 'conn-teams-new', displayName: 'max.muster@contoso.com', apiName: 'shared_teams', connectorDisplayName: 'Teams', status: 'Connected', createdBy: 'Max Muster', accountName: 'max.muster@contoso.com', accountGuessed: true },
         { id: 'conn-sp-new', displayName: 'svc-sharepoint@contoso.com', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy: 'Vorschau', createdByUpn: 'vorschau@contoso.com', accountName: 'svc-sharepoint@contoso.com' }
       ]
       : [];
@@ -56,8 +56,8 @@ export class PowerPlatformService {
     await wait(300);
     return [
       { id: 'src-sp', displayName: 'SPService', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy: 'Vorschau', createdByUpn: 'vorschau@contoso.com', accountName: 'svc-sharepoint@contoso.com' },
-      { id: 'src-o365', displayName: 'urlaub-svc@contoso.com', apiName: 'shared_office365', connectorDisplayName: 'Office 365 Outlook', status: 'Connected', createdBy: 'Urlaub Postfach', createdByUpn: 'urlaub-svc@contoso.com' },
-      { id: 'src-teams', displayName: 'vorschau@contoso.com', apiName: 'shared_teams', connectorDisplayName: 'Teams', status: 'Connected', createdBy: 'Vorschau', createdByUpn: 'vorschau@contoso.com' }
+      { id: 'src-o365', displayName: 'urlaub-svc@contoso.com', apiName: 'shared_office365', connectorDisplayName: 'Office 365 Outlook', status: 'Connected', createdBy: 'Urlaub Postfach', createdByUpn: 'urlaub-svc@contoso.com', accountName: 'urlaub-svc@contoso.com' },
+      { id: 'src-teams', displayName: 'vorschau@contoso.com', apiName: 'shared_teams', connectorDisplayName: 'Teams', status: 'Connected', createdBy: 'Vorschau', createdByUpn: 'vorschau@contoso.com', accountName: 'vorschau@contoso.com' }
     ];
   }
   public async probe(method: string, url: string): Promise<{ status: number; text: string }> {
