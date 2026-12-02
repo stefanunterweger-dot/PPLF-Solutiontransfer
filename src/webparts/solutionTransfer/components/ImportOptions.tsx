@@ -24,6 +24,8 @@ export interface IImportOptionsProps {
   connectionsAnchor: string;
   /** „Verschieben“ möglich (nicht verwaltete Solution ohne Tabellen, Inhalt gelesen) – sonst ist die Option ausgeblendet */
   moveAvailable: boolean;
+  /** Löschumfang (wird angezeigt, solange „Verschieben“ gewählt ist) */
+  movePlanView?: React.ReactNode;
 }
 
 /** Rechte Spalte der Optionen: „Import“ (Solution) bzw. „Nach dem Transfer“ (Flow, App, Agent). */
@@ -98,6 +100,7 @@ export const ImportOptions: React.FC<IImportOptionsProps> = (props) => {
         Verbindungen, die sonst niemand nutzt. Was noch anderswo verwendet wird, bleibt bestehen – das wird vorher angezeigt.
         Schlägt der Import fehl, wird nichts gelöscht.
       </Text>
+      {options.deleteSourceAfter && props.movePlanView}
       </>)}
       </>)}
     </Stack>

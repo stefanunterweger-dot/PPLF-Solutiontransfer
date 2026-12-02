@@ -10,6 +10,9 @@ import {
 const POWERAPPS_RESOURCE = 'https://service.powerapps.com/';
 const BAP = 'https://api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform';
 const POWERAPPS = 'https://api.powerapps.com/providers/Microsoft.PowerApps';
+/** Power Automate (nur für „Verschieben“: Welche Flows nutzen eine Verbindung?) */
+const FLOW_RESOURCE = 'https://service.flow.microsoft.com/';
+const FLOW = 'https://api.flow.microsoft.com/providers/Microsoft.ProcessSimple';
 /** Dataverse Global Discovery (gleiche delegierte Berechtigung „Dynamics CRM – user_impersonation“) */
 const GLOBAL_DISCOVERY = 'https://globaldisco.crm.dynamics.com';
 const MANUAL_KEY = 'pplf-solutiontransfer-manual-environments-v1';
@@ -340,6 +343,56 @@ export class PowerPlatformService {
     return list.concat(extra.filter((c): c is IConnection => !!c && !!c.id));
   }
 
+  // ---------------------------------------------------------------- „Verschieben“: Verbindungen prüfen und löschen
+
+  private _connUrl(environmentId: string, apiName: string, connectionName: string, suffix: string = ''): string {
+    return `${POWERAPPS}/apis/${encodeURIComponent(apiName)}/connections/${encodeURIComponent(connectionName)}${suffix}` +
+      `?api-version=2016-11-01&$filter=environment eq '${encodeURIComponent(environmentId)}'`;
+  }
+
+  /** Freigaben einer Verbindung (Rohdaten, Auswertung: parseConnectionPermissions). */
+  public async getConnectionPermissions(environmentId: string, apiName: string, connectionName: string): Promise<unknown> {
+    return requestJson<unknown>(await this._clientPromise, 'GET', this._connUrl(environmentId, apiName, connectionName, '/permissions'));
+  }
+
+  /** Löscht eine Verbindung (nur Besitzer bzw. Admin). Wirkt für Power Apps und Power Automate. */
+  public async deleteConnection(environmentId: string, apiName: string, connectionName: string): Promise<void> {
+    await requestJson(await this._clientPromise, 'DELETE', this._connUrl(environmentId, apiName, connectionName));
+    this.invalidateConnections(environmentId);
+  }
+
+  /** Apps der Umgebung, auf die die Person Zugriff hat: Besitzer und verwendete Connectoren. */
+  public async listApps(environmentId: string): Promise<{ id: string; displayName: string; ownerUpn: string; apiNames: string[] }[]> {
+    const client = await this._clientPromise;
+    const raw = await this._getAll<{ name: string; properties?: { displayName?: string;
+      owner?: { userPrincipalName?: string; email?: string }; connectionReferences?: Record<string, { id?: string }> } }>(client,
+      `${POWERAPPS}/apps?api-version=2016-11-01&$filter=environment eq '${encodeURIComponent(environmentId)}'`, 10);
+    return raw.map(a => {
+      const p = a.properties || {};
+      const refs = p.connectionReferences || {};
+      return {
+        id: a.name,
+        displayName: p.displayName || a.name,
+        ownerUpn: (p.owner && (p.owner.userPrincipalName || p.owner.email)) || '',
+        apiNames: Object.keys(refs).map(k => PowerPlatformService.apiNameFromConnectorId((refs[k] && refs[k].id) || k).toLowerCase())
+      };
+    });
+  }
+
+  /**
+   * Flow-Liste der Power-Automate-Schnittstelle (eigene und geteilte Flows, auch in Solutions) als Rohdaten.
+   * Braucht ein Token für Power Automate – ohne entsprechende Berechtigung schlägt der Aufruf fehl (dann „nicht prüfbar“).
+   */
+  public async listFlowsRaw(environmentId: string): Promise<unknown[]> {
+    const client = await this._factory.getClient(FLOW_RESOURCE);
+    const base = `${FLOW}/environments/${encodeURIComponent(environmentId)}/flows?api-version=2016-11-01&include=includeSolutionCloudFlows`;
+    const all: unknown[] = [];
+    for (const scope of ['personal', 'team']) {
+      all.push(...await this._getAll<unknown>(client, `${base}&$filter=${encodeURIComponent(`search('${scope}')`)}`, 10));
+    }
+    return all;
+  }
+
   private async _loadConnections(environmentId: string): Promise<IConnection[]> {
     const client = await this._clientPromise;
     const url = `${POWERAPPS}/connections?api-version=2016-11-01&$filter=environment eq '${encodeURIComponent(environmentId)}'`;
@@ -383,11 +436,15 @@ export class PowerPlatformService {
     }
   }
 
-  private async _getAll<T>(client: AadHttpClient, url: string): Promise<T[]> {
+  /** Alle Seiten lesen; maxPages begrenzt große Listen (darüber: Fehler statt stiller Kürzung). */
+  private async _getAll<T>(client: AadHttpClient, url: string, maxPages: number = 200): Promise<T[]> {
     const all: T[] = [];
     let next: string | undefined = url;
     let guard = 0;
-    while (next && guard < 200) {
+    while (next) {
+      if (guard >= maxPages) {
+        throw new Error(`Liste zu groß (mehr als ${maxPages} Seiten) – nicht vollständig prüfbar.`);
+      }
       const page: IPaged<T> = await requestJson<IPaged<T>>(client, 'GET', next);
       all.push(...(page.value || []));
       next = page.nextLink || page['@odata.nextLink'];

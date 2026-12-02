@@ -799,30 +799,272 @@ describe('Angemeldetes Konto einer Verbindung', () => {
   });
 });
 
-describe('Solution nach dem Import in der Quelle löschen', () => {
+describe('Verschieben: Ablaufschritte und Rechte', () => {
   const ts = require('./TransferService') as typeof import('./TransferService');
   const env = (id: string): import('../models/types').IEnvironment =>
     ({ id, displayName: id, sku: 'Sandbox', region: 'europe', instanceUrl: `https://${id}.crm4.dynamics.com`, isDefault: false, isManaged: false });
-  const plan = (deleteSourceAfter: boolean, opts: { target?: boolean; managed?: boolean } = {}): import('./TransferService').ITransferPlan => ({
+  const plan = (deleteSourceAfter: boolean, opts: { target?: boolean; managed?: boolean; exportManaged?: boolean; move?: boolean } = {}): import('./TransferService').ITransferPlan => ({
     source: env('quelle'),
     target: opts.target === false ? undefined : env('ziel'),
     solution: { solutionid: 's1', uniquename: 'pplf_urlaub', friendlyname: 'Urlaub', version: '1.0.0.0', ismanaged: !!opts.managed } as import('../models/types').ISolution,
-    options: { managed: false, overwriteUnmanaged: false, publishWorkflows: true, upgrade: false, backupTarget: false, publishSolution: true, newVersion: '', deleteSourceAfter },
+    options: { managed: !!opts.exportManaged, overwriteUnmanaged: false, publishWorkflows: true, upgrade: false, backupTarget: false, publishSolution: true, newVersion: '', deleteSourceAfter },
     envVarValues: [],
-    connectionBindings: []
+    connectionBindings: [],
+    move: opts.move === false ? undefined : { powerPlatform: {}, user: { displayName: 'Ich', login: 'ich@contoso.com' }, confirmedIds: [] }
   } as unknown as import('./TransferService').ITransferPlan);
 
-  it('ist ein eigener Schritt am Ende – nur bei Transfer, nicht beim reinen Export', () => {
+  it('hängt die Lösch-Schritte nur bei Transfer mit Bestätigung an (nicht beim Export, nicht bei verwalteten Solutions)', () => {
     const keys = ts.buildSteps(plan(true)).map(s => s.key);
-    expect(keys[keys.length - 1]).toBe('deleteSource');
-    expect(ts.buildSteps(plan(false)).map(s => s.key)).not.toContain('deleteSource');
-    expect(ts.buildSteps(plan(true, { target: false })).map(s => s.key)).not.toContain('deleteSource');
-    expect(ts.buildSteps(plan(true, { managed: true })).map(s => s.key)).not.toContain('deleteSource');
+    expect(keys.slice(-4)).toEqual(['moveCheck', 'moveDelete', 'deleteSource', 'moveConnections']);
+    expect(keys).not.toContain('moveBackup');
+    expect(ts.buildSteps(plan(true, { exportManaged: true })).map(s => s.key)).toContain('moveBackup');
+    expect(ts.buildSteps(plan(false)).map(s => s.key)).not.toContain('moveDelete');
+    expect(ts.buildSteps(plan(true, { target: false })).map(s => s.key)).not.toContain('moveDelete');
+    expect(ts.buildSteps(plan(true, { managed: true })).map(s => s.key)).not.toContain('moveDelete');
+    expect(ts.buildSteps(plan(true, { move: false })).map(s => s.key)).not.toContain('moveDelete');
   });
 
   it('verlangt das Recht „Solutions löschen“ nur, wenn die Option gewählt ist', () => {
     const req = (del: boolean, obj: boolean): string[] => preflight.sourceRequirements(false, obj, del).filter(r => r.required).map(r => r.privilege);
     expect(req(true, false)).toContain('prvDeleteSolution');
     expect(req(false, false)).not.toContain('prvDeleteSolution');
+  });
+});
+
+describe('Verschieben: Regeln (rein)', () => {
+  const mp = require('./movePlan') as typeof import('./movePlan');
+  const item = (id: string, kind: import('./movePlan').MoveKind, name: string = id): import('./movePlan').IMoveItem =>
+    ({ id, componentType: kind === 'cloudflow' ? 29 : kind === 'envvar' ? 380 : 10100, kind, name });
+
+  it('erkennt Tabellen, Spalten, Beziehungen, Schlüssel und Geschäftsprozessflüsse', () => {
+    expect(mp.containsTableData([{ componenttype: 29, objectid: 'a' }, { componenttype: 300, objectid: 'b' }], [5])).toBe(false);
+    [1, 2, 3, 10, 14].forEach(t => expect(mp.containsTableData([{ componenttype: t, objectid: 'x' }], [])).toBe(true));
+    expect(mp.containsTableData([{ componenttype: 29, objectid: 'a' }], [5, 4])).toBe(true);
+  });
+
+  it('zählt nur ausdrücklich bekannte System-Solutions nicht als „andere Solution“', () => {
+    expect(mp.isIgnorableSolution({ solutionid: 'fd140aad-4df4-11dd-bd17-0019b9312238', uniquename: 'Default' })).toBe(true);
+    expect(mp.isIgnorableSolution({ solutionid: 'x', uniquename: 'Crc00f1', friendlyname: 'Common Data Services Default Solution' })).toBe(true);
+    expect(mp.isIgnorableSolution({ solutionid: 'x', uniquename: 'pplf_xfer_flow_abc' })).toBe(true);
+    expect(mp.isIgnorableSolution({ solutionid: 'x', uniquename: 'Crc00f1', friendlyname: 'Finanzen' })).toBe(false);
+    expect(mp.isIgnorableSolution({ solutionid: 'y', uniquename: 'msdyn_unsichtbar' })).toBe(false);
+  });
+
+  it('liest HTTP-Auslöser und direkt eingebettete Verbindungen aus der Flow-Definition', () => {
+    const cd = (triggers: Record<string, unknown>, refs: Record<string, unknown> = {}): string =>
+      JSON.stringify({ properties: { definition: { triggers }, connectionReferences: refs } });
+    expect(mp.flowDetails(cd({ manual: { type: 'Request', kind: 'Http' } })).httpTrigger).toBe(true);
+    expect(mp.flowDetails(cd({ manual: { type: 'Request' } })).httpTrigger).toBe(true);
+    expect(mp.flowDetails(cd({ manual: { type: 'Request', kind: 'Button' } })).httpTrigger).toBe(false);
+    expect(mp.flowDetails(cd({ r: { type: 'Recurrence' } })).httpTrigger).toBe(false);
+    const d = mp.flowDetails(cd({ r: { type: 'Recurrence' } }, {
+      shared_office365: { connectionName: 'shared-office365-1', source: 'Embedded', id: '/providers/Microsoft.PowerApps/apis/shared_office365' },
+      shared_sharepointonline: { connection: { connectionReferenceLogicalName: 'pplf_sp' }, api: { name: 'shared_sharepointonline' } }
+    }));
+    expect(d.embedded).toEqual([{ apiName: 'shared_office365', connectionName: 'shared-office365-1' }]);
+    expect(mp.flowDetails('kaputt').readable).toBe(false);
+    expect(mp.flowDetails(JSON.stringify({ properties: {} })).readable).toBe(false);
+  });
+
+  it('lässt über mehrere Ebenen bestehen, was von Bleibendem verwendet wird', () => {
+    // Fremde App nutzt Flow A → A bleibt; A ruft B, B nutzt R und V → alle bleiben
+    const edges = [{ dependent: 'a', required: 'b' }, { dependent: 'b', required: 'r' }, { dependent: 'b', required: 'v' }];
+    const kept = mp.propagateKeeps(['a', 'b', 'r', 'v', 'x'], edges, { a: mp.keepOf('usedBy', 'App') }, id => id.toUpperCase());
+    expect(Object.keys(kept).sort()).toEqual(['a', 'b', 'r', 'v']);
+    expect(kept.v.code).toBe('usedByKept');
+    expect(kept.v.final).toBe(true);
+    expect(mp.propagateKeeps(['a', 'b'], [{ dependent: 'a', required: 'b' }], { a: mp.keepOf('checkFailed', 'x') }, id => id).b.final).toBe(false);
+  });
+
+  it('löscht Verwender vor dem Verwendeten, auch bei Zyklen ohne Endlosschleife', () => {
+    const items = [item('r', 'connref'), item('b', 'cloudflow', 'B'), item('v', 'envvar'), item('a', 'cloudflow', 'A')];
+    const order = mp.deletionOrder(items, [{ dependent: 'b', required: 'a' }, { dependent: 'a', required: 'r' }, { dependent: 'b', required: 'v' }]);
+    expect(order.map(i => i.id)).toEqual(['b', 'a', 'v', 'r']);
+    const cyc = mp.deletionOrder([item('a', 'cloudflow', 'A'), item('b', 'cloudflow', 'B')], [{ dependent: 'a', required: 'b' }, { dependent: 'b', required: 'a' }]);
+    expect(cyc.length).toBe(2);
+  });
+
+  it('zählt „nicht gefunden“ nur mit dem Dataverse-Code als bereits gelöscht', () => {
+    expect(mp.deleteOutcome(204)).toBe('deleted');
+    expect(mp.deleteOutcome(404, '0x80040217')).toBe('gone');
+    expect(mp.deleteOutcome(404, '0x8006088a', 'Resource not found for the segment')).toBe('unknownAction');
+    expect(mp.deleteOutcome(404, '0x8006088a', 'irgendwas')).toBe('error');
+    expect(mp.deleteOutcome(400, '0x8004F01F')).toBe('inUse');
+    expect(mp.deleteOutcome(400, '0x8004500F')).toBe('active');
+    expect(mp.deleteOutcome(403)).toBe('noRights');
+    expect(mp.deleteOutcome(500)).toBe('error');
+  });
+
+  it('löscht eine Verbindung nur, wenn sie nachweislich niemand mehr nutzt', () => {
+    const ok: import('./movePlan').IConnectionFacts = {
+      id: 'c', apiName: 'shared_sharepointonline', label: 'x', usedByKept: [], visible: true, createdByMe: true, createdByLabel: 'Ich',
+      runAccount: 'ich@contoso.com', runAccountGuessed: false, runIsMe: true, sameAccountInTarget: false, shared: 'no', readDepthGlobal: true,
+      otherRefs: [], otherFlows: [], ownAppsSameConnector: []
+    };
+    expect(mp.decideConnection(ok).remove).toBe(true);
+    const keep = (patch: Partial<import('./movePlan').IConnectionFacts>): string | undefined => {
+      const d = mp.decideConnection({ ...ok, ...patch });
+      expect(d.remove).toBe(false);
+      return d.reason;
+    };
+    expect(keep({ usedByKept: ['Flow X'] })).toContain('bestehen bleibt');
+    expect(keep({ visible: false })).toContain('nicht mit dir geteilt');
+    expect(keep({ createdByMe: false, createdByLabel: 'Max' })).toContain('angelegt von Max');
+    expect(keep({ runAccountGuessed: true })).toContain('nicht sicher');
+    expect(keep({ runIsMe: false, runAccount: 'svc@contoso.com' })).toContain('svc@contoso.com');
+    expect(mp.decideConnection({ ...ok, runIsMe: false, runAccount: 'svc@contoso.com', sameAccountInTarget: true }).remove).toBe(true);
+    expect(keep({ shared: 'yes', sharedCount: 2 })).toContain('geteilt');
+    expect(keep({ shared: 'unknown' })).toContain('nicht prüfen');
+    expect(keep({ readDepthGlobal: false })).toContain('Rechten');
+    expect(keep({ otherRefs: undefined })).toContain('nicht prüfen');
+    expect(keep({ otherRefs: ['Andere Referenz'] })).toContain('Andere Referenz');
+    expect(keep({ otherFlows: undefined })).toContain('Power-Automate');
+    expect(keep({ otherFlows: ['Mein Flow'] })).toContain('Mein Flow');
+    expect(keep({ ownAppsSameConnector: ['Meine App'] })).toContain('Meine App');
+  });
+
+  it('wertet Freigaben und Flow-Liste fehlertolerant aus (Unbekanntes gilt als nicht prüfbar)', () => {
+    const own = { properties: { roleName: 'Owner', principal: { type: 'User' } } };
+    expect(mp.parseConnectionPermissions({ value: [own] })).toEqual({ shared: 'no', count: 0 });
+    expect(mp.parseConnectionPermissions({ value: [own, { properties: { roleName: 'CanEdit', principal: { type: 'User' } } }] }).shared).toBe('yes');
+    expect(mp.parseConnectionPermissions({ value: [{ properties: { roleName: 'Owner', principal: { type: 'Tenant' } } }] }).shared).toBe('yes');
+    expect(mp.parseConnectionPermissions({}).shared).toBe('unknown');
+    const flows = mp.flowConnectionUsage({ value: [
+      { name: 'F1', properties: { displayName: 'Mein Flow', connectionReferences: { a: { connectionName: 'shared-sp-1' } } } },
+      { name: 'F2', properties: { displayName: 'Ohne Verbindungen' } }
+    ] });
+    expect(flows && flows[0].connectionNames).toEqual(['shared-sp-1']);
+    expect(flows && flows[1].connectionNames).toEqual([]);
+    expect(mp.flowConnectionUsage({ value: [{ name: 'F', properties: { connectionReferences: 'kaputt' } }] })).toBeUndefined();
+    expect(mp.flowConnectionUsage({})).toBeUndefined();
+  });
+});
+
+describe('Verschieben: Ablauf gegen nachgebildetes Dataverse', () => {
+  const ms = require('./MoveService') as typeof import('./MoveService');
+  const ME = 'ich@contoso.com';
+  const CONNREF = 10100;
+  interface IRoute { re: RegExp; fn: (u: string, init: { method: string; body?: string }) => IFakeResponse }
+
+  /** Quelle und Ziel mit je eigenen Antworten; alle Aufrufe in einer gemeinsamen Liste (Reihenfolge prüfbar). */
+  function setup(name: string, opts: { targetFlowOn?: boolean; tables?: boolean } = {}): {
+    ctx: import('./MoveService').IMoveContext; calls: string[]; deletedConnections: string[]
+  } {
+    const calls: string[] = [];
+    const src = `https://${name}-q.crm4.dynamics.com`;
+    const tgt = `https://${name}-z.crm4.dynamics.com`;
+    const flowData = JSON.stringify({ properties: { definition: { triggers: { r: { type: 'Recurrence' } } },
+      connectionReferences: { shared_sharepointonline: { connection: { connectionReferenceLogicalName: 'pplf_sp' } } } } });
+    const sourceRoutes: IRoute[] = [
+      { re: /solutioncomponents\?\$select=componenttype,objectid&/, fn: () => response(200, { value: [
+        { componenttype: 29, objectid: 'f1' }, { componenttype: CONNREF, objectid: 'r1' }, { componenttype: 380, objectid: 'v1' },
+        { componenttype: opts.tables ? 1 : 62, objectid: 'm1' }] }) },
+      { re: /EntityDefinitions\(LogicalName='connectionreference'\)\?\$select=ObjectTypeCode/, fn: () => response(200, { ObjectTypeCode: CONNREF }) },
+      { re: /EntityDefinitions\(LogicalName='bot'\)\?\$select=ObjectTypeCode/, fn: () => response(200, { ObjectTypeCode: 10200 }) },
+      { re: /EntityDefinitions\(LogicalName='botcomponent'\)\?\$select=ObjectTypeCode/, fn: () => response(200, { ObjectTypeCode: 10201 }) },
+      { re: /EntityDefinitions\(LogicalName='workflow'\)\?\$select=Privileges/, fn: () => response(200, { Privileges: [{ Name: 'prvReadWorkflow', PrivilegeType: 'Read' }] }) },
+      { re: /EntityDefinitions\(LogicalName='connectionreference'\)\?\$select=Privileges/, fn: () => response(200, { Privileges: [{ Name: 'prvReadconnectionreference', PrivilegeType: 'Read' }] }) },
+      { re: /WhoAmI/, fn: () => response(200, { UserId: 'u1' }) },
+      { re: /RetrieveUserSetOfPrivilegesByNames/, fn: () => response(200, { RolePrivileges: [{ PrivilegeName: 'prvReadWorkflow', Depth: 'Global' }, { PrivilegeName: 'prvReadconnectionreference', Depth: 'Global' }] }) },
+      { re: /^GET .*workflows\?\$select=workflowid,name,category/, fn: () => response(200, { value: [{ workflowid: 'f1', name: 'Urlaub melden', category: 5, statecode: 1, ismanaged: false, clientdata: flowData }] }) },
+      { re: /^GET .*connectionreferences\?\$select=connectionreferenceid,connectionreferencedisplayname/, fn: () => response(200, { value: [
+        { connectionreferenceid: 'r1', connectionreferencedisplayname: 'SharePoint', connectionreferencelogicalname: 'pplf_sp',
+          connectorid: '/providers/Microsoft.PowerApps/apis/shared_sharepointonline', connectionid: 'shared-sp-1', ismanaged: false }] }) },
+      { re: /^GET .*environmentvariabledefinitions\?\$select=environmentvariabledefinitionid,displayname/, fn: () => response(200, { value: [
+        { environmentvariabledefinitionid: 'v1', displayname: 'Liste', schemaname: 'pplf_Liste', ismanaged: false,
+          environmentvariabledefinition_environmentvariablevalue: [{ value: 'Urlaub' }] }] }) },
+      { re: /solutioncomponents\?\$select=objectid,_solutionid_value/, fn: () => response(200, { value: [{ objectid: 'v1', _solutionid_value: 'fd140aad-4df4-11dd-bd17-0019b9312238' }] }) },
+      { re: /^GET .*solutions\?\$select=solutionid,uniquename/, fn: () => response(200, { value: [{ solutionid: 'fd140aad-4df4-11dd-bd17-0019b9312238', uniquename: 'Default', friendlyname: 'Default', version: '1', ismanaged: false }] }) },
+      { re: /RetrieveDependenciesForDelete.*@p1=r1/, fn: () => response(200, { value: [{ dependentcomponentobjectid: 'f1', dependentcomponenttype: 29, requiredcomponentobjectid: 'r1', requiredcomponenttype: CONNREF }] }) },
+      { re: /RetrieveDependenciesForDelete.*@p1=v1/, fn: () => response(200, { value: [{ dependentcomponentobjectid: 'f1', dependentcomponenttype: 29, requiredcomponentobjectid: 'v1', requiredcomponenttype: 380 }] }) },
+      { re: /RetrieveDependenciesForDelete/, fn: () => response(200, { value: [] }) },
+      { re: /^(PATCH|DELETE) /, fn: () => response(204, '') },
+      { re: /^GET .*connectionreferences\?\$select=connectionreferencedisplayname,connectionreferencelogicalname&\$filter=connectionid/, fn: () => response(200, { value: [] }) },
+      { re: /^GET .*workflows\?\$select=workflowid,name&\$filter=category eq 5 and contains/, fn: () => response(200, { value: [] }) }
+    ];
+    const targetRoutes: IRoute[] = [
+      { re: /workflows\?\$select=workflowid,statecode/, fn: () => response(200, { value: [{ workflowid: 'f1', statecode: opts.targetFlowOn === false ? 0 : 1 }] }) },
+      { re: /connectionreferences\?\$select=connectionreferenceid,connectionreferencelogicalname,connectionid/, fn: () => response(200, { value: [
+        { connectionreferenceid: 'r1', connectionreferencelogicalname: 'pplf_sp', connectionid: 'shared-sp-ziel' }] }) },
+      { re: /environmentvariabledefinitions\?\$select=environmentvariabledefinitionid,schemaname/, fn: () => response(200, { value: [
+        { environmentvariabledefinitionid: 'v1', schemaname: 'pplf_Liste', environmentvariabledefinition_environmentvariablevalue: [{ value: 'Urlaub' }] }] }) }
+    ];
+    const client = {
+      fetch: (u: string, _c: unknown, init: { method: string; body?: string }) => {
+        const line = `${init.method} ${decodeURIComponent(u)}`;
+        calls.push(line);
+        const routes = u.indexOf(src) === 0 ? sourceRoutes : targetRoutes;
+        for (const r of routes) {
+          if (r.re.test(line)) {
+            return Promise.resolve(r.fn(u, init));
+          }
+        }
+        return Promise.resolve(response(404, { error: { code: '0x8006088a', message: 'nicht nachgebildet' } }));
+      }
+    };
+    const factory = { getClient: () => Promise.resolve(client) };
+    const deletedConnections: string[] = [];
+    const me = { id: 'shared-sp-1', displayName: ME, apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected',
+      createdBy: 'Ich', createdByUpn: ME, accountName: ME };
+    const pp = {
+      invalidateConnections: () => undefined,
+      getConnections: (envId: string) => Promise.resolve(envId === 'q' ? [me] : [{ ...me, id: 'shared-sp-ziel' }]),
+      getConnectionPermissions: () => Promise.resolve({ value: [{ properties: { roleName: 'Owner', principal: { type: 'User' } } }] }),
+      listFlowsRaw: () => Promise.resolve([]),
+      listApps: () => Promise.resolve([]),
+      deleteConnection: (_e: string, _a: string, n: string) => { deletedConnections.push(n); calls.push(`DELETE Verbindung ${n}`); return Promise.resolve(); }
+    };
+    const env = (id: string, url: string): import('../models/types').IEnvironment => ({ id, displayName: id, sku: 'Sandbox', region: 'europe', instanceUrl: url, isDefault: false, isManaged: false });
+    const ctx: import('./MoveService').IMoveContext = {
+      factory: factory as never, powerPlatform: pp as never, user: { displayName: 'Ich', login: ME },
+      source: env('q', src), target: env('z', tgt),
+      solution: { solutionid: 's1', uniquename: 'pplf_urlaub', friendlyname: 'Urlaub', version: '1.0.0.0', ismanaged: false } as import('../models/types').ISolution,
+      confirmedIds: ['f1', 'r1', 'v1'], onStep: () => undefined, onLog: () => undefined
+    };
+    return { ctx, calls, deletedConnections };
+  }
+
+  it('Vorab-Prüfung: Flow, Variable und Referenz werden gelöscht, die Siteübersicht bleibt mit Grund', async () => {
+    const { ctx } = setup('vorab');
+    const plan = await ms.analyzeMove(dataverse.DataverseService.get(ctx.factory, ctx.source.instanceUrl), ctx.solution);
+    expect(plan.blockedByTables).toBe(false);
+    expect(plan.toDelete.map(i => i.id)).toEqual(['f1', 'v1', 'r1']);
+    expect(plan.kept.map(k => k.keep.code)).toEqual(['neverType']);
+  });
+
+  it('löscht in sicherer Reihenfolge: Flow aus, Flow, Variable, Referenz, Solution, zuletzt die ungenutzte Verbindung', async () => {
+    const { ctx, calls, deletedConnections } = setup('ablauf');
+    const report = await ms.executeMove(ctx);
+    const writes = calls.filter(c => /^(PATCH|DELETE)/.test(c)).map(c => c.replace(/https:\/\/[^/]+\/api\/data\/v9\.2\//, ''));
+    expect(writes).toEqual(['PATCH workflows(f1)', 'DELETE workflows(f1)', 'DELETE environmentvariabledefinitions(v1)',
+      'DELETE connectionreferences(r1)', 'DELETE solutions(s1)', 'DELETE Verbindung shared-sp-1']);
+    expect(report.containerDeleted).toBe(true);
+    expect(deletedConnections).toEqual(['shared-sp-1']);
+    expect(report.kept.map(k => k.text)).toEqual(['Siteübersicht – wird nicht automatisch gelöscht']);
+  });
+
+  it('löscht nichts, was im Ziel nicht lauffähig ist – und behält dann auch die Solution', async () => {
+    const { ctx, calls } = setup('zielaus', { targetFlowOn: false });
+    const report = await ms.executeMove(ctx);
+    expect(calls.filter(c => /^(PATCH|DELETE)/.test(c))).toEqual([]);
+    expect(report.containerDeleted).toBe(false);
+    expect(report.kept.filter(k => !k.final).length).toBe(3);
+    expect(report.containerKeptReason).toContain('weiteren Versuch');
+  });
+
+  it('löscht bei Tabellen in der Solution gar nichts', async () => {
+    const { ctx, calls } = setup('tabelle', { tables: true });
+    const report = await ms.executeMove(ctx);
+    expect(report.skipped).toContain('Tabellen');
+    expect(calls.filter(c => /^(PATCH|DELETE)/.test(c))).toEqual([]);
+  });
+
+  it('löscht nur, was bestätigt wurde', async () => {
+    const { ctx, calls } = setup('bestaetigt');
+    ctx.confirmedIds = ['f1'];
+    const report = await ms.executeMove(ctx);
+    // Variable und Referenz nicht bestätigt → bleiben; die Solution bleibt (nicht endgültiger Grund)
+    expect(calls.filter(c => /^DELETE/.test(c)).map(c => c.replace(/https:\/\/[^/]+\/api\/data\/v9\.2\//, ''))).toEqual(['DELETE workflows(f1)']);
+    expect(report.containerDeleted).toBe(false);
   });
 });

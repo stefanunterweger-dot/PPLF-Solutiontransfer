@@ -228,6 +228,11 @@ export class DataverseService {
     return this._analysis.get(`x|${key}`, load);
   }
 
+  /** Eine mit cachedAnalysis gemerkte Analyse verwerfen (Schlüssel bzw. Schlüssel-Anfang). */
+  public invalidateCached(keyPrefix: string): void {
+    this._analysis.clear(`x|${keyPrefix}`);
+  }
+
   private async _loadSolutions(onlyUnmanaged: boolean, hiddenPatterns: string[], createdBy?: string): Promise<ISolution[]> {
     let filter = 'isvisible eq true';
     if (onlyUnmanaged) {
@@ -454,8 +459,11 @@ export class DataverseService {
     }
   }
 
-  /** Liest fehlgeschlagene Komponenten und fehlende Abhängigkeiten aus dem Import-Job. */
-  public async getImportFailures(importJobId: string): Promise<IImportFailure[]> {
+  /**
+   * Liest fehlgeschlagene Komponenten und fehlende Abhängigkeiten aus dem Import-Job.
+   * @param strict Lesefehler weiterwerfen statt „keine Fehler“ zu melden (z. B. bevor in der Quelle gelöscht wird)
+   */
+  public async getImportFailures(importJobId: string, strict: boolean = false): Promise<IImportFailure[]> {
     try {
       const job = await this._get<{ data?: string }>(`importjobs(${importJobId})?$select=data`);
       if (!job.data) {
@@ -490,7 +498,10 @@ export class DataverseService {
         }
       }
       return failures;
-    } catch {
+    } catch (e) {
+      if (strict) {
+        throw e;
+      }
       return [];
     }
   }
@@ -763,6 +774,7 @@ export class DataverseService {
       hasPlugins: rows.some(r => [90, 91, 92, 93].indexOf(Number(r.componenttype)) >= 0),
       hasSecurityRoles: rows.some(r => Number(r.componenttype) === 20),
       hasTables: rows.some(r => [1, 2].indexOf(Number(r.componenttype)) >= 0),
+      hasTableData: rows.some(r => [1, 2, 3, 10, 14].indexOf(Number(r.componenttype)) >= 0) || wfFlags.bpf,
       hasBusinessRules: wfFlags.br,
       hasBusinessProcessFlows: wfFlags.bpf,
       hasRealtimeProcesses: wfFlags.rt
@@ -1367,6 +1379,70 @@ export class DataverseService {
     const res = await this._get<IODataList<Record<string, unknown>>>(
       'organizations?$select=enableflowsinsolutionbydefault,enablecanvasappsinsolutionsbydefault');
     return res.value.length > 0 ? res.value[0] : {};
+  }
+
+  // ---------------------------------------------------------------- Bausteine für „Verschieben“ (MoveService)
+
+  /** Alle Zeilen einer Solution (auch Unterkomponenten wie Werte von Umgebungsvariablen). */
+  public getSolutionRows(solutionId: string): Promise<{ componenttype: number; objectid: string }[]> {
+    return this._getAll<{ componenttype: number; objectid: string }>(
+      `solutioncomponents?$select=componenttype,objectid&$filter=${encodeURIComponent(`_solutionid_value eq ${solutionId}`)}`);
+  }
+
+  /** Lesende Abfrage mit allen Seiten (Pfad relativ zu /api/data/v9.2/). */
+  public queryAll<T>(path: string): Promise<T[]> {
+    return this._getAll<T>(path);
+  }
+
+  public async deleteRecord(entitySet: string, id: string): Promise<void> {
+    await requestJson(await this._clientPromise, 'DELETE', `${this._api}${entitySet}(${id})`);
+  }
+
+  public async updateRecord(entitySet: string, id: string, body: unknown): Promise<void> {
+    await requestJson(await this._clientPromise, 'PATCH', `${this._api}${entitySet}(${id})`, body);
+  }
+
+  /** Gebundene oder ungebundene Aktion ausführen (z. B. bots(id)/Microsoft.Dynamics.CRM.PvaDeleteBot). */
+  public async runAction(path: string, body: unknown): Promise<void> {
+    await this._post(path, body);
+  }
+
+  /** Was verhindert das Löschen dieser Komponente? (Dataverse-Funktion RetrieveDependenciesForDelete) */
+  public async retrieveDependenciesForDelete(objectId: string, componentType: number): Promise<IRawDependency[]> {
+    const res = await this._get<IODataList<IRawDependency> | undefined>(
+      `RetrieveDependenciesForDelete(ObjectId=@p1,ComponentType=@p2)?@p1=${objectId}&@p2=${Number(componentType)}`);
+    return res && res.value ? res.value : [];
+  }
+
+  /** Name des Lese-Rechts einer Tabelle (z. B. prvReadWorkflow) aus den Metadaten – je Umgebung gemerkt. */
+  public getReadPrivilegeName(logicalName: string): Promise<string | undefined> {
+    return this._analysis.get(`priv|${logicalName}`, async () => {
+      const res = await this._get<{ Privileges?: { Name?: string; PrivilegeType?: string | number }[] }>(
+        `EntityDefinitions(LogicalName=${odataString(logicalName)})?$select=Privileges`);
+      const read = (res.Privileges || []).filter(p => String(p.PrivilegeType) === 'Read' || Number(p.PrivilegeType) === 2)[0];
+      return read && read.Name ? read.Name : undefined;
+    });
+  }
+
+  /**
+   * Größte Rechte-Tiefe je Recht über alle Rollen (auch über Teams): 'Basic' | 'Local' | 'Deep' | 'Global',
+   * undefined = Recht nicht vorhanden oder nicht lesbar.
+   */
+  public async getPrivilegeDepths(privilegeNames: string[]): Promise<Record<string, string | undefined>> {
+    const order = ['Basic', 'Local', 'Deep', 'Global'];
+    const result: Record<string, string | undefined> = {};
+    const userId = await this.getUserId();
+    const alias = encodeURIComponent(JSON.stringify(privilegeNames));
+    const res = await this._get<{ RolePrivileges?: { PrivilegeName?: string; Depth?: string | number }[] }>(
+      `systemusers(${userId})/Microsoft.Dynamics.CRM.RetrieveUserSetOfPrivilegesByNames(PrivilegeNames=@p1)?@p1=${alias}`);
+    (res.RolePrivileges || []).forEach(r => {
+      const name = privilegeNames.filter(n => n.toLowerCase() === (r.PrivilegeName || '').toLowerCase())[0];
+      const depth = typeof r.Depth === 'number' ? order[r.Depth] : order.filter(o => o.toLowerCase() === String(r.Depth || '').toLowerCase())[0];
+      if (name && depth && (!result[name] || order.indexOf(depth) > order.indexOf(result[name] as string))) {
+        result[name] = depth;
+      }
+    });
+    return result;
   }
 
   // ---------------------------------------------------------------- intern

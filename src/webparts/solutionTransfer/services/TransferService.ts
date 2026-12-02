@@ -8,6 +8,10 @@ import { ILogEntry, LogService } from './LogService';
 import { errorMessage, fileSizeFromBase64, solutionFileName } from './utils';
 import { isApiError } from './http';
 import { friendlyErrorHint } from './PreflightService';
+import { executeMove, MOVE_STEPS } from './MoveService';
+import { ICleanupReport, summarizeCleanup } from './movePlan';
+import { PowerPlatformService } from './PowerPlatformService';
+import { ICurrentUser } from './connectionOwner';
 
 export interface ITransferPlan {
   source: IEnvironment;
@@ -24,12 +28,14 @@ export interface ITransferPlan {
   object?: ITransferObject;
   /** Nicht verwaltet: "Alle Anpassungen veröffentlichen" im Ziel überspringen (z. B. Flow ohne Tabellen/Formulare) */
   skipTargetPublish?: boolean;
+  /** „Verschieben“: nach erfolgreichem Import die bestätigten Teile in der Quelle löschen */
+  move?: { powerPlatform: PowerPlatformService; user: ICurrentUser; confirmedIds: string[] };
 }
 
 export interface ITransferCallbacks {
   onStep: (key: string, status: StepStatus, detail?: string, progress?: number) => void;
   onLog: (level: ILogLine['level'], text: string) => void;
-  onFile: (kind: 'export' | 'backup', file: ISolutionFile) => void;
+  onFile: (kind: 'export' | 'backup' | 'sourceBackup', file: ISolutionFile) => void;
 }
 
 export interface ITransferResult {
@@ -42,6 +48,13 @@ export interface ITransferResult {
   warning?: boolean;
   /** Die Solution wurde danach in der Quelle gelöscht */
   sourceDeleted?: boolean;
+  /** „Verschieben“: was in der Quelle gelöscht wurde und was (warum) bleibt */
+  cleanup?: ICleanupReport;
+}
+
+/** „Verschieben“ gewählt und möglich? (nur nicht verwaltete Solutions, nur mit Ziel) */
+function isMove(plan: ITransferPlan): boolean {
+  return !!plan.target && !plan.object && !!plan.move && plan.options.deleteSourceAfter === true && !plan.solution.ismanaged;
 }
 
 export function buildSteps(plan: ITransferPlan): ITransferStep[] {
@@ -73,8 +86,11 @@ export function buildSteps(plan: ITransferPlan): ITransferStep[] {
   }
   if (plan.object) {
     steps.push({ key: 'cleanup', label: 'Vorübergehendes Transfer-Paket in der Quelle entfernen', status: 'pending' });
-  } else if (!exportOnly && o.deleteSourceAfter && !plan.solution.ismanaged) {
-    steps.push({ key: 'deleteSource', label: `Solution „${plan.solution.friendlyname}“ in der Quelle löschen (Inhalte bleiben)`, status: 'pending' });
+  } else if (isMove(plan)) {
+    if (o.managed) {
+      steps.push({ key: 'moveBackup', label: 'Bearbeitbare Sicherung der Solution aus der Quelle exportieren', status: 'pending' });
+    }
+    MOVE_STEPS.forEach(s => steps.push({ key: s.key, label: s.label, status: 'pending' }));
   }
   return steps;
 }
@@ -98,6 +114,8 @@ export async function runTransfer(
 
   let result: ITransferResult;
   const post: { agentNotPublished?: boolean; licenseMissing?: boolean; targetNotPublished?: boolean; cleanupFailed?: string } = {};
+  // „Verschieben“: Grund, warum in der Quelle nichts gelöscht werden darf (z. B. Import-Job mit Fehlern)
+  let moveBlocked: string | undefined;
   let agentId: string | undefined;
   try {
     const source = DataverseService.get(factory, plan.source.instanceUrl);
@@ -224,8 +242,17 @@ export async function runTransfer(
         failures.forEach(f => cb.onLog('error', `${f.component} – ${f.error}`));
         throw new Error(`Import fehlgeschlagen: ${importResult.message}`);
       }
-      const warnings = await target.getImportFailures(started.importJobId);
+      let warnings: { component: string; error: string }[] = [];
+      try {
+        // Beim Verschieben streng: Ist der Import-Job nicht lesbar, wird in der Quelle nichts gelöscht
+        warnings = await target.getImportFailures(started.importJobId, isMove(plan));
+      } catch (e) {
+        moveBlocked = `Das Import-Ergebnis im Ziel war nicht lesbar (${errorMessage(e)}).`;
+      }
       warnings.forEach(f => cb.onLog('warning', `${f.component} – ${f.error}`));
+      if (warnings.length > 0) {
+        moveBlocked = `Der Import meldet ${warnings.length} Problem${warnings.length === 1 ? '' : 'e'} (siehe Protokoll).`;
+      }
       cb.onLog('success', 'Import abgeschlossen.');
       step('import', 'done', undefined, 100);
 
@@ -311,35 +338,59 @@ export async function runTransfer(
     }
   }
 
-  // Auf Wunsch: Solution nach erfolgreichem Import in der Quelle löschen. Bei nicht verwalteten Solutions löscht
-  // Dataverse nur die Solution selbst – Flows, Apps, Tabellen usw. bleiben in der Quelle erhalten.
-  let deleteSourceFailed = false;
-  if (result.succeeded && plan.target && !plan.object && o.deleteSourceAfter && !plan.solution.ismanaged) {
-    cb.onStep('deleteSource', 'running');
-    try {
-      await DataverseService.get(factory, plan.source.instanceUrl).deleteSolution(plan.solution.solutionid);
-      cb.onStep('deleteSource', 'done');
-      cb.onLog('success', `Solution „${plan.solution.friendlyname}“ in „${plan.source.displayName}“ gelöscht – ihre Inhalte bleiben dort erhalten.`);
-      result.sourceDeleted = true;
-      result.message = `${result.message} Die Solution wurde in der Quelle gelöscht.`;
-    } catch (e) {
-      deleteSourceFailed = true;
-      cb.onStep('deleteSource', 'error', 'bitte manuell löschen');
-      cb.onLog('warning', `Die Solution konnte in der Quelle nicht gelöscht werden: ${errorMessage(e)}`);
+  // „Verschieben“: nach erfolgreichem Import die Inhalte der Solution in der Quelle löschen (nur, was nachweislich
+  // nicht mehr gebraucht wird und im Ziel lauffähig angekommen ist – siehe MoveService)
+  let moveProblem = false;
+  if (result.succeeded && plan.target && plan.move && isMove(plan)) {
+    let backupTried = false;
+    const skipAll = (reason: string): void => {
+      (backupTried ? [] : ['moveBackup']).concat(MOVE_STEPS.map(s => s.key)).forEach(k => cb.onStep(k, 'skipped', 'nichts gelöscht'));
+      result.cleanup = { skipped: reason, deleted: [], kept: [], failed: [], reEnabled: [], leftOff: [], containerDeleted: false, connectionsDeleted: [], connectionsKept: [] };
+      cb.onLog('warning', `In der Quelle wurde nichts gelöscht: ${reason}`);
+    };
+    if (post.targetNotPublished || post.agentNotPublished || post.licenseMissing) {
+      moveBlocked = moveBlocked || 'Im Ziel ist ein Schritt nach dem Import nicht gelungen (siehe „Jetzt noch erledigen“).';
     }
+    if (!moveBlocked && o.managed) {
+      // Die verwaltete Datei taugt nicht als Sicherung – vorher eine bearbeitbare (nicht verwaltete) exportieren
+      backupTried = true;
+      cb.onStep('moveBackup', 'running');
+      try {
+        const backup = await DataverseService.get(factory, plan.source.instanceUrl).exportSolution(plan.solution.uniquename, false,
+          text => cb.onStep('moveBackup', 'running', text));
+        cb.onFile('sourceBackup', { fileName: solutionFileName(plan.solution.uniquename, version, false, '_quelle'), base64: backup });
+        cb.onStep('moveBackup', 'done', fileSizeFromBase64(backup));
+      } catch (e) {
+        cb.onStep('moveBackup', 'error', errorMessage(e));
+        moveBlocked = `Die bearbeitbare Sicherung konnte nicht exportiert werden (${errorMessage(e)}).`;
+      }
+    }
+    if (moveBlocked) {
+      skipAll(moveBlocked);
+      moveProblem = true;
+    } else {
+      const report = await executeMove({
+        factory, powerPlatform: plan.move.powerPlatform, user: plan.move.user, source: plan.source, target: plan.target,
+        solution: plan.solution, confirmedIds: plan.move.confirmedIds, onStep: (k, s, d) => cb.onStep(k, s, d), onLog: cb.onLog
+      });
+      Object.assign(result, { cleanup: report, sourceDeleted: report.containerDeleted });
+      moveProblem = !!report.skipped || report.failed.length > 0 || report.leftOff.length > 0;
+    }
+    result.message = `${result.message} ${summarizeCleanup(result.cleanup as ICleanupReport)}`;
   }
 
   // Checkliste "Jetzt noch erledigen" (inkl. nicht geglückter Nachbearbeitung)
   if (result.succeeded && plan.target) {
     result.nextSteps = nextSteps(plan.kind || 'solution', plan.source, plan.target, o.managed, agentId, post);
-    if (deleteSourceFailed) {
+    if (moveProblem) {
       result.nextSteps.unshift({
-        text: `Die Solution „${plan.solution.friendlyname}“ konnte in der Quelle nicht gelöscht werden – bitte unter „Lösungen“ löschen (die Inhalte bleiben erhalten).`,
+        text: 'Verschieben: In der Quelle ist nicht alles wie geplant gelöscht worden – Details unter „In der Quelle“. ' +
+          'Nach dem Beheben kann die Solution erneut verschoben werden.',
         url: `https://make.powerapps.com/environments/${encodeURIComponent(plan.source.id)}/solutions`,
         linkText: 'Lösungen in der Quelle'
       });
     }
-    if (post.agentNotPublished || post.licenseMissing || post.targetNotPublished || deleteSourceFailed) {
+    if (post.agentNotPublished || post.licenseMissing || post.targetNotPublished || moveProblem) {
       result.warning = true;
       result.message = `${result.message} Ein Schritt danach hat nicht geklappt – siehe „Jetzt noch erledigen“.`;
     }

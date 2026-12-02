@@ -2,6 +2,8 @@ import * as React from 'react';
 import { DefaultButton, Icon, Link, MessageBar, MessageBarType, ProgressIndicator, Spinner, SpinnerSize, Stack, Text } from '@fluentui/react';
 import { ILogLine, INextStep, ISolutionFile, ITransferStep } from '../models/types';
 import { downloadBase64, fileSizeFromBase64 } from '../services/utils';
+import { ICleanupReport } from '../services/movePlan';
+import { CleanupReportView } from './MovePlanView';
 import styles from './SolutionTransfer.module.scss';
 
 export interface IProgressSectionProps {
@@ -11,6 +13,10 @@ export interface IProgressSectionProps {
   result?: { succeeded: boolean; message: string; warning?: boolean };
   exportFile?: ISolutionFile;
   backupFile?: ISolutionFile;
+  /** „Verschieben“: bearbeitbare Sicherung aus der Quelle (bei verwaltetem Export) */
+  sourceBackupFile?: ISolutionFile;
+  /** „Verschieben“: Bericht, was in der Quelle gelöscht wurde und was bleibt */
+  cleanup?: ICleanupReport;
   targetSolutionsUrl?: string;
   /** Checkliste "Jetzt noch erledigen" nach erfolgreichem Transfer */
   nextSteps?: INextStep[];
@@ -42,7 +48,7 @@ const LEVEL_LABEL: Record<ILogLine['level'], string> = {
 };
 
 export const ProgressSection: React.FC<IProgressSectionProps> = (props) => {
-  const { steps, log, running, result, exportFile, backupFile, targetSolutionsUrl, nextSteps } = props;
+  const { steps, log, running, result, exportFile, backupFile, sourceBackupFile, cleanup, targetSolutionsUrl, nextSteps } = props;
   const logRef = React.useRef<HTMLDivElement>(null);
   const [showLog, setShowLog] = React.useState(true);
   const logId = React.useId();
@@ -100,7 +106,9 @@ export const ProgressSection: React.FC<IProgressSectionProps> = (props) => {
         </div>
       )}
 
-      {(exportFile || backupFile) && (
+      {cleanup && !running && <CleanupReportView report={cleanup} />}
+
+      {(exportFile || backupFile || sourceBackupFile) && (
         <Stack horizontal wrap tokens={{ childrenGap: 8 }}>
           {exportFile && (
             <DefaultButton
@@ -114,6 +122,13 @@ export const ProgressSection: React.FC<IProgressSectionProps> = (props) => {
               iconProps={{ iconName: 'CloudDownload' }}
               text={`Backup herunterladen (${fileSizeFromBase64(backupFile.base64)})`}
               onClick={() => downloadBase64(backupFile.fileName, backupFile.base64)}
+            />
+          )}
+          {sourceBackupFile && (
+            <DefaultButton
+              iconProps={{ iconName: 'CloudDownload' }}
+              text={`Bearbeitbare Sicherung aus der Quelle herunterladen (${fileSizeFromBase64(sourceBackupFile.base64)})`}
+              onClick={() => downloadBase64(sourceBackupFile.fileName, sourceBackupFile.base64)}
             />
           )}
         </Stack>

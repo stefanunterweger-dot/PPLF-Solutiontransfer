@@ -2190,3 +2190,17 @@ $oebb-font: $font;
   background: $error;
   color: #ffffff;
 }
+
+/* „Verschieben“: Löschumfang und Bericht */
+.movePlan {
+  margin-top: 2px;
+}
+
+.compactList {
+  margin: 4px 0 0;
+  padding-left: 18px;
+
+  li {
+    margin: 2px 0;
+  }
+}

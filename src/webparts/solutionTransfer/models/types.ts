@@ -169,6 +169,8 @@ export interface ISolutionContent {
   hasSecurityRoles: boolean;
   /** Tabellen/Spalten (componenttype 1/2) enthalten */
   hasTables: boolean;
+  /** Tabellen-Schema (Tabellen, Spalten, Beziehungen, Schlüssel) oder Geschäftsprozessflüsse – dann kein „Verschieben“ */
+  hasTableData?: boolean;
   /** Prozesse, die beim Import mit PublishWorkflows aktiviert werden und ein Aktivierungsrecht brauchen */
   hasBusinessRules: boolean;
   hasBusinessProcessFlows: boolean;

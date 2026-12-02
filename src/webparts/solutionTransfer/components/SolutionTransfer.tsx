@@ -45,7 +45,10 @@ import { IStation, JourneyBar, StationStatus } from './JourneyBar';
 import { CheckOverview, CheckState, ICheckTile } from './CheckOverview';
 import { OptionCards } from './OptionCards';
 import { ImportOptions } from './ImportOptions';
+import { MoveConfirm, MovePlanView, useMovePlan } from './MovePlanView';
+import { ICleanupReport } from '../services/movePlan';
 import { jumpTo } from './jump';
+import { Section, SectionStatus } from './Section';
 
 interface IIssue {
   level: 'error' | 'warning' | 'info';
@@ -68,35 +71,6 @@ function targetListUrl(kind: TransferKind | undefined, envId: string): string {
 }
 
 const KIND_ICONS: Record<TransferKind, string> = { solution: 'Package', flow: 'Flow', app: 'AppIconDefault', agent: 'Robot' };
-
-type SectionStatus = 'done' | 'warning' | 'error' | undefined;
-
-const SECTION_STATUS: Record<Exclude<SectionStatus, undefined>, { icon: string; text: string }> = {
-  done: { icon: 'CheckMark', text: 'Erledigt' },
-  warning: { icon: 'Warning', text: 'Bitte ansehen' },
-  error: { icon: 'Cancel', text: 'Bitte lösen' }
-};
-
-const Section: React.FC<{ n: number; title: string; id?: string; status?: SectionStatus; active?: boolean; extra?: React.ReactNode; children?: React.ReactNode }> =
-  ({ n, title, id, status, active, extra, children }) => (
-  <section id={id} className={active ? `${styles.card} ${styles.cardActive}` : styles.card} aria-labelledby={id ? `${id}-t` : undefined}>
-    <div className={styles.cardHead}>
-      <h3 className={styles.cardTitle} id={id ? `${id}-t` : undefined}>
-        <span className={styles.stepNumber} aria-hidden="true">{n}</span>
-        <span>{title}</span>
-      </h3>
-      <div className={styles.cardHeadRight}>
-        {extra}
-        {status && (
-          <span className={`${styles.statusPill} ${status === 'done' ? styles.pillOk : status === 'warning' ? styles.pillWarning : styles.pillError}`}>
-            <Icon iconName={SECTION_STATUS[status].icon} aria-hidden="true" /> {SECTION_STATUS[status].text}
-          </span>
-        )}
-      </div>
-    </div>
-    {children}
-  </section>
-);
 
 const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const { powerPlatform, aadHttpClientFactory, logService } = props;
@@ -157,12 +131,14 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const [running, setRunning] = React.useState(false);
   const [steps, setSteps] = React.useState<ITransferStep[]>([]);
   const [log, setLog] = React.useState<ILogLine[]>([]);
-  const [result, setResult] = React.useState<{ succeeded: boolean; message: string; nextSteps?: INextStep[]; warning?: boolean; exportOnly?: boolean }>();
+  const [result, setResult] = React.useState<{ succeeded: boolean; message: string; nextSteps?: INextStep[]; warning?: boolean; exportOnly?: boolean;
+    cleanup?: ICleanupReport }>();
   // Zu welcher Auswahl gehört das Ergebnis? Ändert sich Quelle/Ziel/Inhalt danach, gilt es als veraltet
   const [resultKey, setResultKey] = React.useState<string>();
   const [prepareCount, setPrepareCount] = React.useState(0);
   const [exportFile, setExportFile] = React.useState<ISolutionFile>();
   const [backupFile, setBackupFile] = React.useState<ISolutionFile>();
+  const [sourceBackupFile, setSourceBackupFile] = React.useState<ISolutionFile>();
   const [historyToken, setHistoryToken] = React.useState(0);
   const [lastTarget, setLastTarget] = React.useState<IEnvironment>();
   const [tab, setTab] = React.useState<'transfer' | 'history' | 'diagnose'>('transfer');
@@ -758,13 +734,17 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const effectiveVersion = bumpVersion && options.newVersion ? options.newVersion : solution?.version || '';
   // „Verschieben“ (in der Quelle löschen) nur bei nicht verwalteten Solutions OHNE Tabellen – deren Datensätze werden nicht
   // übertragen. Erst anbieten, wenn der Inhalt sicher gelesen ist (lädt noch / Fehler → ausgeblendet).
-  const moveAvailable = !isObjectMode && !!solution && !solution.ismanaged && !!content && !contentLoading && !contentError && !content.hasTables;
+  const moveAvailable = !isObjectMode && !!solution && !solution.ismanaged && !!content && !contentLoading && !contentError &&
+    !content.hasTables && content.hasTableData === false;
   React.useEffect(() => {
     if (!moveAvailable && options.deleteSourceAfter) {
       setOptions(o => ({ ...o, deleteSourceAfter: false }));
     }
   }, [moveAvailable, options.deleteSourceAfter]);
-  const srcReqs = sourceRequirements(bumpVersion, isObjectMode, moveAvailable && options.deleteSourceAfter === true);
+  const moveActive = moveAvailable && options.deleteSourceAfter === true;
+  const move = useMovePlan(aadHttpClientFactory, source, solution, moveActive);
+  const [moveConfirmed, setMoveConfirmed] = React.useState(false);
+  const srcReqs = sourceRequirements(bumpVersion, isObjectMode, moveActive);
   const tgtReqs = targetRequirements({
     solutionExists: !!targetSolution,
     upgrade: options.upgrade,
@@ -804,6 +784,12 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     const list: IIssue[] = [];
     if (!solution || !target) {
       return list;
+    }
+    if (moveActive && (move.error || (move.plan && (move.plan.tooLarge || move.plan.blockedByTables)))) {
+      list.push({ level: 'error', section: 'optionen', targetId: `${idBase}-sec4`, text: move.error
+        ? `Der Löschumfang für „Verschieben“ konnte nicht geprüft werden (${move.error}). Bitte erneut prüfen oder die Option abwählen.`
+        : move.plan && move.plan.blockedByTables ? 'Die Solution enthält Tabellen – „Verschieben“ ist nicht möglich. Bitte die Option abwählen.'
+          : 'Die Solution hat zu viele Teile für automatisches Verschieben – bitte die Option abwählen.' });
     }
     if (!isObjectMode && solution.solutionid === deletedSolutionId) {
       list.push({ level: 'error', text: 'Diese Solution wurde nach dem Transfer in der Quelle gelöscht. Bitte eine andere Solution wählen.', targetId: `${idBase}-sec1` });
@@ -963,11 +949,11 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     return list;
   }, [solution, target, targetSolution, options, bumpVersion, envVars, envVarValues, connRefs, connectionSelection, effectiveVersion,
     sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content, contentError, analysisError, unboundJoined, embeddedConnectors, flowConnError,
-    acceptMissing, connections, currentUser, fromDefault, deletedSolutionId]);
+    acceptMissing, connections, currentUser, fromDefault, deletedSolutionId, moveActive, move.plan, move.error]);
 
   const hasErrors = issues.some(i => i.level === 'error');
   // Erst starten, wenn alle Prüfungen fertig sind (Rechte, Inhalt → Plug-ins/Rollen, Abhängigkeiten)
-  const checksPending = sourceAccessLoading || targetAccessLoading || contentLoading || depLoading;
+  const checksPending = sourceAccessLoading || targetAccessLoading || contentLoading || depLoading || (moveActive && move.loading);
   const objectReady = !isObjectMode || (!!selectedObject && preparedObjectId === selectedObject.id);
   const canTransfer = !!source && !!target && !!solution && objectReady && !analyzing && !checksPending && !running && !preparing && !addingMissing &&
     !hasErrors && targetSolution !== undefined && !analysisError;
@@ -1191,6 +1177,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     setConfirmOpen(undefined);
     setProdConfirmed(false);
+    setMoveConfirmed(false);
     const plan: ITransferPlan = {
       source,
       target: exportOnly ? undefined : target,
@@ -1201,10 +1188,14 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         newVersion: bumpVersion ? options.newVersion.trim() : '',
         upgrade: exportOnly ? false : options.upgrade,
         backupTarget: exportOnly || isObjectMode ? false : options.backupTarget,
-        publishSolution: options.publishSolution !== false,
+        // Beim Verschieben immer veröffentlichen – unveröffentlichte Änderungen gingen sonst mit dem Löschen verloren
+        publishSolution: options.publishSolution !== false || (!exportOnly && moveActive),
         // Löschen nur bei Solutions (das Transfer-Paket bei Flow/App/Agent räumt der Transfer ohnehin weg)
-        deleteSourceAfter: !exportOnly && moveAvailable && options.deleteSourceAfter === true
+        deleteSourceAfter: !exportOnly && moveActive && !!move.plan
       },
+      move: !exportOnly && moveActive && move.plan
+        ? { powerPlatform, user: currentUser, confirmedIds: move.plan.toDelete.map(i => i.id) }
+        : undefined,
       envVarValues: exportOnly ? [] : envVars
         .map(v => ({ schemaname: v.schemaname, value: envVarValues[v.schemaname.toLowerCase()] || '' }))
         .filter(v => v.value !== ''),
@@ -1242,13 +1233,19 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       const r = await runTransfer(aadHttpClientFactory, plan, {
         onStep: updateStep,
         onLog: addLog,
-        onFile: (kind, file) => kind === 'export' ? setExportFile(file) : setBackupFile(file)
+        onFile: (kind, file) => kind === 'export' ? setExportFile(file) : kind === 'sourceBackup' ? setSourceBackupFile(file) : setBackupFile(file)
       }, props.logListId ? { service: logService, listId: props.logListId } : undefined);
-      setResult({ succeeded: r.succeeded, message: r.message, nextSteps: r.nextSteps, warning: r.warning, exportOnly });
+      setResult({ succeeded: r.succeeded, message: r.message, nextSteps: r.nextSteps, warning: r.warning, exportOnly, cleanup: r.cleanup });
       if (r.sourceDeleted) {
         sourceDeleted = true;
         setDeletedSolutionId(plan.solution.solutionid);
         DataverseService.get(aadHttpClientFactory, plan.source.instanceUrl).invalidateSolutionList();
+      }
+      if (r.cleanup && !r.cleanup.skipped) {
+        // In der Quelle wurde gelöscht: Listen, Verbindungen und Löschumfang frisch lesen
+        DataverseService.get(aadHttpClientFactory, plan.source.instanceUrl).invalidateObjectLists();
+        powerPlatform.invalidateConnections(plan.source.id);
+        move.reload();
       }
       if (plan.object) {
         // Transfer-Paket existiert nicht mehr – für einen weiteren Transfer neu vorbereiten
@@ -1691,6 +1688,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     unboundJoined={unboundJoined}
                     connectionsAnchor={`${idBase}-sec34`}
                     moveAvailable={moveAvailable}
+                    movePlanView={<MovePlanView plan={move.plan} loading={move.loading} error={move.error}
+                      sourceName={source ? source.displayName : ''} onReload={move.reload} />}
                   />
                 </div>
               </Section>
@@ -1801,6 +1800,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       result={result}
                       exportFile={exportFile}
                       backupFile={backupFile}
+                      sourceBackupFile={sourceBackupFile}
+                      cleanup={result?.cleanup}
                       targetSolutionsUrl={lastTarget ? targetListUrl(kind, lastTarget.id) : undefined}
                       nextSteps={result?.nextSteps}
                     />
@@ -1823,7 +1824,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
 
       <Dialog
         hidden={!confirmOpen}
-        onDismiss={() => { setConfirmOpen(undefined); setProdConfirmed(false); }}
+        onDismiss={() => { setConfirmOpen(undefined); setProdConfirmed(false); setMoveConfirmed(false); }}
         dialogContentProps={{
           type: DialogType.normal,
           title: confirmOpen === 'export' ? `${kind ? KIND_LABELS[kind].one : 'Solution'} exportieren?` : 'Transfer starten?'
@@ -1855,11 +1856,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                     Kollegen (z. B. an Tabellen oder Formularen) veröffentlicht. Arbeitet dort gerade jemand, sprich dich kurz ab.
                   </Text>
                 )}
-                {moveAvailable && options.deleteSourceAfter && (
-                  <MessageBar messageBarType={MessageBarType.warning} isMultiline>
-                    Nach erfolgreichem Import wird die Solution „{solution.friendlyname}“ in „{source.displayName}“ gelöscht.
-                    Ihre Inhalte (Flows, Apps, Tabellen …) bleiben dort erhalten.
-                  </MessageBar>
+                {moveActive && (
+                  <MoveConfirm plan={move.plan} sourceName={source.displayName} managed={options.managed}
+                    confirmed={moveConfirmed} onChange={setMoveConfirmed} />
                 )}
                 {checksPending && <Text variant="small" className={styles.muted}>Prüfungen laufen noch …</Text>}
                 {issues.filter(i => i.level !== 'info').map((i, idx) => (
@@ -1886,10 +1885,10 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         <DialogFooter>
           <PrimaryButton
             text={confirmOpen === 'export' ? 'Exportieren' : 'Starten'}
-            disabled={confirmOpen === 'export' ? !canExport : (!canTransfer || (isProd && !prodConfirmed))}
+            disabled={confirmOpen === 'export' ? !canExport : (!canTransfer || (isProd && !prodConfirmed) || (moveActive && (!moveConfirmed || !move.plan)))}
             onClick={() => { start(confirmOpen === 'export').catch(() => undefined); }}
           />
-          <DefaultButton text="Abbrechen" onClick={() => { setConfirmOpen(undefined); setProdConfirmed(false); }} />
+          <DefaultButton text="Abbrechen" onClick={() => { setConfirmOpen(undefined); setProdConfirmed(false); setMoveConfirmed(false); }} />
         </DialogFooter>
       </Dialog>
 
