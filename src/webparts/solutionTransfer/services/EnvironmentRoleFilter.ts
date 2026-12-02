@@ -2,38 +2,55 @@ import { AadHttpClientFactory } from '@microsoft/sp-http';
 import { IEnvironment } from '../models/types';
 import { DataverseService } from './DataverseService';
 import { PowerPlatformService } from './PowerPlatformService';
-import { ACCESS_PRIVILEGES } from './PreflightService';
-import { decideFromAccess, preDecide, readRoleCache, RoleDecision, roleCacheKey, writeRoleCache } from './environmentAccess';
+import { discoveryOnly } from './environments';
+import { buildDiscoveryIndex, decideFromAccess, preDecide, readRoleCache, RoleDecision, roleCacheKey, writeRoleCache } from './environmentAccess';
 
-/** Gleichzeitige Rechteprüfungen (je Umgebung 3 kleine Aufrufe, ergebnisgleich mit der späteren Prüfung bei der Auswahl) */
+/** Gleichzeitige Prüfungen (je Umgebung 2 kleine Aufrufe: WhoAmI und eine Sammelabfrage der Rechte) */
 const PARALLEL = 4;
-/** Ohne Global Discovery als Vorfilter höchstens so viele Umgebungen einzeln prüfen (sonst ungefiltert anzeigen) */
-const MAX_CHECKS_WITHOUT_DISCOVERY = 80;
+/** Höchstens so viele Umgebungen je Durchlauf einzeln prüfen – der Rest folgt beim nächsten Laden (Ergebnisse werden gemerkt) */
+const MAX_CHECKS_PER_RUN = 100;
 
 export interface IRoleFilterResult {
   environments: IEnvironment[];
-  /** Umgebungen vor dem Filter (BAP-Sichten + selbst hinzugefügte) */
+  /** Kandidaten insgesamt (BAP-Sichten, Global Discovery, selbst hinzugefügte) */
   candidates: number;
-  /** davon in dieser Runde einzeln geprüft (Aufrufe) */
+  /** davon in diesem Durchlauf einzeln geprüft */
   checked: number;
   /** Rechte nicht eindeutig prüfbar – trotzdem angezeigt */
   unknown: number;
-  /** Vorfilter nicht möglich und zu viele Umgebungen – ungefiltert angezeigt */
-  skipped: boolean;
+  /** nicht geprüft (Obergrenze erreicht oder ohne Discovery nur über die Admin-Sicht) – nicht angezeigt, aber im Dialog „Umgebung fehlt?“ wählbar */
+  unchecked: IEnvironment[];
+  /** gemerkte, ältere Entscheidungen verwendet – bitte im Hintergrund neu prüfen (recheckStale) */
+  staleCount: number;
+  /** Global Discovery war nicht verfügbar */
+  discoveryFailed: boolean;
 }
 
 /**
- * Nur Umgebungen, in denen die Person System Administrator oder System Customizer ist.
- * Sparsam: gemerkte Entscheidungen (24 h) → Global Discovery als Vorfilter (ein Aufruf: kein Dataverse-Benutzer = ausblenden,
- * System Administrator = anzeigen) → nur der Rest wird einzeln geprüft (gleiche Prüfung wie später bei der Auswahl,
- * Ergebnis bleibt für die Sitzung gespeichert). Selbst hinzugefügte Umgebungen werden nicht ausgeblendet.
+ * Nur Umgebungen, in denen die Person System Administrator oder System Customizer ist (Rollen direkt, über Teams
+ * oder Entra-Gruppen-Teams – erkannt an den Rechten „Anpassungen exportieren“ UND „importieren“).
+ *
+ * Kandidaten: BAP-Sichten (make.powerapps.com + als Admin) und Umgebungen aus Global Discovery, die in keiner BAP-Sicht
+ * stehen (z. B. reiner System Customizer ohne Maker-Rolle). Sparsam:
+ *  1. gemerkte Prüfergebnisse (24 h ohne Aufruf, bis 7 Tage als Startwert mit Neuprüfung im Hintergrund),
+ *  2. Global Discovery als Vorfilter (ein Aufruf, 4 h gemerkt): kein Dataverse-Benutzer → ausblenden,
+ *     System Administrator → anzeigen – beides ohne weiteren Aufruf und ohne die Person irgendwo anzulegen,
+ *  3. nur der Rest wird geprüft (höchstens 100 je Durchlauf).
+ * Selbst hinzugefügte Umgebungen werden nie ausgeblendet. Gemerkt werden nur tatsächlich geprüfte Ergebnisse.
  */
 export async function filterEnvironmentsByRole(
   factory: AadHttpClientFactory,
   pp: PowerPlatformService,
   userKey: string,
-  candidates: IEnvironment[],
-  opts: { force: boolean; isManual: (id: string) => boolean; onProgress?: (done: number, total: number) => void }
+  bapCandidates: IEnvironment[],
+  opts: {
+    /** „Umgebungen neu laden“: gemerkte Ergebnisse und Discovery ignorieren, alles neu prüfen */
+    force: boolean;
+    /** gemerkte, ältere Entscheidungen erneut prüfen (Hintergrund) */
+    recheckStale?: boolean;
+    isManual: (id: string) => boolean;
+    onProgress?: (done: number, total: number) => void;
+  }
 ): Promise<IRoleFilterResult> {
   let raw: string | undefined;
   try {
@@ -42,33 +59,43 @@ export async function filterEnvironmentsByRole(
     raw = undefined;
   }
   const cached = opts.force ? {} : readRoleCache(raw);
+  const discovery = await pp.getDiscovery(opts.force);
+  const index = buildDiscoveryIndex(discovery.list, !!discovery.error);
+  const candidates = index.usable
+    ? bapCandidates.concat(discoveryOnly(discovery.list, bapCandidates)).sort((a, b) => a.displayName.localeCompare(b.displayName, 'de'))
+    : bapCandidates;
+
   const decided: Record<string, RoleDecision | undefined> = {};
   const toCheck: IEnvironment[] = [];
-  const needsDiscovery = candidates.some(e => !opts.isManual(e.id) && !cached[e.id.toLowerCase()]);
-  const index = needsDiscovery ? await pp.getDiscoveryIndex() : undefined;
-
+  const unchecked: IEnvironment[] = [];
+  let staleCount = 0;
   candidates.forEach(env => {
     const id = env.id.toLowerCase();
+    const hit = cached[id];
     if (opts.isManual(env.id)) {
       decided[id] = 'allow';
-    } else if (cached[id]) {
-      decided[id] = cached[id];
-    } else {
-      const pre = index ? preDecide(env, index) : 'check';
-      if (pre === 'check') {
-        toCheck.push(env);
-      } else {
-        decided[id] = pre;
+      return;
+    }
+    const pre = preDecide(env, index);
+    if (pre === 'allow' || pre === 'deny') {
+      decided[id] = pre; // aus Discovery – kostet nichts, wird nicht gemerkt
+    } else if (hit && !(hit.stale && opts.recheckStale)) {
+      decided[id] = hit.d;
+      if (hit.stale) {
+        staleCount++;
       }
+    } else if (pre === 'skip') {
+      unchecked.push(env);
+    } else if (toCheck.length < MAX_CHECKS_PER_RUN) {
+      toCheck.push(env);
+    } else {
+      unchecked.push(env);
     }
   });
 
-  if (index && !index.usable && toCheck.length > MAX_CHECKS_WITHOUT_DISCOVERY) {
-    return { environments: candidates, candidates: candidates.length, checked: 0, unknown: toCheck.length, skipped: true };
-  }
-
   let done = 0;
   let unknown = 0;
+  const checkedDecisions: Record<string, RoleDecision> = {};
   if (opts.onProgress && toCheck.length > 0) {
     opts.onProgress(0, toCheck.length);
   }
@@ -77,12 +104,15 @@ export async function filterEnvironmentsByRole(
     let env = queue.shift();
     while (env) {
       const svc = DataverseService.get(factory, env.instanceUrl);
-      if (opts.force) {
+      if (opts.force || opts.recheckStale) {
         svc.clearAccessCache();
       }
-      const decision = await svc.checkAccess(ACCESS_PRIVILEGES).then(decideFromAccess, () => undefined);
-      decided[env.id.toLowerCase()] = decision;
-      if (!decision) {
+      const decision = await svc.checkCustomizerAccess().then(decideFromAccess, () => undefined);
+      const id = env.id.toLowerCase();
+      decided[id] = decision;
+      if (decision) {
+        checkedDecisions[id] = decision;
+      } else {
         unknown++;
       }
       done++;
@@ -98,26 +128,23 @@ export async function filterEnvironmentsByRole(
   }
   await Promise.all(workers);
 
-  // Eindeutige Entscheidungen merken (nicht die selbst hinzugefügten, nicht die unklaren)
-  const toStore: Record<string, RoleDecision> = {};
-  candidates.forEach(env => {
-    const id = env.id.toLowerCase();
-    const d = decided[id];
-    if (d && !opts.isManual(env.id)) {
-      toStore[id] = d;
-    }
-  });
   try {
-    localStorage.setItem(roleCacheKey(userKey), writeRoleCache(opts.force ? undefined : raw, toStore));
+    localStorage.setItem(roleCacheKey(userKey), writeRoleCache(opts.force ? undefined : raw, checkedDecisions));
   } catch {
     // Speicher nicht verfügbar – nächstes Mal neu prüfen
   }
 
+  const uncheckedIds = new Set(unchecked.map(e => e.id.toLowerCase()));
   return {
-    environments: candidates.filter(env => decided[env.id.toLowerCase()] !== 'deny'),
+    environments: candidates.filter(env => {
+      const id = env.id.toLowerCase();
+      return !uncheckedIds.has(id) && decided[id] !== 'deny';
+    }),
     candidates: candidates.length,
     checked: toCheck.length,
     unknown,
-    skipped: false
+    unchecked,
+    staleCount,
+    discoveryFailed: !!discovery.error
   };
 }

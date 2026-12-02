@@ -2,10 +2,9 @@ import { AadHttpClient, AadHttpClientFactory } from '@microsoft/sp-http';
 import { IConnection, IEnvironment } from '../models/types';
 import { requestJson } from './http';
 import {
-  checkViews, countAdminOnly, discoverySuggestions, envCacheKey, IBapEnvironment, IDiscoveryInstance, IEnvironmentList, mergeEnvironments,
+  checkViews, countAdminOnly, ENV_CACHE_FRESH_MS, envCacheKey, IBapEnvironment, IDiscoveryInstance, IEnvironmentList, mergeEnvironments,
   readEnvCache, ViewResult
 } from './environments';
-import { buildDiscoveryIndex, IDiscoveryIndex } from './environmentAccess';
 
 const POWERAPPS_RESOURCE = 'https://service.powerapps.com/';
 const BAP = 'https://api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform';
@@ -88,7 +87,7 @@ export class PowerPlatformService {
    * kein Durchlauf pro Umgebung), parallel abgefragt und zusammengeführt:
    *  - BAP Benutzer-Sicht: dieselben Umgebungen wie in make.powerapps.com (Maker-Rolle oder Dataverse-Rolle mit Zugriff).
    *  - BAP Admin-Sicht: Power-Platform-Admins sehen alle Umgebungen, andere nur die, die sie verwalten.
-   * Global Discovery gehört nicht in diese Liste (siehe getDiscoverySuggestions).
+   * Global Discovery und der Rollenfilter kommen danach (siehe getDiscovery und EnvironmentRoleFilter).
    * Zwischenspeicher je Benutzer im Browser: bis 4 h ohne Aufruf, bis 24 h sofort anzeigen (`stale` = bitte im Hintergrund erneuern).
    */
   public async getEnvironments(forceRefresh: boolean = false): Promise<IEnvironmentList & { stale: boolean; manualCount: number }> {
@@ -146,32 +145,50 @@ export class PowerPlatformService {
   }
 
   /**
-   * Vorschläge für „Umgebung fehlt?“ aus der Dataverse Global Discovery: Umgebungen, in denen die Person als
-   * Dataverse-Benutzer eingetragen ist und die nicht schon in der Liste stehen. Das heißt NICHT, dass sie dort
-   * Rechte hat – in Umgebungen ohne Sicherheitsgruppe ist jeder lizenzierte Benutzer eingetragen.
-   * Ein Aufruf je Sitzung, nur wenn der Dialog geöffnet wird.
+   * Dataverse Global Discovery: Umgebungen, in denen die Person als Dataverse-Benutzer eingetragen ist (mit
+   * IsUserSysAdmin). Grundlage des Rollenfilters. Je Person bis 4 Stunden im Browser gemerkt; `force` holt sie neu
+   * („Umgebungen neu laden“ nach einer Rollenvergabe). Fehler → leere Liste mit Fehlertext.
    */
-  public getDiscoverySuggestions(known: IEnvironment[]): Promise<{ environments: IEnvironment[]; error?: string }> {
-    return this._loadDiscovery().then(r => ({ environments: discoverySuggestions(r.list, known), error: r.error }));
-  }
-
-  /** Global Discovery als Vorfilter für die Rollenprüfung (ein Aufruf je Sitzung, geteilt mit den Vorschlägen). */
-  public getDiscoveryIndex(): Promise<IDiscoveryIndex> {
-    return this._loadDiscovery().then(r => buildDiscoveryIndex(r.list, !!r.error));
+  public getDiscovery(force: boolean = false): Promise<{ list: IDiscoveryInstance[]; error?: string }> {
+    const key = `pplf-solutiontransfer-discovery-v1|${(this._userKey || '').toLowerCase()}`;
+    if (force) {
+      this._discovery = undefined;
+    } else if (!this._discovery) {
+      try {
+        const raw = localStorage.getItem(key);
+        const parsed = raw ? JSON.parse(raw) as { time?: number; list?: IDiscoveryInstance[] } : undefined;
+        if (parsed && typeof parsed.time === 'number' && Array.isArray(parsed.list) &&
+          Date.now() - parsed.time >= 0 && Date.now() - parsed.time < ENV_CACHE_FRESH_MS) {
+          this._discovery = Promise.resolve({ list: parsed.list });
+        }
+      } catch {
+        // Speicher nicht verfügbar
+      }
+    }
+    if (!this._discovery) {
+      this._discovery = this._getDiscoveryInstances().then(list => {
+        const error = this.lastDiscoveryError;
+        if (!error) {
+          try {
+            // Nur die Felder speichern, die der Filter braucht
+            const slim = list.map(d => ({ EnvironmentId: d.EnvironmentId, Url: d.Url, FriendlyName: d.FriendlyName, UniqueName: d.UniqueName,
+              Region: d.Region, State: d.State, OrganizationType: d.OrganizationType, IsUserSysAdmin: d.IsUserSysAdmin }));
+            localStorage.setItem(key, JSON.stringify({ time: Date.now(), list: slim }));
+          } catch {
+            // egal
+          }
+        }
+        return { list, error };
+      });
+      this._discovery.then(r => { if (r.error) { this._discovery = undefined; } }, () => { this._discovery = undefined; });
+    }
+    return this._discovery;
   }
 
   /** Wurde die Umgebung über „Umgebung fehlt?“ selbst hinzugefügt? (wird nie ausgeblendet) */
   public isManual(environmentId: string): boolean {
     const id = (environmentId || '').toLowerCase();
     return this._readManual().some(e => e.id.toLowerCase() === id);
-  }
-
-  private _loadDiscovery(): Promise<{ list: IDiscoveryInstance[]; error?: string }> {
-    if (!this._discovery) {
-      this._discovery = this._getDiscoveryInstances().then(list => ({ list, error: this.lastDiscoveryError }));
-      this._discovery.then(r => { if (r.error) { this._discovery = undefined; } }, () => { this._discovery = undefined; });
-    }
-    return this._discovery;
   }
 
   /** Diagnose: Global Discovery einmal direkt aufrufen (Anzahl gefundener Umgebungen oder Fehler). */

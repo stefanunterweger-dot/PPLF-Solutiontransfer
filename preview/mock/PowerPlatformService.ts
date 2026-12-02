@@ -1,6 +1,5 @@
 /* Vorschau-Mock: 600 Environments wie im echten Tenant. */
 import { IConnection, IEnvironment } from '../../src/webparts/solutionTransfer/models/types';
-import { buildDiscoveryIndex, IDiscoveryIndex } from '../../src/webparts/solutionTransfer/services/environmentAccess';
 const wait = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
 const SKUS = ['Production', 'Sandbox', 'Developer', 'Sandbox', 'Developer', 'Trial'];
 const REGIONS = ['europe', 'europe', 'europe', 'unitedstates'];
@@ -21,20 +20,15 @@ export class PowerPlatformService {
   }
   public addManualEnvironment(env: IEnvironment): void { this._manual.push(env); }
   public isManual(id: string): boolean { return this._manual.some(e => e.id === id); }
-  /** Testfall Rollenfilter: Dataverse-Benutzer in den PPLF-Umgebungen und 12 weiteren, System Administrator nur in „PPLF Entwicklung“ */
-  public async getDiscoveryIndex(): Promise<IDiscoveryIndex> {
+  public async probeDiscovery(): Promise<{ ok: boolean; count: number; error?: string }> { await wait(300); return { ok: true, count: 16 }; }
+  /** Testfall Rollenfilter: Dataverse-Benutzer in den PPLF-Umgebungen, 12 weiteren und einer nur über Discovery; System Administrator nur in „PPLF Entwicklung“ */
+  public async getDiscovery(): Promise<{ list: { EnvironmentId?: string; Url?: string; FriendlyName?: string; State?: number; IsUserSysAdmin?: boolean; OrganizationType?: number }[]; error?: string }> {
     await wait(300);
     const member = [...named, ...generated.slice(0, 12)];
-    return buildDiscoveryIndex(member.map(e => ({ EnvironmentId: e.id, Url: e.instanceUrl, FriendlyName: e.displayName, State: 0, IsUserSysAdmin: e.id === 'env-dev' })), false);
-  }
-  public async probeDiscovery(): Promise<{ ok: boolean; count: number; error?: string }> { await wait(300); return { ok: true, count: 42 }; }
-  public async getDiscoverySuggestions(known: IEnvironment[]): Promise<{ environments: IEnvironment[]; error?: string }> {
-    await wait(500);
-    const ids = new Set(known.map(e => e.id));
-    return { environments: [
-      { id: 'disco-1', displayName: 'HR Fachbereich (nur Customizer)', sku: 'Sandbox', region: 'europe', instanceUrl: 'https://hr-fach.crm4.dynamics.com', isDefault: false, isManaged: false },
-      { id: 'disco-2', displayName: 'Kulturbuddy Produktion', sku: 'Production', region: 'europe', instanceUrl: 'https://kultur.crm4.dynamics.com', isDefault: false, isManaged: false }
-    ].filter(e => !ids.has(e.id)) };
+    return { list: [
+      ...member.map(e => ({ EnvironmentId: e.id, Url: e.instanceUrl, FriendlyName: e.displayName, State: 0, IsUserSysAdmin: e.id === 'env-dev' })),
+      { EnvironmentId: 'disco-1', Url: 'https://hr-fach.crm4.dynamics.com', FriendlyName: 'HR Fachbereich (nur Customizer)', State: 0, OrganizationType: 5 }
+    ] };
   }
   private _calls = 0;
   public async getConnections(): Promise<IConnection[]> {

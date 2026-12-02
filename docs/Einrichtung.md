@@ -1,6 +1,6 @@
 # Einrichtung – was vorbereitet werden muss
 
-Checkliste für die Inbetriebnahme des Webparts **PPLF Solution Transfer** (Version 1.2.2.0).
+Checkliste für die Inbetriebnahme des Webparts **PPLF Solution Transfer** (Version 1.2.3.0).
 Alles läuft **im Namen der angemeldeten Person** über **delegierte** Berechtigungen – keine eigene App-Registrierung,
 kein Client Secret, keine Anwendungsberechtigungen, keine CoE-Tabellen.
 
@@ -30,7 +30,7 @@ Das Webpart braucht genau zwei **delegierte** Berechtigungen für den SharePoint
 
 | API | Berechtigung | Wofür |
 |---|---|---|
-| **Dynamics CRM** | `user_impersonation` | Dataverse Web API aller Umgebungen (Solutions, Export, Import, Rechte) und – laut Microsoft-Doku mit derselben Berechtigung – Dataverse Global Discovery (Vorschläge im Dialog „Umgebung fehlt?“; im Mandanten mit der Diagnose bestätigen, Schritt 6) |
+| **Dynamics CRM** | `user_impersonation` | Dataverse Web API aller Umgebungen (Solutions, Export, Import, Rechte) und – laut Microsoft-Doku mit derselben Berechtigung – Dataverse Global Discovery (Vorfilter der Umgebungsliste; im Mandanten mit der Diagnose bestätigen, Schritt 6) |
 | **PowerApps Service** | `User` | Umgebungsliste (BAP-API) und Verbindungen im Ziel |
 
 **Erst prüfen, ob schon vorhanden:** Andere SPFx-Lösungen (z. B. das CoE Cockpit) haben diese Berechtigungen oft schon erteilt – sie gelten mandantenweit für alle SPFx-Lösungen.
@@ -83,10 +83,10 @@ Das ist die einzige laufende Aufgabe – sie liegt bei den Power-Platform- bzw. 
 |---|---|---|
 | Quelle und Ziel | **System Customizer** | Solutions lesen, exportieren, importieren; bei Flow/App/Agent die Hilfs-Lösung in der Quelle anlegen und löschen |
 | Ziel | **System Administrator** | nur wenn die Solution Plug-ins oder Sicherheitsrollen enthält |
-| optional | **Environment Maker** | nicht nötig für das Webpart (nur zum Bauen von Apps und Flows) |
+| optional | **Environment Maker** | für das Webpart nicht nötig – Umgebungen mit System-Customizer-Rolle findet es über Global Discovery |
 
 - Empfehlung: je Umgebung eine **Entra-Gruppe mit Gruppen-Team** und diesen Rollen.
-- Die Auswahl zeigt **nur Umgebungen, in denen die Person System Administrator oder System Customizer ist** (direkt oder über Team/Entra-Gruppen-Team). Beim ersten Öffnen prüft das Webpart das einmal (Fortschrittsanzeige), danach 24 Stunden aus dem Browser-Speicher. Nach einer neuen Rollenvergabe: oben rechts „Umgebungen neu laden“. Fehlt eine Umgebung trotzdem (z. B. Rolle über eine Entra-Gruppe, Umgebung aber noch nie geöffnet), hilft „Umgebung fehlt?“.
+- Die Auswahl zeigt **nur Umgebungen, in denen die Person System Administrator oder System Customizer ist** (direkt oder über Team/Entra-Gruppen-Team). Beim ersten Öffnen prüft das Webpart das einmal (Fortschrittsanzeige), danach kommt das Ergebnis aus dem Browser-Speicher und wird im Hintergrund aufgefrischt. Nach einer neuen Rollenvergabe: oben rechts „Umgebungen neu laden“. Fehlt eine Umgebung trotzdem (Rolle über eine Entra-Gruppe, Umgebung aber noch nie geöffnet – dann ist man dort noch kein Dataverse-Benutzer), hilft „Umgebung fehlt?“ mit der Umgebungs-URL.
 - Verbindungen im Ziel legen die Benutzer selbst an (Knopf „Verbindung anlegen“).
 
 ## 6. Erster Test im Mandanten
@@ -96,7 +96,7 @@ Alle bisherigen Tests liefen mit Testdaten. Bitte einmal live prüfen:
 1. Diagnosemodus einschalten (Schritt 4). Der Reiter **„Diagnose“** erscheint nur für Personen, die die Website verwalten dürfen.
 2. Eine **Entwicklungs-Umgebung** wählen → **„Lesetests ausführen“**. Wichtig sind:
    - *Zugriff und Solution-Rechte* → grün
-   - *Dataverse Global Discovery* → grün (sonst: „Umgebung fehlt?“ zeigt keine Vorschläge, fehlende Umgebungen per URL hinzufügen – das Webpart funktioniert trotzdem)
+   - *Dataverse Global Discovery* → grün. Sonst prüft die Umgebungsliste nur Umgebungen aus make.powerapps.com einzeln (mehr Aufrufe), und Umgebungen, die man nur als Admin verwaltet, erscheinen nicht automatisch (über „Umgebung fehlt?“ wählbar).
    - *Power-Automate-API* und *PowerApps-API* → Ergebnis notieren (Grundlage für Etappe 2 und 3)
 3. Optional **„Schreibtest ausführen“** (legt in der Umgebung kurz eine Hilfs-Lösung an und löscht sie wieder).
 4. Mit **„Ergebnis kopieren“** das Ergebnis sichern und weitergeben.
@@ -106,5 +106,5 @@ Alle bisherigen Tests liefen mit Testdaten. Bitte einmal live prüfen:
 ## Gut zu wissen
 
 - **Netzwerk:** Die Browser der Benutzer müssen `api.bap.microsoft.com`, `api.powerapps.com`, `globaldisco.crm.dynamics.com` und die Dataverse-Adressen (`*.crm*.dynamics.com`) erreichen. Das ist bei Power-Platform-Nutzung normalerweise schon der Fall.
-- **Browser-Speicher je Person** (für weniger Aufrufe): Umgebungsliste (Namen und Adressen) und Merker „kein Zugriff“ werden höchstens 24 Stunden verwendet; die Einträge bleiben im Browser, bis sie beim nächsten Laden ersetzt bzw. aufgeräumt oder die Websitedaten gelöscht werden. Der Vorname für die Begrüßung gilt nur für die Sitzung. Keine Inhalte aus Solutions, keine Zugangsdaten.
+- **Browser-Speicher je Person** (für weniger Aufrufe): Umgebungsliste (Namen und Adressen) und Global-Discovery-Antwort bis 24 bzw. 4 Stunden, Ergebnis der Rollenprüfung je Umgebung (erlaubt/nicht erlaubt) bis 7 Tage als Startwert (nach 24 Stunden im Hintergrund neu geprüft), Merker „kein Zugriff“ bis 24 Stunden. Die Einträge bleiben im Browser, bis sie ersetzt bzw. aufgeräumt oder die Websitedaten gelöscht werden. Der Vorname für die Begrüßung gilt nur für die Sitzung. Keine Inhalte aus Solutions, keine Zugangsdaten.
 - **Was nicht nötig ist:** keine App-Registrierung, kein Client Secret, keine Anwendungsberechtigungen, kein CoE Starter Kit, keine Power-Automate-Flows im Hintergrund, keine Premium-Lizenz für das Webpart selbst.

@@ -41,10 +41,12 @@ export function buildDiscoveryIndex(list: IDiscoveryInstance[] | undefined, fail
  * - nicht in Discovery → die Person ist dort kein Dataverse-Benutzer → keine Rolle → ausblenden
  * - Discovery meldet System Administrator → anzeigen
  * - sonst → Rechte in der Umgebung prüfen
+ * Ohne nutzbare Discovery: Umgebungen aus der Maker-Sicht prüfen; solche, die nur über die Admin-Sicht kommen,
+ * nicht anfassen (die Prüfung würde die Person dort ggf. als Benutzer anlegen) → 'skip' (nicht geprüft).
  */
-export function preDecide(env: IEnvironment, index: IDiscoveryIndex): RoleDecision | 'check' {
+export function preDecide(env: IEnvironment, index: IDiscoveryIndex): RoleDecision | 'check' | 'skip' {
   if (!index.usable) {
-    return 'check';
+    return env.viaAdminOnly ? 'skip' : 'check';
   }
   const d = index.byId[env.id.toLowerCase()] || index.byUrl[urlKey(env.instanceUrl)];
   if (!d) {
@@ -57,9 +59,10 @@ export function preDecide(env: IEnvironment, index: IDiscoveryIndex): RoleDecisi
 }
 
 /**
- * Entscheidung aus der Rechteprüfung: System Administrator und System Customizer haben beide
- * „Anpassungen exportieren“ und „Anpassungen importieren“. Unklare Ergebnisse (Fehler, Rechte unbekannt) → undefined
- * (Umgebung bleibt sichtbar, wird aber nicht gemerkt – lieber anzeigen als wegen eines kurzen Fehlers verstecken).
+ * Entscheidung aus der Rechteprüfung: System Administrator und System Customizer haben BEIDE Rechte
+ * „Anpassungen exportieren“ und „Anpassungen importieren“ – nur dann wird die Umgebung angezeigt.
+ * Unklare Ergebnisse (Fehler, Rechte unbekannt) → undefined (Umgebung bleibt sichtbar, wird aber nicht gemerkt –
+ * lieber anzeigen als wegen eines kurzen Fehlers verstecken; die Rechte prüft das Webpart bei der Auswahl ohnehin).
  */
 export function decideFromAccess(check: IAccessCheck | undefined): RoleDecision | undefined {
   if (!check) {
@@ -73,24 +76,34 @@ export function decideFromAccess(check: IAccessCheck | undefined): RoleDecision 
   }
   const exp = check.privileges.prvExportCustomization;
   const imp = check.privileges.prvImportCustomization;
-  if (exp === true || imp === true) {
+  if (exp === true && imp === true) {
     return 'allow';
   }
-  if (exp === false && imp === false) {
+  if (exp === false || imp === false) {
     return 'deny';
   }
   return undefined;
 }
 
-/** Gemerkte Entscheidungen je Person (24 Stunden; „Umgebungen neu laden“ prüft neu). */
-export const ROLE_CACHE_MS = 24 * 60 * 60 * 1000;
+/**
+ * Gemerkte Entscheidungen je Person: bis 24 Stunden ohne Aufruf, danach bis 7 Tage sofort verwendet und still im
+ * Hintergrund neu geprüft. „Umgebungen neu laden“ prüft alles neu.
+ */
+export const ROLE_FRESH_MS = 24 * 60 * 60 * 1000;
+export const ROLE_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface ICachedRole {
+  d: RoleDecision;
+  /** älter als 24 Stunden → im Hintergrund neu prüfen */
+  stale: boolean;
+}
 
 export function roleCacheKey(user: string): string {
   return `pplf-solutiontransfer-envroles-v1|${(user || '').toLowerCase()}`;
 }
 
-export function readRoleCache(raw: string | undefined, now: number = Date.now()): Record<string, RoleDecision> {
-  const result: Record<string, RoleDecision> = {};
+export function readRoleCache(raw: string | undefined, now: number = Date.now()): Record<string, ICachedRole> {
+  const result: Record<string, ICachedRole> = {};
   if (!raw) {
     return result;
   }
@@ -98,8 +111,8 @@ export function readRoleCache(raw: string | undefined, now: number = Date.now())
     const parsed = JSON.parse(raw) as Record<string, { d?: unknown; t?: unknown }>;
     Object.keys(parsed || {}).forEach(id => {
       const e = parsed[id];
-      if (e && (e.d === 'allow' || e.d === 'deny') && typeof e.t === 'number' && now - e.t >= 0 && now - e.t < ROLE_CACHE_MS) {
-        result[id] = e.d;
+      if (e && (e.d === 'allow' || e.d === 'deny') && typeof e.t === 'number' && now - e.t >= 0 && now - e.t < ROLE_MAX_MS) {
+        result[id] = { d: e.d, stale: now - e.t >= ROLE_FRESH_MS };
       }
     });
   } catch {
@@ -108,7 +121,7 @@ export function readRoleCache(raw: string | undefined, now: number = Date.now())
   return result;
 }
 
-/** Neue Entscheidungen zu gültigen alten dazuschreiben (alte behalten ihren Zeitpunkt). */
+/** Neue (frisch geprüfte) Entscheidungen zu gültigen alten dazuschreiben – geprüfte bekommen den aktuellen Zeitpunkt. */
 export function writeRoleCache(raw: string | undefined, decisions: Record<string, RoleDecision>, now: number = Date.now()): string {
   let old: Record<string, { d: RoleDecision; t: number }> = {};
   try {
@@ -119,13 +132,12 @@ export function writeRoleCache(raw: string | undefined, decisions: Record<string
   const next: Record<string, { d: RoleDecision; t: number }> = {};
   Object.keys(old || {}).forEach(id => {
     const e = old[id];
-    if (e && (e.d === 'allow' || e.d === 'deny') && typeof e.t === 'number' && now - e.t >= 0 && now - e.t < ROLE_CACHE_MS) {
+    if (e && (e.d === 'allow' || e.d === 'deny') && typeof e.t === 'number' && now - e.t >= 0 && now - e.t < ROLE_MAX_MS) {
       next[id] = e;
     }
   });
   Object.keys(decisions).forEach(id => {
-    const prev = next[id];
-    next[id] = prev && prev.d === decisions[id] ? prev : { d: decisions[id], t: now };
+    next[id] = { d: decisions[id], t: now };
   });
   return JSON.stringify(next);
 }

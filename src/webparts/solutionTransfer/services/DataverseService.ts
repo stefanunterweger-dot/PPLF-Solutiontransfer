@@ -541,6 +541,59 @@ export class DataverseService {
     this._accessCache.clear();
   }
 
+  /**
+   * Schlanke Prüfung für die Umgebungsliste: Hat die Person „Anpassungen exportieren“ und „importieren“
+   * (System Administrator/System Customizer)? Zwei Aufrufe (WhoAmI, gecacht + eine Sammelabfrage), ohne accessmode und
+   * ohne Einzel-Rückfall. Liegt schon eine vollständige Rechteprüfung dieser Sitzung vor, wird diese genutzt.
+   */
+  public checkCustomizerAccess(): Promise<IAccessCheck> {
+    const names = ['prvExportCustomization', 'prvImportCustomization'];
+    let full: Promise<IAccessCheck> | undefined;
+    this._accessCache.forEach((p, key) => {
+      if (!full && key.indexOf('prvExportCustomization') >= 0 && key.indexOf('prvImportCustomization') >= 0) {
+        full = p;
+      }
+    });
+    if (full) {
+      return full;
+    }
+    let p = this._accessCache.get('lean');
+    if (!p) {
+      p = this._checkCustomizerAccess(names);
+      this._accessCache.set('lean', p);
+      p.then(r => { if (r.status === 'error') { this._accessCache.delete('lean'); } }, () => this._accessCache.delete('lean'));
+    }
+    return p;
+  }
+
+  private async _checkCustomizerAccess(names: string[]): Promise<IAccessCheck> {
+    const privileges: Record<string, boolean | undefined> = {};
+    let userId: string;
+    try {
+      userId = await this.getUserId();
+    } catch (e) {
+      const err = e as ApiError;
+      if (isApiError(err) && (err.status === 401 || err.status === 403 || (err.code || '').toLowerCase() === '0x80072560')) {
+        return { status: 'noAccess', message: 'Kein Zugriff', privileges };
+      }
+      return { status: 'error', message: err && err.message ? err.message : String(e), privileges };
+    }
+    try {
+      const alias = encodeURIComponent(JSON.stringify(names));
+      const res = await this._get<{ RolePrivileges?: { PrivilegeName?: string }[] }>(
+        `systemusers(${userId})/Microsoft.Dynamics.CRM.RetrieveUserSetOfPrivilegesByNames(PrivilegeNames=@p1)?@p1=${alias}`);
+      const rows = res.RolePrivileges || [];
+      if (rows.length > 0 && rows.some(r => !r.PrivilegeName)) {
+        return { status: 'error', message: 'Antwort ohne PrivilegeName', privileges };
+      }
+      const held = new Set(rows.map(r => (r.PrivilegeName || '').toLowerCase()));
+      names.forEach(n => { privileges[n] = held.has(n.toLowerCase()); });
+      return { status: 'ok', privileges };
+    } catch (e) {
+      return { status: 'error', message: e instanceof Error ? e.message : String(e), privileges };
+    }
+  }
+
   private async _checkAccess(privilegeNames: string[]): Promise<IAccessCheck> {
     const unknown: Record<string, boolean | undefined> = {};
     privilegeNames.forEach(n => { unknown[n] = undefined; });

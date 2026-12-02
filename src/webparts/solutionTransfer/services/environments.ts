@@ -110,9 +110,14 @@ function hasDataverse(e: IBapEnvironment): boolean {
  */
 export function mergeEnvironments(admin: IBapEnvironment[], user: IBapEnvironment[]): IEnvironment[] {
   const byId = new Map<string, IEnvironment>();
-  [...user, ...admin].filter(hasDataverse).forEach(e => {
+  user.filter(hasDataverse).forEach(e => {
     if (!byId.has(e.name.toLowerCase())) {
       byId.set(e.name.toLowerCase(), mapBapEnvironment(e));
+    }
+  });
+  admin.filter(hasDataverse).forEach(e => {
+    if (!byId.has(e.name.toLowerCase())) {
+      byId.set(e.name.toLowerCase(), { ...mapBapEnvironment(e), viaAdminOnly: true });
     }
   });
   return Array.from(byId.values()).sort((a, b) => a.displayName.localeCompare(b.displayName, 'de'));
@@ -132,10 +137,10 @@ export function countAdminOnly(admin: IBapEnvironment[], user: IBapEnvironment[]
 }
 
 /**
- * Global Discovery → Vorschläge für „Umgebung fehlt?“: nur aktive Instanzen mit sicherer https-Adresse,
- * ohne Umgebungen, die schon in der Liste stehen.
+ * Global Discovery → zusätzliche Kandidaten, die in keiner BAP-Sicht stehen (z. B. reine System Customizer ohne
+ * Maker-Rolle): nur aktive Instanzen mit sicherer https-Adresse, ohne bereits bekannte Umgebungen.
  */
-export function discoverySuggestions(discovery: IDiscoveryInstance[], known: IEnvironment[]): IEnvironment[] {
+export function discoveryOnly(discovery: IDiscoveryInstance[], known: IEnvironment[]): IEnvironment[] {
   const ids = new Set(known.map(e => e.id.toLowerCase()));
   const urls = new Set(known.map(e => e.instanceUrl.toLowerCase().replace(/\/+$/, '')));
   const byId = new Map<string, IEnvironment>();
@@ -153,7 +158,8 @@ export function discoverySuggestions(discovery: IDiscoveryInstance[], known: IEn
       region: d.Region || '',
       instanceUrl: url,
       isDefault: false,
-      isManaged: false
+      isManaged: false,
+      viaDiscovery: true
     });
   });
   return Array.from(byId.values()).sort((a, b) => a.displayName.localeCompare(b.displayName, 'de'));

@@ -110,14 +110,19 @@ function writeNoAccess(user: string, ids: Set<string>): void {
   }
 }
 
+interface IEnvFilterInfo { candidates: number; unknown: number; unchecked: number; discoveryFailed: boolean }
+
 /** Erklärung an der Umgebungsanzahl: welche Umgebungen angezeigt werden. */
-function environmentHint(total: number, info: { candidates: number; unknown: number; skipped: boolean }): string {
-  if (info.skipped) {
-    return `${total} Umgebungen – deine Rollen konnten nicht vorab geprüft werden, daher werden alle angezeigt. Die Rechte prüft das Webpart bei der Auswahl.`;
-  }
-  let text = `${total} Umgebungen, in denen du System Administrator oder System Customizer bist (geprüft: ${info.candidates} Umgebungen mit Dataverse aus make.powerapps.com bzw. als Admin).`;
+function environmentHint(total: number, info: IEnvFilterInfo): string {
+  let text = `${total} Umgebungen, in denen du System Administrator oder System Customizer bist (aus ${info.candidates} Umgebungen mit Dataverse, auf die du Zugriff hast).`;
   if (info.unknown > 0) {
     text += ` Bei ${info.unknown} war die Prüfung gerade nicht möglich – sie werden vorsichtshalber angezeigt.`;
+  }
+  if (info.unchecked > 0) {
+    text += ` ${info.unchecked} weitere sind noch nicht geprüft – du findest sie unter „Umgebung fehlt?“.`;
+  }
+  if (info.discoveryFailed) {
+    text += ' Hinweis: Die Vorabprüfung (Global Discovery) war nicht erreichbar.';
   }
   return `${text} Neue Rolle bekommen? Oben rechts „Umgebungen neu laden“.`;
 }
@@ -161,8 +166,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   // Environments
   const [environments, setEnvironments] = React.useState<IEnvironment[]>([]);
   // Rollenfilter: alle Kandidaten (BAP), Ergebnis-Infos und Fortschritt der ersten Prüfung
-  const [allCandidates, setAllCandidates] = React.useState<IEnvironment[]>([]);
-  const [envFilterInfo, setEnvFilterInfo] = React.useState<{ candidates: number; unknown: number; skipped: boolean }>({ candidates: 0, unknown: 0, skipped: false });
+  const [uncheckedEnvs, setUncheckedEnvs] = React.useState<IEnvironment[]>([]);
+  const [envFilterInfo, setEnvFilterInfo] = React.useState<IEnvFilterInfo>({ candidates: 0, unknown: 0, unchecked: 0, discoveryFailed: false });
   const [envProgress, setEnvProgress] = React.useState<{ done: number; total: number }>();
   const [envLoading, setEnvLoading] = React.useState(true);
   const [envError, setEnvError] = React.useState<string>();
@@ -294,25 +299,36 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       setAccessReload(x => x + 1);
     }
     // Nur Umgebungen zeigen, in denen die Person System Administrator oder System Customizer ist
-    const applyRoleFilter = (candidates: IEnvironment[], forceRoles: boolean, showProgress: boolean): Promise<void> =>
+    const applyRoleFilter = (candidates: IEnvironment[], mode: { force: boolean; recheckStale: boolean; showProgress: boolean }): Promise<number> =>
       filterEnvironmentsByRole(aadHttpClientFactory, powerPlatform, props.userLogin, candidates, {
-        force: forceRoles,
+        force: mode.force,
+        recheckStale: mode.recheckStale,
         isManual: id => powerPlatform.isManual(id),
-        onProgress: showProgress ? (done, total) => { if (gen === envGenRef.current) { setEnvProgress({ done, total }); } } : undefined
+        onProgress: mode.showProgress ? (done, total) => { if (gen === envGenRef.current) { setEnvProgress({ done, total }); } } : undefined
       }).then(f => {
         if (gen === envGenRef.current) {
-          setAllCandidates(candidates);
-          setEnvironments(f.environments);
-          setEnvFilterInfo({ candidates: f.candidates, unknown: f.unknown, skipped: f.skipped });
+          setUncheckedEnvs(f.unchecked);
+          // Inzwischen über „Umgebung fehlt?“ hinzugefügte Umgebungen nicht verlieren
+          setEnvironments(prev => {
+            const keep = prev.filter(e => powerPlatform.isManual(e.id) && !f.environments.some(x => x.id.toLowerCase() === e.id.toLowerCase()));
+            return keep.length ? [...f.environments, ...keep].sort((a, b) => a.displayName.localeCompare(b.displayName, 'de')) : f.environments;
+          });
+          setEnvFilterInfo({ candidates: f.candidates, unknown: f.unknown, unchecked: f.unchecked.length, discoveryFailed: f.discoveryFailed });
         }
+        return f.staleCount;
       });
     powerPlatform.getEnvironments(force)
-      .then(r => applyRoleFilter(r.environments, force, true).then(() => {
+      .then(r => applyRoleFilter(r.environments, { force, recheckStale: false, showProgress: true }).then(staleCount => {
+        if (gen !== envGenRef.current) {
+          return;
+        }
+        // Liste bzw. gemerkte Rollen älter als 4 h bzw. 24 h: sofort gezeigt, still im Hintergrund erneuern
         if (r.stale) {
-          // Liste aus dem Zwischenspeicher sofort zeigen und still im Hintergrund erneuern (gemerkte Rollen gelten weiter)
           powerPlatform.getEnvironments(true)
-            .then(fresh => gen === envGenRef.current ? applyRoleFilter(fresh.environments, false, false) : undefined)
+            .then(fresh => gen === envGenRef.current ? applyRoleFilter(fresh.environments, { force: false, recheckStale: staleCount > 0, showProgress: false }) : 0)
             .catch(() => undefined);
+        } else if (staleCount > 0) {
+          applyRoleFilter(r.environments, { force: false, recheckStale: true, showProgress: false }).catch(() => undefined);
         }
       }))
       .catch(e => { if (gen === envGenRef.current) { setEnvError(errorMessage(e)); } })
@@ -1815,7 +1831,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       <AddEnvironmentDialog
         hidden={!addEnvFor}
         factory={aadHttpClientFactory}
-        loadSuggestions={() => powerPlatform.getDiscoverySuggestions(allCandidates.length > 0 ? allCandidates : environments)}
+        loadSuggestions={() => Promise.resolve({ environments: uncheckedEnvs.filter(u => !environments.some(e => e.id.toLowerCase() === u.id.toLowerCase())) })}
         onDismiss={() => setAddEnvFor(undefined)}
         onAdded={env => {
           powerPlatform.addManualEnvironment(env);

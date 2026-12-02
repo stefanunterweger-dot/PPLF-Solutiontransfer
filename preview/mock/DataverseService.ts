@@ -60,6 +60,7 @@ export class DataverseService {
     return { status: 'ok', accessMode: 0, privileges: all };
   }
   public clearAccessCache(): void { /* */ }
+  public checkCustomizerAccess(): Promise<IAccessCheck> { return this.checkAccess(['prvExportCustomization', 'prvImportCustomization']); }
   public async getOrganizationInfo(): Promise<{ environmentId: string; friendlyName: string; uniqueName: string }> {
     await wait(500);
     const host = this.instanceUrl.replace('https://', '').split('.')[0];

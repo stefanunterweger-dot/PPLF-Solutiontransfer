@@ -9,7 +9,7 @@ jest.mock('@microsoft/sp-http', () => ({
 import { MAX_RETRIES, pollDelayMs, PromiseCache, retryDelayMs, shouldRetry } from './throttle';
 import { parseFlowConnections } from './flowConnections';
 import {
-  checkViews, countAdminOnly, discoverySuggestions, envCacheKey, IBapEnvironment, mergeEnvironments, readEnvCache, skuFromOrganizationType
+  checkViews, countAdminOnly, discoveryOnly, envCacheKey, IBapEnvironment, mergeEnvironments, readEnvCache, skuFromOrganizationType
 } from './environments';
 const http = require('./http') as typeof import('./http');
 const preflight = require('./PreflightService') as typeof import('./PreflightService');
@@ -159,9 +159,9 @@ describe('Umgebungsliste', () => {
     expect(countAdminOnly(admin, user)).toBe(1);
   });
 
-  it('schlägt Discovery-Umgebungen nur für „Umgebung fehlt?“ vor (ohne bekannte, unsichere oder deaktivierte)', () => {
+  it('ergänzt Discovery-Umgebungen, die in keiner BAP-Sicht stehen (ohne bekannte, unsichere oder deaktivierte)', () => {
     const known = mergeEnvironments([], [bap('a', 'https://a.crm4.dynamics.com')]);
-    const list = discoverySuggestions([
+    const list = discoveryOnly([
       { EnvironmentId: 'a', Url: 'https://a.crm4.dynamics.com', FriendlyName: 'doppelt' },
       { EnvironmentId: 'z', Url: 'https://A.crm4.dynamics.com/', FriendlyName: 'gleiche Adresse' },
       { EnvironmentId: 'c', Url: 'https://c.crm4.dynamics.com/', FriendlyName: 'Nur Customizer', OrganizationType: 5, State: 0 },
@@ -172,6 +172,7 @@ describe('Umgebungsliste', () => {
     expect(list.map(e => e.id)).toEqual(['c']);
     expect(list[0].sku).toBe('Sandbox');
     expect(list[0].instanceUrl).toBe('https://c.crm4.dynamics.com');
+    expect(list[0].viaDiscovery).toBe(true);
   });
 
   it('nutzt den Zwischenspeicher 4 h ohne Aufruf, bis 24 h mit Erneuerung im Hintergrund', () => {
@@ -362,8 +363,8 @@ describe('Dataverse-Dienst', () => {
 
 describe('Rollenfilter der Umgebungsliste', () => {
   const ea = require('./environmentAccess') as typeof import('./environmentAccess');
-  const env = (id: string, url: string): import('../models/types').IEnvironment =>
-    ({ id, displayName: id, sku: 'Sandbox', region: 'europe', instanceUrl: url, isDefault: false, isManaged: false });
+  const env = (id: string, url: string, viaAdminOnly?: boolean): import('../models/types').IEnvironment =>
+    ({ id, displayName: id, sku: 'Sandbox', region: 'europe', instanceUrl: url, isDefault: false, isManaged: false, viaAdminOnly });
 
   it('entscheidet über Global Discovery vorab: kein Benutzer = ausblenden, System Administrator = anzeigen, sonst prüfen', () => {
     const index = ea.buildDiscoveryIndex([
@@ -375,71 +376,102 @@ describe('Rollenfilter der Umgebungsliste', () => {
     expect(ea.preDecide(env('andere-id', 'https://member.crm4.dynamics.com'), index)).toBe('check');
     expect(ea.preDecide(env('fremd', 'https://fremd.crm4.dynamics.com'), index)).toBe('deny');
     expect(ea.preDecide(env('aus', 'https://aus.crm4.dynamics.com'), index)).toBe('deny');
-    // Discovery fehlgeschlagen oder leer → kein Vorfilter, alles prüfen
-    expect(ea.preDecide(env('fremd', 'https://fremd.crm4.dynamics.com'), ea.buildDiscoveryIndex([], false))).toBe('check');
+    // Discovery fehlgeschlagen oder leer → Maker-Sicht prüfen, nur-Admin-Umgebungen nicht anfassen
+    const none = ea.buildDiscoveryIndex([], false);
+    expect(ea.preDecide(env('fremd', 'https://fremd.crm4.dynamics.com'), none)).toBe('check');
+    expect(ea.preDecide(env('nuradmin', 'https://nuradmin.crm4.dynamics.com', true), none)).toBe('skip');
     expect(ea.preDecide(env('admin', 'https://admin.crm4.dynamics.com'), ea.buildDiscoveryIndex([{ EnvironmentId: 'admin', IsUserSysAdmin: true }], true))).toBe('check');
   });
 
-  it('erkennt System Administrator/Customizer an „Anpassungen exportieren/importieren“', () => {
+  it('verlangt BEIDE Rechte (Anpassungen exportieren UND importieren), wie System Administrator und System Customizer', () => {
     expect(ea.decideFromAccess({ status: 'ok', privileges: { prvExportCustomization: true, prvImportCustomization: true } })).toBe('allow');
+    expect(ea.decideFromAccess({ status: 'ok', privileges: { prvExportCustomization: true, prvImportCustomization: false } })).toBe('deny');
     expect(ea.decideFromAccess({ status: 'ok', privileges: { prvExportCustomization: false, prvImportCustomization: false } })).toBe('deny');
     expect(ea.decideFromAccess({ status: 'noAccess', privileges: {} })).toBe('deny');
     // unklar → nicht ausblenden
     expect(ea.decideFromAccess({ status: 'error', privileges: {} })).toBeUndefined();
-    expect(ea.decideFromAccess({ status: 'ok', privileges: { prvExportCustomization: false } })).toBeUndefined();
+    expect(ea.decideFromAccess({ status: 'ok', privileges: { prvExportCustomization: true } })).toBeUndefined();
   });
 
-  it('merkt Entscheidungen 24 Stunden, ohne sie bei jeder Runde zu verlängern', () => {
+  it('merkt Prüfergebnisse 24 h ohne Aufruf, danach bis 7 Tage als Startwert mit Neuprüfung', () => {
     const t0 = Date.parse('2026-12-02T08:00:00Z');
     const raw1 = ea.writeRoleCache(undefined, { a: 'allow', b: 'deny' }, t0);
-    expect(ea.readRoleCache(raw1, t0 + 3600000)).toEqual({ a: 'allow', b: 'deny' });
-    const raw2 = ea.writeRoleCache(raw1, { a: 'allow' }, t0 + 20 * 3600000);
-    // a behält den alten Zeitpunkt → nach 25 h abgelaufen
-    expect(ea.readRoleCache(raw2, t0 + 25 * 3600000)).toEqual({});
+    expect(ea.readRoleCache(raw1, t0 + 3600000)).toEqual({ a: { d: 'allow', stale: false }, b: { d: 'deny', stale: false } });
+    expect(ea.readRoleCache(raw1, t0 + 30 * 3600000)).toEqual({ a: { d: 'allow', stale: true }, b: { d: 'deny', stale: true } });
+    expect(ea.readRoleCache(raw1, t0 + 8 * 24 * 3600000)).toEqual({});
+    // erneut geprüft → neuer Zeitpunkt
+    const raw2 = ea.writeRoleCache(raw1, { a: 'deny' }, t0 + 30 * 3600000);
+    expect(ea.readRoleCache(raw2, t0 + 31 * 3600000).a).toEqual({ d: 'deny', stale: false });
     expect(ea.readRoleCache('{kaputt', t0)).toEqual({});
     expect(ea.roleCacheKey('Max@Contoso.com')).toBe(ea.roleCacheKey('max@contoso.com'));
   });
 });
 
 describe('Rollenfilter – Ablauf und Aufrufe', () => {
-  const ea = require('./environmentAccess') as typeof import('./environmentAccess');
   const rf = require('./EnvironmentRoleFilter') as typeof import('./EnvironmentRoleFilter');
-  const env = (id: string): import('../models/types').IEnvironment =>
-    ({ id, displayName: id, sku: 'Sandbox', region: 'europe', instanceUrl: `https://${id}-rf.crm4.dynamics.com`, isDefault: false, isManaged: false });
+  const ea = require('./environmentAccess') as typeof import('./environmentAccess');
+  const env = (id: string, viaAdminOnly?: boolean): import('../models/types').IEnvironment =>
+    ({ id, displayName: id, sku: 'Sandbox', region: 'europe', instanceUrl: `https://${id}.crm4.dynamics.com`, isDefault: false, isManaged: false, viaAdminOnly });
 
-  it('prüft nur, was Discovery offen lässt, und merkt sich das Ergebnis', async () => {
+  /** Attrappe: „cust“ in der Adresse = System Customizer (beide Rechte), „exp“ = eigene Rolle nur mit Export, sonst keine Rechte */
+  function setup(discovery: { list: import('./environments').IDiscoveryInstance[]; error?: string }): {
+    calls: string[]; factory: unknown; pp: { getDiscovery: () => Promise<typeof discovery>; isManual: (id: string) => boolean };
+  } {
     const calls: string[] = [];
     const client = {
       fetch: (u: string) => {
         const url = decodeURIComponent(u);
         calls.push(url);
         if (url.indexOf('WhoAmI') >= 0) { return Promise.resolve(response(200, { UserId: 'ich' })); }
-        if (url.indexOf('accessmode') >= 0) { return Promise.resolve(response(200, { accessmode: 0 })); }
-        // b = System Customizer, c = nur Basic User
-        const customizer = url.indexOf('https://b-rf') === 0;
-        return Promise.resolve(response(200, { RolePrivileges: customizer
-          ? [{ PrivilegeName: 'prvExportCustomization' }, { PrivilegeName: 'prvImportCustomization' }, { PrivilegeName: 'prvReadSolution' }]
-          : [{ PrivilegeName: 'prvReadSolution' }] }));
+        const rows = url.indexOf('cust') >= 0 ? [{ PrivilegeName: 'prvExportCustomization' }, { PrivilegeName: 'prvImportCustomization' }]
+          : url.indexOf('exp') >= 0 ? [{ PrivilegeName: 'prvExportCustomization' }] : [];
+        return Promise.resolve(response(200, { RolePrivileges: rows }));
       }
     };
-    const factory = { getClient: () => Promise.resolve(client) };
-    const pp = {
-      getDiscoveryIndex: () => Promise.resolve(ea.buildDiscoveryIndex([
-        { EnvironmentId: 'a', IsUserSysAdmin: true }, { EnvironmentId: 'b' }, { EnvironmentId: 'c' }
-      ], false)),
-      isManual: (id: string) => id === 'm'
-    };
-    const candidates = ['a', 'b', 'c', 'd', 'm'].map(env);
-    const r = await rf.filterEnvironmentsByRole(factory as never, pp as never, 'rf-test@contoso.com', candidates, { force: false, isManual: pp.isManual });
-    expect(r.environments.map(e => e.id)).toEqual(['a', 'b', 'm']);
-    expect(r.checked).toBe(2);
-    // keine Aufrufe an a (System Administrator laut Discovery), d (kein Benutzer) und m (selbst hinzugefügt)
-    expect(calls.some(c => c.indexOf('https://a-rf') === 0 || c.indexOf('https://d-rf') === 0 || c.indexOf('https://m-rf') === 0)).toBe(false);
-    // zweiter Durchlauf: alles aus dem gemerkten Ergebnis, kein einziger Aufruf
+    const pp = { getDiscovery: () => Promise.resolve(discovery), isManual: (id: string) => id.indexOf('manuell') === 0 };
+    return { calls, factory: { getClient: () => Promise.resolve(client) }, pp };
+  }
+
+  it('prüft nur, was Discovery offen lässt, nimmt reine Customizer-Umgebungen aus Discovery dazu und merkt nur Geprüftes', async () => {
+    const user = 'rf-test1@contoso.com';
+    const { calls, factory, pp } = setup({ list: [
+      { EnvironmentId: 't1-admin', IsUserSysAdmin: true }, { EnvironmentId: 't1-cust' }, { EnvironmentId: 't1-exp' },
+      { EnvironmentId: 't1-zusatz-cust', Url: 'https://t1-zusatz-cust.crm4.dynamics.com', FriendlyName: 't1-zusatz-cust', State: 0 }
+    ] });
+    const candidates = ['t1-admin', 't1-cust', 't1-exp', 't1-fremd', 'manuell-t1'].map(id => env(id));
+    const r = await rf.filterEnvironmentsByRole(factory as never, pp as never, user, candidates, { force: false, isManual: pp.isManual });
+    expect(r.environments.map(e => e.id)).toEqual(['manuell-t1', 't1-admin', 't1-cust', 't1-zusatz-cust']);
+    expect(r.checked).toBe(3); // t1-cust, t1-exp, t1-zusatz-cust
+    // keine Aufrufe an Umgebungen mit System Administrator laut Discovery, ohne Benutzer (wird nicht angelegt) oder selbst hinzugefügte
+    expect(calls.some(c => /https:\/\/(t1-admin|t1-fremd|manuell-t1)\./.test(c))).toBe(false);
+    // je geprüfter Umgebung genau 2 Aufrufe (WhoAmI + Sammelabfrage, kein accessmode)
+    expect(calls.length).toBe(6);
+    // zweiter Durchlauf: nichts mehr einzeln geprüft
     const before = calls.length;
-    const r2 = await rf.filterEnvironmentsByRole(factory as never, pp as never, 'rf-test@contoso.com', candidates, { force: false, isManual: pp.isManual });
-    expect(r2.environments.map(e => e.id)).toEqual(['a', 'b', 'm']);
+    const r2 = await rf.filterEnvironmentsByRole(factory as never, pp as never, user, candidates, { force: false, isManual: pp.isManual });
+    expect(r2.environments.map(e => e.id)).toEqual(r.environments.map(e => e.id));
     expect(calls.length).toBe(before);
-    expect(r2.checked).toBe(0);
+    // gemerkt werden nur geprüfte Ergebnisse – Vorentscheidungen aus Discovery nicht
+    expect(Object.keys(ea.readRoleCache(localStorage.getItem(ea.roleCacheKey(user)) || undefined)).sort()).toEqual(['t1-cust', 't1-exp', 't1-zusatz-cust']);
+  });
+
+  it('„Umgebungen neu laden“ prüft trotz gemerktem Ergebnis erneut', async () => {
+    const user = 'rf-test2@contoso.com';
+    const { calls, factory, pp } = setup({ list: [{ EnvironmentId: 't2-cust' }] });
+    await rf.filterEnvironmentsByRole(factory as never, pp as never, user, [env('t2-cust')], { force: false, isManual: pp.isManual });
+    const before = calls.length;
+    await rf.filterEnvironmentsByRole(factory as never, pp as never, user, [env('t2-cust')], { force: true, isManual: pp.isManual });
+    // Rechte neu abgefragt (die Benutzer-ID der Umgebung ändert sich nicht und bleibt gespeichert)
+    expect(calls.length).toBe(before + 1);
+  });
+
+  it('ohne Discovery: Maker-Sicht prüfen, nur-Admin-Umgebungen nicht anfassen und nicht anzeigen', async () => {
+    const user = 'rf-test3@contoso.com';
+    const { calls, factory, pp } = setup({ list: [], error: 'gesperrt' });
+    const r = await rf.filterEnvironmentsByRole(factory as never, pp as never, user, [env('t3-cust'), env('t3-nuradmin', true)], { force: false, isManual: pp.isManual });
+    expect(r.environments.map(e => e.id)).toEqual(['t3-cust']);
+    expect(r.unchecked.map(e => e.id)).toEqual(['t3-nuradmin']);
+    expect(r.discoveryFailed).toBe(true);
+    expect(calls.some(c => c.indexOf('https://t3-nuradmin.') === 0)).toBe(false);
   });
 });

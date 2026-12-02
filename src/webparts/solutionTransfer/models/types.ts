@@ -9,6 +9,10 @@ export interface IEnvironment {
   instanceUrl: string;
   isDefault: boolean;
   isManaged: boolean;
+  /** Nur über die BAP-Admin-Sicht gefunden (nicht in der Maker-Sicht) */
+  viaAdminOnly?: boolean;
+  /** Nur über Global Discovery gefunden (Person ist dort Dataverse-Benutzer, aber in keiner BAP-Sicht) */
+  viaDiscovery?: boolean;
 }
 
 export interface ISolution {

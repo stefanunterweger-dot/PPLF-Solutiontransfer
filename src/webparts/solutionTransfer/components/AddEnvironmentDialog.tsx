@@ -133,30 +133,29 @@ export const AddEnvironmentDialog: React.FC<IAddEnvironmentDialogProps> = ({ hid
       <Stack tokens={{ childrenGap: 10 }}>
         <Text block>
           In der Liste stehen nur Umgebungen mit Dataverse, in denen du <strong>System Administrator</strong> oder{' '}
-          <strong>System Customizer</strong> bist. Fehlt eine (z. B. Rolle über eine Entra-Gruppe, Umgebung aber noch nie
-          geöffnet), wähle sie unten aus oder gib ihre URL ein.
+          <strong>System Customizer</strong> bist. Fehlt eine (z. B. Rolle über eine Entra-Gruppe, die Umgebung aber noch
+          nie geöffnet), gib ihre URL ein.
         </Text>
         {loadSuggestions && (
           <div>
             <Text variant="small" block styles={{ root: { fontWeight: 600, marginBottom: 4 } }}>
-              Weitere Umgebungen, in denen du als Dataverse-Benutzer eingetragen bist
+              Noch nicht geprüfte Umgebungen
             </Text>
             {suggestions === undefined && <Spinner size={SpinnerSize.small} label="Wird gesucht …" labelPosition="right" />}
             {suggestions !== undefined && suggestions.length === 0 && (
               <Text variant="small" className={styles.muted} block>
-                {suggestionsError ? 'Die Suche ist gerade nicht möglich – bitte die URL eingeben.' : 'Keine weiteren Umgebungen gefunden.'}
+                {suggestionsError ? 'Die Suche ist gerade nicht möglich – bitte die URL eingeben.' : 'Keine – alle Umgebungen, auf die du Zugriff hast, sind geprüft.'}
               </Text>
             )}
             {suggestions !== undefined && suggestions.length > 0 && (
               <Stack tokens={{ childrenGap: 6 }}>
                 <Text variant="small" className={styles.muted} block>
-                  Hinweis: Eingetragen heißt nicht, dass du dort Rechte hast – in Umgebungen ohne Sicherheitsgruppe ist jeder
-                  Benutzer eingetragen. Die Rechte prüft das Webpart nach der Auswahl.
+                  Hier hat das Webpart deine Rolle noch nicht geprüft (z. B. sehr viele Umgebungen). Die Rechte prüft es nach der Auswahl.
                 </Text>
                 {suggestions.length > 6 && (
                   <SearchBox placeholder="Umgebung suchen …" value={filter} onChange={(_, v) => setFilter(v || '')} disabled={busy} />
                 )}
-                <ul className={styles.suggestionList} aria-label="Weitere Umgebungen">
+                <ul className={styles.suggestionList} aria-label="Noch nicht geprüfte Umgebungen">
                   {shownSuggestions.slice(0, 100).map(e => (
                     <li key={e.id}>
                       <button type="button" className={styles.suggestionItem} disabled={busy} onClick={() => onAdded(e)}>
