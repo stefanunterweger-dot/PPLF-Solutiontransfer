@@ -1,5 +1,5 @@
 /**
- * Umgebungsliste: Zusammenführen der Live-Quellen (BAP Admin-Sicht, BAP Benutzer-Sicht, Dataverse Global Discovery)
+ * Umgebungsliste: Zusammenführen der BAP-Sichten (Admin- und Benutzer-Sicht), Vorschläge aus der Dataverse Global Discovery
  * und Zwischenspeicher je Benutzer. Reine Funktionen ohne SPFx-Abhängigkeit (mit Jest testbar).
  */
 import { IEnvironment } from '../models/types';
@@ -30,9 +30,11 @@ export interface IDiscoveryInstance {
 
 export interface IEnvironmentList {
   environments: IEnvironment[];
+  /** Einträge der BAP-Admin-Sicht / Benutzer-Sicht (roh, inkl. Umgebungen ohne Dataverse) */
   adminCount: number;
   userCount: number;
-  discoveryCount: number;
+  /** Umgebungen der Liste, die NUR über die Admin-Sicht kommen (nicht in der Maker-Sicht wie make.powerapps.com) */
+  adminOnlyCount: number;
 }
 
 /** Ergebnis eines Aufrufs: ok mit Werten oder Fehler (für das Zusammenführen ohne Abbruch). */
@@ -94,29 +96,52 @@ export function checkViews(admin: ViewResult<IBapEnvironment>, user: ViewResult<
   return { admin: admin.ok ? admin.v : [], user: user.ok ? user.v : [] };
 }
 
+function hasDataverse(e: IBapEnvironment): boolean {
+  return !!e && !!e.name && !!e.properties?.linkedEnvironmentMetadata?.instanceUrl;
+}
+
 /**
- * Alle Quellen zusammenführen (ohne Doppelte, nur Umgebungen mit Dataverse).
- * Global Discovery ergänzt Umgebungen, in denen die Person z. B. nur System Customizer ist
- * (in keiner BAP-Sicht enthalten).
+ * Umgebungsliste aus den beiden BAP-Sichten (ohne Doppelte, nur Umgebungen mit Dataverse):
+ * Benutzer-Sicht = dieselben Umgebungen wie in make.powerapps.com, Admin-Sicht = Umgebungen, die die Person verwaltet.
+ * Global Discovery gehört bewusst NICHT hierher: Sie liefert jede Umgebung, in der die Person als Dataverse-Benutzer
+ * eingetragen ist – in Umgebungen ohne Sicherheitsgruppe sind das alle lizenzierten Benutzer, auch ohne Rolle.
  */
-export function mergeEnvironments(admin: IBapEnvironment[], user: IBapEnvironment[], discovery: IDiscoveryInstance[]): IEnvironment[] {
+export function mergeEnvironments(admin: IBapEnvironment[], user: IBapEnvironment[]): IEnvironment[] {
   const byId = new Map<string, IEnvironment>();
-  const byUrl = new Set<string>();
-  [...admin, ...user]
-    .filter(e => !!e && !!e.name && !!e.properties?.linkedEnvironmentMetadata?.instanceUrl)
-    .forEach(e => {
-      if (!byId.has(e.name.toLowerCase())) {
-        const env = mapBapEnvironment(e);
-        byId.set(e.name.toLowerCase(), env);
-        byUrl.add(env.instanceUrl.toLowerCase());
-      }
-    });
+  [...user, ...admin].filter(hasDataverse).forEach(e => {
+    if (!byId.has(e.name.toLowerCase())) {
+      byId.set(e.name.toLowerCase(), mapBapEnvironment(e));
+    }
+  });
+  return Array.from(byId.values()).sort((a, b) => a.displayName.localeCompare(b.displayName, 'de'));
+}
+
+/** Wie viele Umgebungen der Liste kommen nur über die Admin-Sicht (nicht über die Maker-Sicht)? */
+export function countAdminOnly(admin: IBapEnvironment[], user: IBapEnvironment[]): number {
+  const userIds = new Set(user.filter(hasDataverse).map(e => e.name.toLowerCase()));
+  const seen = new Set<string>();
+  admin.filter(hasDataverse).forEach(e => {
+    const id = e.name.toLowerCase();
+    if (!userIds.has(id)) {
+      seen.add(id);
+    }
+  });
+  return seen.size;
+}
+
+/**
+ * Global Discovery → Vorschläge für „Umgebung fehlt?“: nur aktive Instanzen mit sicherer https-Adresse,
+ * ohne Umgebungen, die schon in der Liste stehen.
+ */
+export function discoverySuggestions(discovery: IDiscoveryInstance[], known: IEnvironment[]): IEnvironment[] {
+  const ids = new Set(known.map(e => e.id.toLowerCase()));
+  const urls = new Set(known.map(e => e.instanceUrl.toLowerCase().replace(/\/+$/, '')));
+  const byId = new Map<string, IEnvironment>();
   discovery.forEach(d => {
     const url = (d.Url || '').replace(/\/+$/, '');
     const id = (d.EnvironmentId || '').toLowerCase();
-    // Nur aktive Instanzen mit sicherer https-Adresse; vorhandene Einträge (BAP) haben Vorrang
     if (!id || !/^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(url) || (d.State !== undefined && d.State !== 0) ||
-      byId.has(id) || byUrl.has(url.toLowerCase())) {
+      ids.has(id) || urls.has(url.toLowerCase()) || byId.has(id)) {
       return;
     }
     byId.set(id, {
@@ -128,7 +153,6 @@ export function mergeEnvironments(admin: IBapEnvironment[], user: IBapEnvironmen
       isDefault: false,
       isManaged: false
     });
-    byUrl.add(url.toLowerCase());
   });
   return Array.from(byId.values()).sort((a, b) => a.displayName.localeCompare(b.displayName, 'de'));
 }
@@ -138,7 +162,8 @@ export const ENV_CACHE_FRESH_MS = 4 * 60 * 60 * 1000;
 export const ENV_CACHE_MAX_MS = 24 * 60 * 60 * 1000;
 
 export function envCacheKey(user: string): string {
-  return `pplf-solutiontransfer-environments-v3|${(user || '').toLowerCase()}`;
+  // v4: ohne Global Discovery – ältere Einträge (mit Discovery-Umgebungen) werden nicht mehr verwendet
+  return `pplf-solutiontransfer-environments-v4|${(user || '').toLowerCase()}`;
 }
 
 export function readEnvCache(raw: string | undefined, now: number = Date.now()): { data: IEnvironmentList; stale: boolean } | undefined {
@@ -157,7 +182,7 @@ export function readEnvCache(raw: string | undefined, now: number = Date.now()):
     const environments = parsed.environments.filter(e => !!e && typeof e.id === 'string' && typeof e.instanceUrl === 'string' &&
       /^https:\/\//i.test(e.instanceUrl));
     return {
-      data: { environments, adminCount: parsed.adminCount || 0, userCount: parsed.userCount || 0, discoveryCount: parsed.discoveryCount || 0 },
+      data: { environments, adminCount: parsed.adminCount || 0, userCount: parsed.userCount || 0, adminOnlyCount: parsed.adminOnlyCount || 0 },
       stale: age > ENV_CACHE_FRESH_MS
     };
   } catch {

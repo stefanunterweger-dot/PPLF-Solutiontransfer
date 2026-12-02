@@ -1,6 +1,6 @@
 # Einrichtung – was vorbereitet werden muss
 
-Checkliste für die Inbetriebnahme des Webparts **PPLF Solution Transfer** (Version 1.2.0.0).
+Checkliste für die Inbetriebnahme des Webparts **PPLF Solution Transfer** (Version 1.2.1.0).
 Alles läuft **im Namen der angemeldeten Person** über **delegierte** Berechtigungen – keine eigene App-Registrierung,
 kein Client Secret, keine Anwendungsberechtigungen, keine CoE-Tabellen.
 
@@ -20,7 +20,7 @@ kein Client Secret, keine Anwendungsberechtigungen, keine CoE-Tabellen.
 1. Datei `sppkg/pplf-solution-transfer.sppkg` aus diesem Repository herunterladen.
 2. SharePoint Admin Center → *Weitere Features → Apps → Öffnen* → App-Katalog → **Hochladen**.
 3. **„Diese App allen Websites zur Verfügung stellen“** (mandantenweit) auswählen → *Bereitstellen*.
-4. Bei einem **Update** von 1.1: dieselbe Datei hochladen und **Ersetzen** bestätigen. Seiten mit dem Webpart übernehmen die neue Version automatisch (Browser-Zwischenspeicher ggf. mit Strg+F5 leeren).
+4. Bei einem **Update** (z. B. von 1.1 oder 1.2.0): dieselbe Datei hochladen und **Ersetzen** bestätigen. Seiten mit dem Webpart übernehmen die neue Version automatisch (Browser-Zwischenspeicher ggf. mit Strg+F5 leeren).
 
 Version 1.2 fordert **keine neuen** API-Berechtigungen an – es sind dieselben zwei wie bisher.
 
@@ -30,7 +30,7 @@ Das Webpart braucht genau zwei **delegierte** Berechtigungen für den SharePoint
 
 | API | Berechtigung | Wofür |
 |---|---|---|
-| **Dynamics CRM** | `user_impersonation` | Dataverse Web API aller Umgebungen (Solutions, Export, Import, Rechte) und – laut Microsoft-Doku mit derselben Berechtigung – Dataverse Global Discovery (Umgebungen für reine System Customizer; im Mandanten mit der Diagnose bestätigen, Schritt 6) |
+| **Dynamics CRM** | `user_impersonation` | Dataverse Web API aller Umgebungen (Solutions, Export, Import, Rechte) und – laut Microsoft-Doku mit derselben Berechtigung – Dataverse Global Discovery (Vorschläge im Dialog „Umgebung fehlt?“; im Mandanten mit der Diagnose bestätigen, Schritt 6) |
 | **PowerApps Service** | `User` | Umgebungsliste (BAP-API) und Verbindungen im Ziel |
 
 **Erst prüfen, ob schon vorhanden:** Andere SPFx-Lösungen (z. B. das CoE Cockpit) haben diese Berechtigungen oft schon erteilt – sie gelten mandantenweit für alle SPFx-Lösungen.
@@ -83,10 +83,10 @@ Das ist die einzige laufende Aufgabe – sie liegt bei den Power-Platform- bzw. 
 |---|---|---|
 | Quelle und Ziel | **System Customizer** | Solutions lesen, exportieren, importieren; bei Flow/App/Agent die Hilfs-Lösung in der Quelle anlegen und löschen |
 | Ziel | **System Administrator** | nur wenn die Solution Plug-ins oder Sicherheitsrollen enthält |
-| optional | **Environment Maker** | Umgebung erscheint auch ohne Discovery sicher in der Auswahl |
+| optional | **Environment Maker** | Umgebung erscheint sicher in der Auswahl (wie in make.powerapps.com) |
 
 - Empfehlung: je Umgebung eine **Entra-Gruppe mit Gruppen-Team** und diesen Rollen.
-- Umgebungen, in denen jemand Dataverse-Benutzer ist, findet das Webpart automatisch über Global Discovery (sofern die Diagnose in Schritt 6 grün ist). Bei Zugriff über ein Gruppen-Team, das die Person noch nie benutzt hat, kann eine Umgebung fehlen – dann hilft „Umgebung fehlt?“ mit der Umgebungs-URL.
+- Die Liste zeigt dieselben Umgebungen wie make.powerapps.com, aber nur solche mit Dataverse, plus Umgebungen, die man als Admin verwaltet. Fehlt eine (z. B. reiner System Customizer), hilft „Umgebung fehlt?“: Dort stehen Vorschläge aus Global Discovery (sofern die Diagnose in Schritt 6 grün ist), oder man gibt die Umgebungs-URL ein.
 - Verbindungen im Ziel legen die Benutzer selbst an (Knopf „Verbindung anlegen“).
 
 ## 6. Erster Test im Mandanten
@@ -96,7 +96,7 @@ Alle bisherigen Tests liefen mit Testdaten. Bitte einmal live prüfen:
 1. Diagnosemodus einschalten (Schritt 4). Der Reiter **„Diagnose“** erscheint nur für Personen, die die Website verwalten dürfen.
 2. Eine **Entwicklungs-Umgebung** wählen → **„Lesetests ausführen“**. Wichtig sind:
    - *Zugriff und Solution-Rechte* → grün
-   - *Dataverse Global Discovery* → grün (sonst: reine System Customizer müssen Umgebungen per URL hinzufügen – das Webpart funktioniert trotzdem)
+   - *Dataverse Global Discovery* → grün (sonst: „Umgebung fehlt?“ zeigt keine Vorschläge, fehlende Umgebungen per URL hinzufügen – das Webpart funktioniert trotzdem)
    - *Power-Automate-API* und *PowerApps-API* → Ergebnis notieren (Grundlage für Etappe 2 und 3)
 3. Optional **„Schreibtest ausführen“** (legt in der Umgebung kurz eine Hilfs-Lösung an und löscht sie wieder).
 4. Mit **„Ergebnis kopieren“** das Ergebnis sichern und weitergeben.

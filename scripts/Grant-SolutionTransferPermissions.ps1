@@ -7,7 +7,7 @@
     - Dynamics CRM      / user_impersonation  (Dataverse Web API aller Environments: Export, Import, Solutions)
     - PowerApps Service / User                (Environment-Liste über die BAP-API, Verbindungen im Ziel)
   Dieselbe Berechtigung "Dynamics CRM / user_impersonation" ist laut Microsoft-Doku auch die Berechtigung für die
-  Dataverse Global Discovery API (globaldisco.crm.dynamics.com – findet Umgebungen, in denen jemand nur System Customizer ist).
+  Dataverse Global Discovery API (globaldisco.crm.dynamics.com – Vorschläge im Dialog „Umgebung fehlt?“).
   Ob der Aufruf aus SharePoint im Mandanten klappt, zeigt der Diagnose-Reiter des Webparts.
 
   Nur delegierte Berechtigungen (im Namen der angemeldeten Person) – keine Anwendungsberechtigungen.

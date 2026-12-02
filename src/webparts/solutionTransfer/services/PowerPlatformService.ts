@@ -2,11 +2,9 @@ import { AadHttpClient, AadHttpClientFactory } from '@microsoft/sp-http';
 import { IConnection, IEnvironment } from '../models/types';
 import { requestJson } from './http';
 import {
-  checkViews, ENV_CACHE_FRESH_MS, envCacheKey, IBapEnvironment, IDiscoveryInstance, IEnvironmentList, mergeEnvironments, readEnvCache, ViewResult
+  checkViews, countAdminOnly, discoverySuggestions, envCacheKey, IBapEnvironment, IDiscoveryInstance, IEnvironmentList, mergeEnvironments,
+  readEnvCache, ViewResult
 } from './environments';
-
-/** Ist Global Discovery fehlgeschlagen, gilt die (evtl. unvollständige) Liste nur so lange als frisch */
-const DISCOVERY_RETRY_MS = 10 * 60 * 1000;
 
 const POWERAPPS_RESOURCE = 'https://service.powerapps.com/';
 const BAP = 'https://api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform';
@@ -74,6 +72,7 @@ export class PowerPlatformService {
   private _connectionCache = new Map<string, Promise<IConnection[]>>();
   private _connectorNames = new Map<string, string>();
   private _loading: Promise<IEnvironmentList> | undefined;
+  private _discovery: Promise<{ list: IDiscoveryInstance[]; error?: string }> | undefined;
   /** Ergebnis des letzten Discovery-Aufrufs (für die Diagnose) */
   public lastDiscoveryError: string | undefined;
 
@@ -84,25 +83,27 @@ export class PowerPlatformService {
   }
 
   /**
-   * Umgebungen mit Dataverse, die der Benutzer verwenden kann – live aus drei Quellen (je ein gepagter Aufruf,
+   * Umgebungen mit Dataverse, die der Benutzer verwenden kann – live aus zwei Quellen (je ein gepagter Aufruf,
    * kein Durchlauf pro Umgebung), parallel abgefragt und zusammengeführt:
-   *  - BAP Admin-Sicht: Power-Platform-Admins sehen alle Umgebungen, andere nur die, in denen sie Admin sind.
-   *  - BAP Benutzer-Sicht: Umgebungen mit Rolle Environment Maker (auch über Entra-Gruppen-Teams).
-   *  - Dataverse Global Discovery: Umgebungen, in denen die Person Dataverse-Benutzer ist (z. B. reine System Customizer).
-   *    Best effort – schlägt sie fehl, bleibt die Liste aus BAP.
+   *  - BAP Benutzer-Sicht: dieselben Umgebungen wie in make.powerapps.com (Maker-Rolle oder Dataverse-Rolle mit Zugriff).
+   *  - BAP Admin-Sicht: Power-Platform-Admins sehen alle Umgebungen, andere nur die, die sie verwalten.
+   * Global Discovery gehört nicht in diese Liste (siehe getDiscoverySuggestions).
    * Zwischenspeicher je Benutzer im Browser: bis 4 h ohne Aufruf, bis 24 h sofort anzeigen (`stale` = bitte im Hintergrund erneuern).
    */
-  public async getEnvironments(forceRefresh: boolean = false): Promise<IEnvironmentList & { stale: boolean }> {
+  public async getEnvironments(forceRefresh: boolean = false): Promise<IEnvironmentList & { stale: boolean; manualCount: number }> {
     if (!forceRefresh) {
       let raw: string | undefined;
       try {
         raw = localStorage.getItem(envCacheKey(this._userKey)) || undefined;
+        // Einträge älterer Versionen (enthielten Global-Discovery-Umgebungen) entfernen
+        localStorage.removeItem(`pplf-solutiontransfer-environments-v3|${(this._userKey || '').toLowerCase()}`);
       } catch {
         raw = undefined;
       }
       const cached = readEnvCache(raw);
       if (cached) {
-        return { ...cached.data, environments: this._withManual(cached.data.environments), stale: cached.stale };
+        const all = this._withManual(cached.data.environments);
+        return { ...cached.data, environments: all, stale: cached.stale, manualCount: all.length - cached.data.environments.length };
       }
       if (raw) {
         // abgelaufen oder unlesbar → aufräumen
@@ -116,31 +117,45 @@ export class PowerPlatformService {
       this._loading.then(clear, clear);
     }
     const result = await this._loading;
-    return { ...result, environments: this._withManual(result.environments), stale: false };
+    const all = this._withManual(result.environments);
+    return { ...result, environments: all, stale: false, manualCount: all.length - result.environments.length };
   }
 
   private async _loadEnvironments(): Promise<IEnvironmentList> {
     const client = await this._clientPromise;
     const settle = <T>(p: Promise<T[]>): Promise<ViewResult<T>> =>
       p.then(v => ({ ok: true as const, v }), (e: unknown) => ({ ok: false as const, e }));
-    const [adminRes, userRes, discovery] = await Promise.all([
+    const [adminRes, userRes] = await Promise.all([
       settle(this._getAll<IBapEnvironment>(client, `${BAP}/scopes/admin/environments?api-version=2021-04-01`)),
-      settle(this._getAll<IBapEnvironment>(client, `${BAP}/environments?api-version=2021-04-01`)),
-      this._getDiscoveryInstances()
+      settle(this._getAll<IBapEnvironment>(client, `${BAP}/environments?api-version=2021-04-01`))
     ]);
-    const discoveryFailed = !!this.lastDiscoveryError;
     const views = checkViews(adminRes, userRes);
-    const environments = mergeEnvironments(views.admin, views.user, discovery);
-    const result: IEnvironmentList = { environments, adminCount: views.admin.length, userCount: views.user.length, discoveryCount: discovery.length };
+    const result: IEnvironmentList = {
+      environments: mergeEnvironments(views.admin, views.user),
+      adminCount: views.admin.length,
+      userCount: views.user.length,
+      adminOnlyCount: countAdminOnly(views.admin, views.user)
+    };
     try {
-      // Discovery fehlgeschlagen (z. B. kurz gedrosselt): Liste kann unvollständig sein → nur 10 Minuten als frisch merken,
-      // danach still im Hintergrund erneuern (nicht 4 Stunden lang ohne die Discovery-Umgebungen)
-      const time = discoveryFailed ? Date.now() - ENV_CACHE_FRESH_MS + DISCOVERY_RETRY_MS : Date.now();
-      localStorage.setItem(envCacheKey(this._userKey), JSON.stringify({ time, ...result }));
+      localStorage.setItem(envCacheKey(this._userKey), JSON.stringify({ time: Date.now(), ...result }));
     } catch {
       // Speicher voll oder deaktiviert – egal
     }
     return result;
+  }
+
+  /**
+   * Vorschläge für „Umgebung fehlt?“ aus der Dataverse Global Discovery: Umgebungen, in denen die Person als
+   * Dataverse-Benutzer eingetragen ist und die nicht schon in der Liste stehen. Das heißt NICHT, dass sie dort
+   * Rechte hat – in Umgebungen ohne Sicherheitsgruppe ist jeder lizenzierte Benutzer eingetragen.
+   * Ein Aufruf je Sitzung, nur wenn der Dialog geöffnet wird.
+   */
+  public getDiscoverySuggestions(known: IEnvironment[]): Promise<{ environments: IEnvironment[]; error?: string }> {
+    if (!this._discovery) {
+      this._discovery = this._getDiscoveryInstances().then(list => ({ list, error: this.lastDiscoveryError }));
+      this._discovery.then(r => { if (r.error) { this._discovery = undefined; } }, () => { this._discovery = undefined; });
+    }
+    return this._discovery.then(r => ({ environments: discoverySuggestions(r.list, known), error: r.error }));
   }
 
   /** Diagnose: Global Discovery einmal direkt aufrufen (Anzahl gefundener Umgebungen oder Fehler). */

@@ -8,7 +8,9 @@ jest.mock('@microsoft/sp-http', () => ({
 }));
 import { MAX_RETRIES, pollDelayMs, PromiseCache, retryDelayMs, shouldRetry } from './throttle';
 import { parseFlowConnections } from './flowConnections';
-import { checkViews, envCacheKey, IBapEnvironment, mergeEnvironments, readEnvCache, skuFromOrganizationType } from './environments';
+import {
+  checkViews, countAdminOnly, discoverySuggestions, envCacheKey, IBapEnvironment, mergeEnvironments, readEnvCache, skuFromOrganizationType
+} from './environments';
 const http = require('./http') as typeof import('./http');
 const preflight = require('./PreflightService') as typeof import('./PreflightService');
 const logs = require('./LogService') as typeof import('./LogService');
@@ -148,18 +150,26 @@ describe('Umgebungsliste', () => {
     expect(() => checkViews({ ok: false, e: { status: 401 } }, { ok: false, e: { status: 500 } })).toThrow();
   });
 
-  it('führt BAP-Sichten und Global Discovery ohne Doppelte zusammen', () => {
-    const list = mergeEnvironments(
-      [bap('a', 'https://a.crm4.dynamics.com/'), bap('ohne-dataverse', '')],
-      [bap('A', 'https://a.crm4.dynamics.com'), bap('b', 'https://b.crm4.dynamics.com')],
-      [
-        { EnvironmentId: 'a', Url: 'https://a.crm4.dynamics.com', FriendlyName: 'doppelt' },
-        { EnvironmentId: 'c', Url: 'https://c.crm4.dynamics.com/', FriendlyName: 'Nur Customizer', OrganizationType: 5, State: 0 },
-        // eslint-disable-next-line no-script-url
-        { EnvironmentId: 'd', Url: 'javascript:alert(1)', FriendlyName: 'unsicher' },
-        { EnvironmentId: 'e', Url: 'https://e.crm4.dynamics.com', FriendlyName: 'deaktiviert', State: 1 }
-      ]);
-    expect(list.map(e => e.id)).toEqual(['c', 'a', 'b']);
+  it('führt die BAP-Sichten ohne Doppelte zusammen – nur Umgebungen mit Dataverse, ohne Global Discovery', () => {
+    const admin = [bap('a', 'https://a.crm4.dynamics.com/'), bap('ohne-dataverse', ''), bap('x', 'https://x.crm4.dynamics.com')];
+    const user = [bap('A', 'https://a.crm4.dynamics.com'), bap('b', 'https://b.crm4.dynamics.com'), bap('basic', '')];
+    const list = mergeEnvironments(admin, user);
+    expect(list.map(e => e.id).sort()).toEqual(['A', 'b', 'x']);
+    // nur „x“ kommt allein über die Admin-Sicht
+    expect(countAdminOnly(admin, user)).toBe(1);
+  });
+
+  it('schlägt Discovery-Umgebungen nur für „Umgebung fehlt?“ vor (ohne bekannte, unsichere oder deaktivierte)', () => {
+    const known = mergeEnvironments([], [bap('a', 'https://a.crm4.dynamics.com')]);
+    const list = discoverySuggestions([
+      { EnvironmentId: 'a', Url: 'https://a.crm4.dynamics.com', FriendlyName: 'doppelt' },
+      { EnvironmentId: 'z', Url: 'https://A.crm4.dynamics.com/', FriendlyName: 'gleiche Adresse' },
+      { EnvironmentId: 'c', Url: 'https://c.crm4.dynamics.com/', FriendlyName: 'Nur Customizer', OrganizationType: 5, State: 0 },
+      // eslint-disable-next-line no-script-url
+      { EnvironmentId: 'd', Url: 'javascript:alert(1)', FriendlyName: 'unsicher' },
+      { EnvironmentId: 'e', Url: 'https://e.crm4.dynamics.com', FriendlyName: 'deaktiviert', State: 1 }
+    ], known);
+    expect(list.map(e => e.id)).toEqual(['c']);
     expect(list[0].sku).toBe('Sandbox');
     expect(list[0].instanceUrl).toBe('https://c.crm4.dynamics.com');
   });

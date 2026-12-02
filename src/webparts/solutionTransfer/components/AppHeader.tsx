@@ -10,6 +10,8 @@ export interface IAppHeaderProps {
   title: string;
   firstName?: string;
   environmentCount?: number;
+  /** Woher die Umgebungen kommen (Tooltip an der Anzahl) */
+  environmentHint?: string;
   refreshDisabled: boolean;
   onShowRights: () => void;
   onRefresh: () => void;
@@ -20,7 +22,7 @@ export interface IAppHeaderProps {
  * Kopfbereich: Logo, Titel, Untertitel, Hilfe-Aktionen – Aussehen komplett aus den Design-Einstellungen
  * (Stil Bild/Farbe/hell, Motiv oder eigenes Foto, Abdunkelung, Höhe). Unten sitzen die Reiter (children).
  */
-export const AppHeader: React.FC<IAppHeaderProps> = ({ title, firstName, environmentCount, refreshDisabled, onShowRights, onRefresh, children }) => {
+export const AppHeader: React.FC<IAppHeaderProps> = ({ title, firstName, environmentCount, environmentHint, refreshDisabled, onShowRights, onRefresh, children }) => {
   const ctx = useDesign();
   if (!ctx) {
     return null;
@@ -87,9 +89,11 @@ export const AppHeader: React.FC<IAppHeaderProps> = ({ title, firstName, environ
             Welche Rechte brauche ich?
           </ActionButton>
           {environmentCount !== undefined && (
-            <span className={styles.headerCount}>
-              <Icon iconName="Globe" aria-hidden="true" /> {environmentCount} Umgebungen
-            </span>
+            <TooltipHost content={environmentHint}>
+              <span className={styles.headerCount} tabIndex={environmentHint ? 0 : undefined}>
+                <Icon iconName="Globe" aria-hidden="true" /> {environmentCount} Umgebungen
+              </span>
+            </TooltipHost>
           )}
           <TooltipHost content="Liste der Umgebungen neu laden (wird sonst bis zu 4 Stunden im Browser zwischengespeichert)">
             <IconButton

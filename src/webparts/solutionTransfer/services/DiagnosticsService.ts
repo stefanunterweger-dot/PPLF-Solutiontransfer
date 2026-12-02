@@ -73,17 +73,17 @@ export async function runReadDiagnostics(
     onResult({ key: 'bottype', title: 'Komponententyp „Agent“ (bot)', status: 'warning', summary: errorMessage(e) });
   }
 
-  // 3b) Dataverse Global Discovery (findet Umgebungen ohne Environment-Maker-Rolle, z. B. reine System Customizer)
+  // 3b) Dataverse Global Discovery (Vorschläge im Dialog „Umgebung fehlt?“)
   try {
     const d = await pp.probeDiscovery();
     onResult({
-      key: 'discovery', title: 'Dataverse Global Discovery (Umgebungen für System Customizer)',
+      key: 'discovery', title: 'Dataverse Global Discovery (Vorschläge bei „Umgebung fehlt?“)',
       status: d.ok ? 'ok' : 'warning',
-      summary: d.ok ? `Funktioniert – ${d.count} Umgebungen, in denen du Dataverse-Benutzer bist` : 'Nicht erreichbar – Umgebungen ohne Maker-Rolle müssen per URL hinzugefügt werden',
+      summary: d.ok ? `Funktioniert – ${d.count} Umgebungen, in denen du als Dataverse-Benutzer eingetragen bist` : 'Nicht erreichbar – fehlende Umgebungen müssen per URL hinzugefügt werden',
       details: d.error ? snippet(d.error) : undefined
     });
   } catch (e) {
-    onResult({ key: 'discovery', title: 'Dataverse Global Discovery (Umgebungen für System Customizer)', status: 'warning', summary: errorMessage(e) });
+    onResult({ key: 'discovery', title: 'Dataverse Global Discovery (Vorschläge bei „Umgebung fehlt?“)', status: 'warning', summary: errorMessage(e) });
   }
 
   // 4) Power-Automate-API mit dem vorhandenen PowerApps-Token (entscheidet über neue Freigabe für "Meine Flows")

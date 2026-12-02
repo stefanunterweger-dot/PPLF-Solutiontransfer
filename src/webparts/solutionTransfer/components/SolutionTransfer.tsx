@@ -109,6 +109,19 @@ function writeNoAccess(user: string, ids: Set<string>): void {
   }
 }
 
+/** Erklärung an der Umgebungsanzahl: woher die Umgebungen kommen (Vergleich mit make.powerapps.com). */
+function environmentHint(total: number, adminOnly: number, manual: number): string {
+  const maker = Math.max(0, total - adminOnly - manual);
+  const parts = [`${maker} wie in make.powerapps.com (nur Umgebungen mit Dataverse)`];
+  if (adminOnly > 0) {
+    parts.push(`${adminOnly} zusätzlich, weil du sie als Admin verwaltest`);
+  }
+  if (manual > 0) {
+    parts.push(`${manual} über „Umgebung fehlt?“ hinzugefügt`);
+  }
+  return `${total} Umgebungen: ${parts.join(', ')}.`;
+}
+
 const KIND_ICONS: Record<TransferKind, string> = { solution: 'Package', flow: 'Flow', app: 'AppIconDefault', agent: 'Robot' };
 
 type SectionStatus = 'done' | 'warning' | 'error' | undefined;
@@ -147,6 +160,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
 
   // Environments
   const [environments, setEnvironments] = React.useState<IEnvironment[]>([]);
+  // Herkunft der Umgebungen (für die Erklärung an der Anzahl im Kopfbereich)
+  const [envSources, setEnvSources] = React.useState<{ adminOnly: number; manual: number }>({ adminOnly: 0, manual: 0 });
   const [envLoading, setEnvLoading] = React.useState(true);
   const [envError, setEnvError] = React.useState<string>();
   const [source, setSource] = React.useState<IEnvironment>();
@@ -275,9 +290,13 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     powerPlatform.getEnvironments(force)
       .then(r => {
         setEnvironments(r.environments);
+        setEnvSources({ adminOnly: r.adminOnlyCount, manual: r.manualCount });
         if (r.stale) {
           // Liste aus dem Zwischenspeicher sofort zeigen und still im Hintergrund erneuern
-          powerPlatform.getEnvironments(true).then(fresh => setEnvironments(fresh.environments), () => undefined);
+          powerPlatform.getEnvironments(true).then(fresh => {
+            setEnvironments(fresh.environments);
+            setEnvSources({ adminOnly: fresh.adminOnlyCount, manual: fresh.manualCount });
+          }, () => undefined);
         }
       })
       .catch(e => setEnvError(errorMessage(e)))
@@ -1177,6 +1196,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         title={props.title}
         firstName={props.firstName}
         environmentCount={envLoading ? undefined : environments.length}
+        environmentHint={envLoading ? undefined : environmentHint(environments.length, envSources.adminOnly, envSources.manual)}
         refreshDisabled={envLoading || running}
         onShowRights={() => setRightsHelpOpen(true)}
         onRefresh={() => loadEnvironments(true)}
@@ -1779,6 +1799,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       <AddEnvironmentDialog
         hidden={!addEnvFor}
         factory={aadHttpClientFactory}
+        loadSuggestions={() => powerPlatform.getDiscoverySuggestions(environments)}
         onDismiss={() => setAddEnvFor(undefined)}
         onAdded={env => {
           powerPlatform.addManualEnvironment(env);

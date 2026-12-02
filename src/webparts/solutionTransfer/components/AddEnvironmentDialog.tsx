@@ -1,6 +1,6 @@
 import * as React from 'react';
 import {
-  DefaultButton, Dialog, DialogFooter, DialogType, MessageBar, MessageBarType, PrimaryButton, Spinner, SpinnerSize, Stack, Text, TextField
+  DefaultButton, Dialog, DialogFooter, DialogType, MessageBar, MessageBarType, PrimaryButton, SearchBox, Spinner, SpinnerSize, Stack, Text, TextField
 } from '@fluentui/react';
 import { AadHttpClientFactory } from '@microsoft/sp-http';
 import { IEnvironment } from '../models/types';
@@ -8,12 +8,16 @@ import { skuFromOrganizationType } from '../services/environments';
 import { DataverseService } from '../services/DataverseService';
 import { errorMessage } from '../services/utils';
 import { useLayerProps } from '../design/DesignScope';
+import { skuLabel } from './EnvironmentPicker';
+import styles from './SolutionTransfer.module.scss';
 
 export interface IAddEnvironmentDialogProps {
   hidden: boolean;
   factory: AadHttpClientFactory;
   onAdded: (env: IEnvironment) => void;
   onDismiss: () => void;
+  /** Vorschläge aus der Dataverse Global Discovery (nur beim Öffnen geladen, je Sitzung einmal) */
+  loadSuggestions?: () => Promise<{ environments: IEnvironment[]; error?: string }>;
 }
 
 /** Normalisiert eine eingegebene Environment-URL auf https://<org>.crm*.dynamics.com. */
@@ -41,23 +45,43 @@ export function normalizeEnvironmentUrl(input: string): string | undefined {
  * Fallback für Environments, die nicht in der Liste erscheinen (z. B. reiner System Customizer ohne
  * Environment Maker): Der Benutzer gibt die URL ein, das Webpart ermittelt Environment-ID und Namen.
  */
-export const AddEnvironmentDialog: React.FC<IAddEnvironmentDialogProps> = ({ hidden, factory, onAdded, onDismiss }) => {
+export const AddEnvironmentDialog: React.FC<IAddEnvironmentDialogProps> = ({ hidden, factory, onAdded, onDismiss, loadSuggestions }) => {
   const [url, setUrl] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string>();
   const [touched, setTouched] = React.useState(false);
+  const [suggestions, setSuggestions] = React.useState<IEnvironment[]>();
+  const [suggestionsError, setSuggestionsError] = React.useState<string>();
+  const [filter, setFilter] = React.useState('');
   const layerProps = useLayerProps();
   const runRef = React.useRef(0);
+  const loadRef = React.useRef(loadSuggestions);
+  loadRef.current = loadSuggestions;
 
   React.useEffect(() => {
     runRef.current++; // Öffnen/Schließen verwirft eine noch laufende Prüfung
-    if (!hidden) {
-      setUrl('');
-      setError(undefined);
-      setBusy(false);
-      setTouched(false);
+    if (hidden) {
+      return undefined;
     }
+    setUrl('');
+    setError(undefined);
+    setBusy(false);
+    setTouched(false);
+    setFilter('');
+    setSuggestions(undefined);
+    setSuggestionsError(undefined);
+    let cancelled = false;
+    if (loadRef.current) {
+      loadRef.current()
+        .then(r => { if (!cancelled) { setSuggestions(r.environments); setSuggestionsError(r.error); } },
+          e => { if (!cancelled) { setSuggestions([]); setSuggestionsError(errorMessage(e)); } });
+    }
+    return () => { cancelled = true; };
   }, [hidden]);
+
+  const f = filter.trim().toLowerCase();
+  const shownSuggestions = (suggestions || []).filter(e => !f ||
+    `${e.displayName} ${e.instanceUrl} ${skuLabel(e.sku)}`.toLowerCase().indexOf(f) >= 0);
 
   const normalized = normalizeEnvironmentUrl(url);
 
@@ -108,10 +132,45 @@ export const AddEnvironmentDialog: React.FC<IAddEnvironmentDialogProps> = ({ hid
     >
       <Stack tokens={{ childrenGap: 10 }}>
         <Text block>
-          In der Liste erscheinen sicher die Umgebungen, in denen du <strong>Environment Maker</strong> oder System
-          Administrator bist. Fehlt eine Umgebung (z. B. weil du dort nur <strong>System Customizer</strong> bist),
-          gib hier ihre URL ein.
+          In der Liste stehen dieselben Umgebungen wie in make.powerapps.com (nur solche mit Dataverse) und die, die du
+          als Admin verwaltest. Fehlt eine, wähle sie unten aus oder gib ihre URL ein.
         </Text>
+        {loadSuggestions && (
+          <div>
+            <Text variant="small" block styles={{ root: { fontWeight: 600, marginBottom: 4 } }}>
+              Weitere Umgebungen, in denen du als Dataverse-Benutzer eingetragen bist
+            </Text>
+            {suggestions === undefined && <Spinner size={SpinnerSize.small} label="Wird gesucht …" labelPosition="right" />}
+            {suggestions !== undefined && suggestions.length === 0 && (
+              <Text variant="small" className={styles.muted} block>
+                {suggestionsError ? 'Die Suche ist gerade nicht möglich – bitte die URL eingeben.' : 'Keine weiteren Umgebungen gefunden.'}
+              </Text>
+            )}
+            {suggestions !== undefined && suggestions.length > 0 && (
+              <Stack tokens={{ childrenGap: 6 }}>
+                <Text variant="small" className={styles.muted} block>
+                  Hinweis: Eingetragen heißt nicht, dass du dort Rechte hast – in Umgebungen ohne Sicherheitsgruppe ist jeder
+                  Benutzer eingetragen. Die Rechte prüft das Webpart nach der Auswahl.
+                </Text>
+                {suggestions.length > 6 && (
+                  <SearchBox placeholder="Umgebung suchen …" value={filter} onChange={(_, v) => setFilter(v || '')} disabled={busy} />
+                )}
+                <ul className={styles.suggestionList} aria-label="Weitere Umgebungen">
+                  {shownSuggestions.slice(0, 100).map(e => (
+                    <li key={e.id}>
+                      <button type="button" className={styles.suggestionItem} disabled={busy} onClick={() => onAdded(e)}>
+                        <span className={styles.suggestionName}>{e.displayName}</span>
+                        <span className={styles.suggestionMeta}>{skuLabel(e.sku)} · {e.instanceUrl.replace(/^https:\/\//, '')}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {shownSuggestions.length === 0 && <Text variant="small" className={styles.muted}>Kein Treffer.</Text>}
+                {shownSuggestions.length > 100 && <Text variant="small" className={styles.muted}>Weitere Treffer – bitte Suche verwenden.</Text>}
+              </Stack>
+            )}
+          </div>
+        )}
         <Text variant="small" block>
           Die URL bekommst du vom Environment-Admin (Power Platform Admin Center → Umgebung → „Umgebungs-URL“) oder
           aus der Adresszeile einer modellgesteuerten App dieser Umgebung – die komplette Adresse einfügen genügt.
