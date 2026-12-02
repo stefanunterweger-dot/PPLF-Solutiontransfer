@@ -16,6 +16,8 @@ export interface IObjectPickerProps {
   selectedId?: string;
   disabled?: boolean;
   onSelect: (obj: ITransferObject | undefined) => void;
+  /** Standardumgebung: nur eigene Objekte, ohne Umschalter */
+  forceOnlyMine?: boolean;
 }
 
 /**
@@ -23,11 +25,12 @@ export interface IObjectPickerProps {
  * Lädt serverseitig gefiltert (Suche, "nur meine") – auch bei Environments mit sehr vielen Objekten.
  */
 export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
-  const { kind, service, environmentId, selectedId, disabled, onSelect } = props;
+  const { kind, service, environmentId, selectedId, disabled, onSelect, forceOnlyMine } = props;
   const labels = KIND_LABELS[kind];
   const [search, setSearch] = React.useState('');
   const [query, setQuery] = React.useState('');
-  const [onlyMine, setOnlyMine] = React.useState(true);
+  const [onlyMineChoice, setOnlyMine] = React.useState(true);
+  const onlyMine = forceOnlyMine || onlyMineChoice;
   const [items, setItems] = React.useState<ITransferObject[]>([]);
   const [more, setMore] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
@@ -107,14 +110,16 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
           onChange={(_, v) => setSearch(v || '')}
           styles={{ root: { flexGrow: 1, minWidth: 220 } }}
         />
-        <Toggle
-          inlineLabel
-          label="Nur von mir erstellte"
-          checked={onlyMine}
-          disabled={disabled}
-          onChange={(_, c) => setOnlyMine(!!c)}
-          styles={{ root: { margin: 0 } }}
-        />
+        {!forceOnlyMine && (
+          <Toggle
+            inlineLabel
+            label="Nur von mir erstellte"
+            checked={onlyMine}
+            disabled={disabled}
+            onChange={(_, c) => setOnlyMine(!!c)}
+            styles={{ root: { margin: 0 } }}
+          />
+        )}
         <IconButton
           iconProps={{ iconName: 'Refresh' }}
           title="Liste neu laden"
@@ -152,16 +157,19 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
               />
             </div>
           )}
+          {forceOnlyMine && (
+            <Text variant="small" className={styles.muted} block>
+              In der Standardumgebung siehst du nur {labels.many}, die dir gehören.
+            </Text>
+          )}
           {kind !== 'agent' && (
             <MessageBar messageBarType={MessageBarType.info} isMultiline>
               {kind === 'flow'
-                ? <><strong>Dein Flow fehlt?</strong> 1. Schalte „Nur von mir erstellte“ aus – dann siehst du auch Flows, die
-                  andere mit dir geteilt haben. 2. Fehlt er immer noch, wurde er außerhalb einer Lösung erstellt (in Power
+                ? <><strong>Dein Flow fehlt?</strong> {forceOnlyMine ? '1. In der Standardumgebung erscheinen nur Flows, die dir gehören. ' : '1. Schalte „Nur von mir erstellte“ aus – dann siehst du auch Flows, die andere mit dir geteilt haben. '}2. Fehlt er immer noch, wurde er außerhalb einer Lösung erstellt (in Power
                   Automate unter „Meine Flows“). Solche Flows kann das Webpart bald übertragen. Bis dahin kannst du ihn selbst
                   in eine Lösung holen: in Power Automate links „Lösungen“ → Lösung öffnen → „Vorhandene hinzufügen“ →
                   „Automatisierung“ → „Cloud-Flow“ → „Außerhalb von Dataverse“.</>
-                : <><strong>Deine App fehlt?</strong> 1. Schalte „Nur von mir erstellte“ aus – dann siehst du auch Apps, die
-                  andere mit dir geteilt haben. 2. Fehlt sie immer noch, wurde sie außerhalb einer Lösung erstellt. Solche Apps
+                : <><strong>Deine App fehlt?</strong> {forceOnlyMine ? '1. In der Standardumgebung erscheinen nur Apps, die dir gehören. ' : '1. Schalte „Nur von mir erstellte“ aus – dann siehst du auch Apps, die andere mit dir geteilt haben. '}2. Fehlt sie immer noch, wurde sie außerhalb einer Lösung erstellt. Solche Apps
                   kann das Webpart bald übertragen. Bis dahin kannst du sie selbst in eine Lösung holen: in Power Apps links
                   „Lösungen“ → Lösung öffnen → „Vorhandene hinzufügen“ → „App“ → „Canvas-App“ → „Außerhalb von Dataverse“.</>}
               {' '}<Link href={portalLink} target="_blank" rel="noreferrer" underline>Im Portal öffnen</Link>

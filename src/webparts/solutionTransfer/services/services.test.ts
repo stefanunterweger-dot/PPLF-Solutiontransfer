@@ -557,3 +557,41 @@ describe('Platzhalter-Vergleich', () => {
     expect(sf.isHiddenSolution('xa_y_z', ['?a*z'])).toBe(true);
   });
 });
+
+describe('Standardumgebung: nur eigene Solutions', () => {
+  const envs = require('./environments') as typeof import('./environments');
+
+  it('erkennt die Standardumgebung am BAP-Kennzeichen oder am Typ „Default“', () => {
+    const base = { id: 'x', displayName: 'x', region: 'europe', instanceUrl: 'https://x.crm4.dynamics.com', isManaged: false };
+    expect(envs.isDefaultEnvironment({ ...base, sku: 'Default', isDefault: true })).toBe(true);
+    expect(envs.isDefaultEnvironment({ ...base, sku: 'Default', isDefault: false })).toBe(true);
+    expect(envs.isDefaultEnvironment({ ...base, sku: 'Sandbox', isDefault: false })).toBe(false);
+    expect(envs.isDefaultEnvironment(undefined)).toBe(false);
+  });
+
+  it('filtert schon beim Abruf nach dem Ersteller (ein Aufruf zusätzlich nur für WhoAmI, das sonst ohnehin läuft)', async () => {
+    const calls: string[] = [];
+    const client = {
+      fetch: (u: string) => {
+        const url = decodeURIComponent(u);
+        calls.push(url);
+        if (url.indexOf('WhoAmI') >= 0) {
+          return Promise.resolve(response(200, { UserId: '11111111-2222-3333-4444-555555555555' }));
+        }
+        return Promise.resolve(response(200, { value: [{ solutionid: 's1', uniquename: 'Meine_Solution', friendlyname: 'Meine', version: '1.0', ismanaged: false }] }));
+      }
+    };
+    const svc = dataverse.DataverseService.get({ getClient: () => Promise.resolve(client) } as never, 'https://standard-test.crm4.dynamics.com');
+    const list = await svc.getMySolutions(true, ['Work_progress_tracker_*']);
+    expect(list.map(s => s.uniquename)).toEqual(['Meine_Solution']);
+    const query = calls.filter(c => c.indexOf('/solutions?') >= 0)[0];
+    expect(query).toContain('_createdby_value eq 11111111-2222-3333-4444-555555555555');
+    expect(query).toContain("not startswith(uniquename,'Work_progress_tracker_')");
+  });
+
+  it('zeigt bei unbekanntem Benutzer einen Fehler statt aller Solutions', async () => {
+    const client = { fetch: () => Promise.resolve(response(403, { error: { message: 'kein Zugriff' } })) };
+    const svc = dataverse.DataverseService.get({ getClient: () => Promise.resolve(client) } as never, 'https://standard-test2.crm4.dynamics.com');
+    await expect(svc.getMySolutions(true, [])).rejects.toThrow('Dein Benutzer konnte in dieser Umgebung nicht ermittelt werden');
+  });
+});

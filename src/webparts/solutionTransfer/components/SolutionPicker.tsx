@@ -16,6 +16,8 @@ export interface ISolutionPickerProps {
   onRefresh: () => void;
   /** Muster ausgeblendeter Solutions (Webpart-Einstellung) – für den Hinweis unter der Suche */
   hiddenPatterns?: string[];
+  /** Standardumgebung: nur selbst angelegte Solutions */
+  ownOnly?: boolean;
 }
 
 const columns: IColumn[] = [
@@ -89,6 +91,7 @@ export const SolutionPicker: React.FC<ISolutionPickerProps> = (props) => {
         <>
           <Text variant="small" className={styles.muted}>
             {filtered.length} von {solutions.length} nicht verwalteten Solutions (nur diese können exportiert werden)
+            {props.ownOnly && <> · <strong>In der Standardumgebung siehst du nur Solutions, die du angelegt hast.</strong></>}
             {props.hiddenPatterns && props.hiddenPatterns.length > 0 && (
               <> · ausgeblendet laut Webpart-Einstellungen: {props.hiddenPatterns.join(', ')}</>
             )}

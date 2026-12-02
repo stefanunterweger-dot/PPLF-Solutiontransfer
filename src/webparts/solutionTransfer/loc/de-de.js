@@ -11,6 +11,7 @@ define([], function () {
     DefaultManagedLabel: 'Standardmäßig als verwaltet (managed) exportieren',
     AllowProductionLabel: 'Import in Produktions-Environments erlauben',
     AllowUnmanagedToProductionLabel: 'Nicht verwaltete Solutions in Produktion erlauben',
+    OwnOnlyInDefaultLabel: 'In der Standardumgebung nur eigene Solutions, Flows, Apps und Agents',
     HiddenSolutionsLabel: 'Ausgeblendete Solutions',
     HiddenSolutionsDescription: 'Eindeutige Namen, eine Zeile je Muster. * = beliebig viele Zeichen, ? = genau ein Zeichen. Standard: Solutions, die Microsoft für Microsoft-Lists- und SharePoint-Bibliotheksvorlagen automatisch anlegt. Wiederkehrende Namen findest du im Diagnose-Reiter.',
     HiddenSolutionsInvalid: 'Erlaubt sind nur Buchstaben, Ziffern, _, * und ? (ein Muster je Zeile).',

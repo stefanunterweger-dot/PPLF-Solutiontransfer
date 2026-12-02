@@ -175,6 +175,7 @@ Beim Transfer prüft das Ziel das Paket zusätzlich vorab (`StageSolution`). Feh
 |---|---|
 | Titel | Solution Transfer |
 | Standardmäßig als verwaltet exportieren | Ja |
+| In der Standardumgebung nur eigene Solutions, Flows, Apps und Agents | An – in der Standardumgebung (Default) zeigt das Webpart nur Solutions, die die Person **angelegt** hat (Ersteller), und nur Flows, Apps und Agents, die ihr **gehören** (ohne Umschalter). Gefiltert wird schon beim Abruf. Alle anderen Umgebungen zeigen alle nicht verwalteten Solutions. Hinweis: Das ist eine Einschränkung im Webpart, keine Sperre – über make.powerapps.com bleibt mit passenden Rechten alles erreichbar |
 | Ausgeblendete Solutions | `Work_progress_tracker_*`, `Content_scheduler_*`, `Recruitment_tracker_*` (Microsoft-Lists-Vorlagen) und `Media_library_?????`, `Invoices_?????` (SharePoint-Dokumentbibliothek-Vorlagen „Medienbibliothek“ und „Rechnungen“, genau 5 Zeichen Kürzel) – Solutions, die Microsoft für Vorlagen mit vorgefertigten Flows automatisch anlegt. Eine Zeile je Muster (eindeutiger Name, `*` = beliebig viele Zeichen, `?` = genau ein Zeichen). Muster der Form `Name*` werden schon beim Abruf ausgeschlossen, die übrigen im Browser. Welche Namen in einer Umgebung gehäuft vorkommen, zeigt der Diagnose-Reiter („Solution-Namen auswerten“) |
 | Import in Produktions-Environments erlauben | Ja (mit Bestätigung) |
 | Nicht verwaltete Solutions in Produktion erlauben | Nein |

@@ -51,6 +51,8 @@ export interface ISolutionTransferWebPartProps extends IDesignSettings {
   allowUnmanagedToProduction: boolean;
   /** Ausgeblendete Solutions: ein Muster je Zeile (eindeutiger Name, * als Platzhalter) */
   hiddenSolutions: string;
+  /** In der Standardumgebung nur eigene Solutions, Flows, Apps und Agents (Standard: an) */
+  ownOnlyInDefault: boolean;
 }
 
 export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolutionTransferWebPartProps> {
@@ -80,6 +82,10 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
     });
 
     // Bestehende Webparts: Standard-Muster für ausgeblendete Solutions eintragen (in den Einstellungen sichtbar und änderbar)
+    // Bestehende Webparts: „nur eigene in der Standardumgebung“ ist standardmäßig an
+    if (typeof this.properties.ownOnlyInDefault !== 'boolean') {
+      this.properties.ownOnlyInDefault = true;
+    }
     // Ein unverändert übernommener früherer Standard wird auf den neuen gehoben (selbst angepasste Listen bleiben unverändert)
     if (typeof this.properties.hiddenSolutions !== 'string' ||
       PREVIOUS_DEFAULT_HIDDEN_SOLUTIONS.indexOf(this.properties.hiddenSolutions.replace(/\r/g, '').trim()) >= 0) {
@@ -151,6 +157,7 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
       allowProductionTarget: this.properties.allowProductionTarget !== false,
       allowUnmanagedToProduction: !!this.properties.allowUnmanagedToProduction,
       hiddenSolutions: parseHiddenPatterns(this.properties.hiddenSolutions),
+      ownOnlyInDefault: this.properties.ownOnlyInDefault !== false,
       userDisplayName: this.context.pageContext.user.displayName,
       userLogin: this.context.pageContext.user.loginName || '',
       userSpId: this._userSpId(),
@@ -239,6 +246,7 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
               groupFields: [
                 PropertyPaneTextField('title', { label: strings.TitleFieldLabel }),
                 PropertyPaneToggle('defaultManaged', { label: strings.DefaultManagedLabel, onText: 'Ja', offText: 'Nein' }),
+                PropertyPaneToggle('ownOnlyInDefault', { label: strings.OwnOnlyInDefaultLabel, onText: 'An', offText: 'Aus' }),
                 PropertyPaneTextField('hiddenSolutions', {
                   label: strings.HiddenSolutionsLabel,
                   description: strings.HiddenSolutionsDescription,

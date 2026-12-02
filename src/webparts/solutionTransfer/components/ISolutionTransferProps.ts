@@ -15,6 +15,8 @@ export interface ISolutionTransferProps {
   allowUnmanagedToProduction: boolean;
   /** Ausgeblendete Solutions (Muster für eindeutige Namen, * als Platzhalter) */
   hiddenSolutions?: string[];
+  /** In der Standardumgebung nur selbst angelegte Solutions bzw. eigene Flows/Apps/Agents (Standard: an) */
+  ownOnlyInDefault?: boolean;
   userDisplayName: string;
   /** Anmeldename (für Merker je Benutzer im Browser-Speicher) */
   userLogin: string;

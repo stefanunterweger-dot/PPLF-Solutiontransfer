@@ -18,6 +18,7 @@ declare interface ISolutionTransferWebPartStrings {
   HiddenSolutionsLabel: string;
   HiddenSolutionsDescription: string;
   HiddenSolutionsInvalid: string;
+  OwnOnlyInDefaultLabel: string;
 }
 
 declare module 'SolutionTransferWebPartStrings' {

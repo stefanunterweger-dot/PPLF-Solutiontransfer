@@ -47,6 +47,10 @@ export class DataverseService {
   constructor(public readonly instanceUrl: string) {}
   private get isTarget(): boolean { return this.instanceUrl.indexOf('prod') >= 0 || this.instanceUrl.indexOf('test') >= 0; }
 
+  /** Testfall Standardumgebung: nur die ersten beiden Solutions „gehören“ der angemeldeten Person */
+  public async getMySolutions(unmanaged?: boolean, hidden: string[] = []): Promise<ISolution[]> {
+    return (await this.getSolutions(unmanaged, hidden)).filter(s => s.uniquename === 'PPLF_CoECockpit' || s.uniquename === 'PPLF_Urlaubsantrag');
+  }
   public async getSolutions(_unmanaged?: boolean, hidden: string[] = []): Promise<ISolution[]> {
     await wait(600);
     return SOLUTIONS.concat(TEMPLATE_SOLUTIONS).filter(s => !isHiddenSolution(s.uniquename, hidden));

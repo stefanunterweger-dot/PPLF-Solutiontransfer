@@ -6,7 +6,8 @@ const REGIONS = ['europe', 'europe', 'europe', 'unitedstates'];
 const named: IEnvironment[] = [
   { id: 'env-dev', displayName: 'PPLF Entwicklung', sku: 'Sandbox', region: 'europe', instanceUrl: 'https://pplf-dev.crm4.dynamics.com', isDefault: false, isManaged: true },
   { id: 'env-test', displayName: 'PPLF Test', sku: 'Sandbox', region: 'europe', instanceUrl: 'https://pplf-test.crm4.dynamics.com', isDefault: false, isManaged: true },
-  { id: 'env-prod', displayName: 'PPLF Produktion', sku: 'Production', region: 'europe', instanceUrl: 'https://pplf-prod.crm4.dynamics.com', isDefault: false, isManaged: true }
+  { id: 'env-prod', displayName: 'PPLF Produktion', sku: 'Production', region: 'europe', instanceUrl: 'https://pplf-prod.crm4.dynamics.com', isDefault: false, isManaged: true },
+  { id: 'env-default', displayName: 'Contoso (Standard)', sku: 'Default', region: 'europe', instanceUrl: 'https://contoso-default.crm4.dynamics.com', isDefault: true, isManaged: false }
 ];
 const generated: IEnvironment[] = Array.from({ length: 597 }, (_, i) => ({
   id: `env-${i}`, displayName: `Environment ${String(i + 1).padStart(3, '0')}`, sku: SKUS[i % SKUS.length], region: REGIONS[i % 4],

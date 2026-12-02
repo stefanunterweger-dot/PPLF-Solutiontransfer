@@ -178,9 +178,20 @@ export class DataverseService {
    * Solutions der Umgebung. `hiddenPatterns`: ausgeblendete eindeutige Namen (Einstellung „Ausgeblendete Solutions“) –
    * Muster der Form „Name*“ werden schon beim Abruf ausgeschlossen (weniger Daten), alle übrigen im Browser.
    */
-  public getSolutions(onlyUnmanaged: boolean, hiddenPatterns: string[] = []): Promise<ISolution[]> {
-    return this._analysis.get(`list|${onlyUnmanaged}|${hiddenPatterns.join(',').toLowerCase()}`,
-      () => this._loadSolutions(onlyUnmanaged, hiddenPatterns));
+  public getSolutions(onlyUnmanaged: boolean, hiddenPatterns: string[] = [], createdBy?: string): Promise<ISolution[]> {
+    return this._analysis.get(`list|${onlyUnmanaged}|${hiddenPatterns.join(',').toLowerCase()}|${(createdBy || '').toLowerCase()}`,
+      () => this._loadSolutions(onlyUnmanaged, hiddenPatterns, createdBy));
+  }
+
+  /** Solutions, die die angemeldete Person angelegt hat (Ersteller) – z. B. für die Standardumgebung. */
+  public async getMySolutions(onlyUnmanaged: boolean, hiddenPatterns: string[] = []): Promise<ISolution[]> {
+    let me: string;
+    try {
+      me = await this.getUserId();
+    } catch (e) {
+      throw new Error(`Dein Benutzer konnte in dieser Umgebung nicht ermittelt werden (${e instanceof Error ? e.message : String(e)}).`);
+    }
+    return this.getSolutions(onlyUnmanaged, hiddenPatterns, me);
   }
 
   /**
@@ -216,10 +227,16 @@ export class DataverseService {
     return this._analysis.get(`x|${key}`, load);
   }
 
-  private async _loadSolutions(onlyUnmanaged: boolean, hiddenPatterns: string[]): Promise<ISolution[]> {
+  private async _loadSolutions(onlyUnmanaged: boolean, hiddenPatterns: string[], createdBy?: string): Promise<ISolution[]> {
     let filter = 'isvisible eq true';
     if (onlyUnmanaged) {
       filter += ' and ismanaged eq false';
+    }
+    if (createdBy) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(createdBy)) {
+        throw new Error('Ungültige Benutzer-ID.');
+      }
+      filter += ` and _createdby_value eq ${createdBy}`;
     }
     filter += odataExclusion(serverPrefixes(hiddenPatterns));
     const raw = await this._getAll<IRawSolution>(

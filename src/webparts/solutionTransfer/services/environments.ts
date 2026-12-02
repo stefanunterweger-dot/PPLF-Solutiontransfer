@@ -64,6 +64,11 @@ export function skuFromOrganizationType(value: unknown): string {
   return 'Unbekannt';
 }
 
+/** Standardumgebung des Mandanten? (BAP-Kennzeichen, bzw. Typ „Default“ bei Umgebungen aus Discovery oder per URL) */
+export function isDefaultEnvironment(env: IEnvironment | undefined): boolean {
+  return !!env && (env.isDefault === true || env.sku === 'Default');
+}
+
 export function mapBapEnvironment(e: IBapEnvironment): IEnvironment {
   return {
     id: e.name,

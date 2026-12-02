@@ -11,6 +11,7 @@ define([], function () {
     DefaultManagedLabel: 'Export as managed by default',
     AllowProductionLabel: 'Allow import into production environments',
     AllowUnmanagedToProductionLabel: 'Allow unmanaged solutions in production',
+    OwnOnlyInDefaultLabel: 'Default environment: only own solutions, flows, apps and agents',
     HiddenSolutionsLabel: 'Hidden solutions',
     HiddenSolutionsDescription: 'Unique names, one pattern per line. * = any characters, ? = exactly one character. Default: solutions created automatically by Microsoft Lists and SharePoint library templates. Recurring names are listed on the Diagnostics tab.',
     HiddenSolutionsInvalid: 'Only letters, digits, _, * and ? are allowed (one pattern per line).',

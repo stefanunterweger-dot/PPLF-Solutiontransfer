@@ -21,6 +21,7 @@ import { isApiError } from '../services/http';
 import { RightsHelpPanel } from './RightsHelpPanel';
 import { AddEnvironmentDialog } from './AddEnvironmentDialog';
 import { AccessCheckView, ContentSummary, DependencyReportView } from './PreflightViews';
+import { isDefaultEnvironment } from '../services/environments';
 import { filterEnvironmentsByRole } from '../services/EnvironmentRoleFilter';
 import { DataverseService } from '../services/DataverseService';
 import { PowerPlatformService } from '../services/PowerPlatformService';
@@ -343,6 +344,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     setAccessReload(x => x + 1);
   };
 
+  // In der Standardumgebung nur eigene Solutions bzw. Flows, Apps und Agents (Webpart-Einstellung, Standard: an)
+  const ownOnly = props.ownOnlyInDefault !== false && isDefaultEnvironment(source);
+
   // Solutions der Quelle – bei „Solutions neu laden“ (gleiche Quelle) bleibt die Auswahl erhalten
   const solSourceRef = React.useRef<string | undefined>();
   React.useEffect(() => {
@@ -358,7 +362,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     let cancelled = false;
     setSolLoading(true);
-    DataverseService.get(aadHttpClientFactory, source.instanceUrl).getSolutions(true, props.hiddenSolutions || [])
+    const svcSol = DataverseService.get(aadHttpClientFactory, source.instanceUrl);
+    // Standardumgebung: nur Solutions, die die Person selbst angelegt hat (Einstellung, Standard: an)
+    (ownOnly ? svcSol.getMySolutions(true, props.hiddenSolutions || []) : svcSol.getSolutions(true, props.hiddenSolutions || []))
       .then(r => {
         if (!cancelled) {
           setSolutions(r);
@@ -368,7 +374,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       .catch(e => { if (!cancelled) { setSolError(errorMessage(e)); } })
       .then(() => { if (!cancelled) { setSolLoading(false); } }, () => undefined);
     return () => { cancelled = true; };
-  }, [source?.id, solReload, kind, (props.hiddenSolutions || []).join('|')]);
+  }, [source?.id, solReload, kind, (props.hiddenSolutions || []).join('|'), ownOnly]);
 
   // ------------------------------------------------------------ Einzelobjekte (Flow, App, Agent)
 
@@ -1319,6 +1325,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       selectedId={selectedObject?.id}
                       disabled={running || preparing}
                       onSelect={selectObject}
+                      forceOnlyMine={ownOnly}
                     />
                     {selectedObject && transferredObjectId === selectedObject.id && !preparedObjectId && (
                       <MessageBar messageBarType={MessageBarType.success} isMultiline>
@@ -1370,6 +1377,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       selectedId={solution?.solutionid}
                       onSelect={s => { if (!running) { setSolution(s); } }}
                       hiddenPatterns={props.hiddenSolutions}
+                      ownOnly={ownOnly}
                       onRefresh={() => {
                         if (source) {
                           const svc = DataverseService.get(aadHttpClientFactory, source.instanceUrl);
