@@ -35,15 +35,19 @@ export class PowerPlatformService {
   public async getConnections(): Promise<IConnection[]> {
     await wait(400);
     this._calls++;
-    // Ab dem zweiten Abruf: simuliert eine soeben im Maker-Portal angelegte Teams-Verbindung
+    // Ab dem zweiten Abruf: simuliert soeben im Maker-Portal angelegte Verbindungen (Teams; SharePoint selbst angelegt,
+    // dabei mit dem Service-Konto der Quelle angemeldet → wird automatisch zugeordnet)
     const created: IConnection[] = this._calls > 1
-      ? [{ id: 'conn-teams-new', displayName: 'max.muster@contoso.com', apiName: 'shared_teams', connectorDisplayName: 'Teams', status: 'Connected', createdBy: 'Max Muster' }]
+      ? [
+        { id: 'conn-teams-new', displayName: 'max.muster@contoso.com', apiName: 'shared_teams', connectorDisplayName: 'Teams', status: 'Connected', createdBy: 'Max Muster' },
+        { id: 'conn-sp-new', displayName: 'svc-sharepoint@contoso.com', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy: 'Vorschau', createdByUpn: 'vorschau@contoso.com', accountName: 'svc-sharepoint@contoso.com' }
+      ]
       : [];
     return [
       ...created,
-      { id: 'conn-sp-1', displayName: 'svc-powerplatform@contoso.com', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy: 'Service Account', createdByUpn: 'svc-powerplatform@contoso.com' },
-      { id: 'conn-sp-2', displayName: 'vorschau@contoso.com', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy: 'Vorschau', createdByUpn: 'vorschau@contoso.com' },
-      { id: 'conn-o365', displayName: 'svc-powerplatform@contoso.com', apiName: 'shared_office365', connectorDisplayName: 'Office 365 Outlook', status: 'Connected', createdBy: 'Service Account' }
+      { id: 'conn-sp-1', displayName: 'svc-powerplatform@contoso.com', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy: 'Service Account', createdByUpn: 'svc-powerplatform@contoso.com', accountName: 'svc-powerplatform@contoso.com' },
+      { id: 'conn-sp-2', displayName: 'vorschau@contoso.com', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy: 'Vorschau', createdByUpn: 'vorschau@contoso.com', accountName: 'vorschau@contoso.com' },
+      { id: 'conn-o365', displayName: 'svc-powerplatform@contoso.com', apiName: 'shared_office365', connectorDisplayName: 'Office 365 Outlook', status: 'Connected', createdBy: 'Service Account', accountName: 'svc-powerplatform@contoso.com' }
     ];
   }
   public invalidateConnections(): void { /* */ }
@@ -51,6 +55,7 @@ export class PowerPlatformService {
   public async resolveConnections(): Promise<IConnection[]> {
     await wait(300);
     return [
+      { id: 'src-sp', displayName: 'SPService', apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected', createdBy: 'Vorschau', createdByUpn: 'vorschau@contoso.com', accountName: 'svc-sharepoint@contoso.com' },
       { id: 'src-o365', displayName: 'urlaub-svc@contoso.com', apiName: 'shared_office365', connectorDisplayName: 'Office 365 Outlook', status: 'Connected', createdBy: 'Urlaub Postfach', createdByUpn: 'urlaub-svc@contoso.com' },
       { id: 'src-teams', displayName: 'vorschau@contoso.com', apiName: 'shared_teams', connectorDisplayName: 'Teams', status: 'Connected', createdBy: 'Vorschau', createdByUpn: 'vorschau@contoso.com' }
     ];

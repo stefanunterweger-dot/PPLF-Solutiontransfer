@@ -79,10 +79,15 @@ export interface IConnection {
   apiName: string;
   connectorDisplayName: string;
   status: string;
-  /** Anzeigename (sonst Anmeldename) der Person, die die Verbindung angelegt hat – die Aktionen laufen mit diesem Konto */
+  /** Anzeigename (sonst Anmeldename) der Person, die die Verbindung angelegt hat (Besitzer) */
   createdBy: string;
   /** Anmeldename (UPN) der Person, die die Verbindung angelegt hat */
   createdByUpn?: string;
+  /**
+   * Konto, mit dem in der Verbindung angemeldet wurde – damit laufen die Aktionen der Flows. Kann vom Ersteller
+   * abweichen (z. B. selbst angelegt, aber mit einem Service-Konto angemeldet). Leer = von der API nicht geliefert.
+   */
+  accountName?: string;
 }
 
 export interface ITransferOptions {

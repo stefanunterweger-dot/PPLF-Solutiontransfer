@@ -1,5 +1,8 @@
 /**
- * Wem gehört eine Verbindung? (Anzeige „läuft als …“ und Hinweis bei persönlichen Verbindungen in Produktion)
+ * Mit welchem Konto läuft eine Verbindung? (Anzeige „läuft als …“, Vergleich Quelle ↔ Ziel, Hinweis bei persönlichen
+ * Verbindungen in Produktion). Maßgeblich ist das Konto, mit dem in der Verbindung angemeldet wurde – nicht, wer sie
+ * angelegt hat: Wer eine Verbindung anlegt, kann sich dabei mit einem anderen Konto (z. B. Service-Konto) anmelden.
+ * Liefert die API das angemeldete Konto nicht, gilt ersatzweise der Ersteller.
  * Reine Funktionen ohne SPFx-Abhängigkeit (mit Jest testbar).
  */
 import { IConnection, IConnectionOwner, IConnectionReference } from '../models/types';
@@ -10,29 +13,39 @@ export interface ICurrentUser {
   login: string;
 }
 
-/** Gehört die Verbindung der angemeldeten Person? (Vergleich über Anmeldename, sonst Anzeigename) */
+const same = (a: string | undefined, b: string | undefined): boolean => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
+/** Anmeldename des Kontos, mit dem die Verbindung läuft: angemeldetes Konto, sonst Ersteller. Leer = unbekannt */
+export function runAccount(c: IConnection): string {
+  return (c.accountName || c.createdByUpn || '').trim();
+}
+
+/** Läuft die Verbindung mit dem Konto der angemeldeten Person? (Anmeldename, sonst Anzeigename des Erstellers) */
 export function isOwnConnection(c: IConnection | undefined, user: ICurrentUser | undefined): boolean {
   if (!c || !user) {
     return false;
   }
-  const upn = (c.createdByUpn || '').toLowerCase();
-  if (upn && user.login) {
-    return upn === user.login.toLowerCase();
+  const account = runAccount(c);
+  if (account && user.login) {
+    return same(account, user.login);
   }
-  return !!c.createdBy && !!user.displayName && c.createdBy.toLowerCase() === user.displayName.toLowerCase();
+  return !c.accountName && same(c.createdBy, user.displayName);
 }
 
-/** Kurze Beschreibung des Kontos hinter der Verbindung. */
+/** Kurze Beschreibung des Kontos, mit dem die Verbindung läuft („dein Konto“, „svc@contoso.com (von dir angelegt)“ …). */
 export function ownerLabel(c: IConnection, user: ICurrentUser | undefined): string {
   if (isOwnConnection(c, user)) {
-    return 'deine Verbindung';
+    return 'dein Konto';
+  }
+  if (c.accountName) {
+    return user && same(c.createdByUpn, user.login) ? `${c.accountName} (von dir angelegt)` : c.accountName;
   }
   return c.createdBy || c.createdByUpn || 'unbekanntes Konto';
 }
 
 /** Konto hinter einer Verbindung (für den Vergleich Quelle ↔ Ziel). */
 export function ownerOf(c: IConnection): IConnectionOwner {
-  return { name: c.createdBy || c.createdByUpn || '', upn: c.createdByUpn || '' };
+  return { name: c.accountName || c.createdBy || c.createdByUpn || '', upn: runAccount(c) };
 }
 
 /**
@@ -56,23 +69,23 @@ export function sameAccount(owner: IConnectionOwner, c: IConnection): boolean | 
   if (owner.hidden) {
     return undefined;
   }
-  const upn = (c.createdByUpn || '').toLowerCase();
+  const upn = runAccount(c);
   if (owner.upn && upn) {
-    return owner.upn.toLowerCase() === upn;
+    return same(owner.upn, upn);
   }
-  if (owner.name && c.createdBy) {
-    return owner.name.toLowerCase() === c.createdBy.toLowerCase();
+  if (owner.name && c.createdBy && !c.accountName) {
+    return same(owner.name, c.createdBy);
   }
   return undefined;
 }
 
-/** Konto der Quell-Verbindung in Worten („deine Verbindung“, „max@contoso.com“, „ein anderes Konto …“). */
+/** Konto der Quell-Verbindung in Worten („dein Konto“, „max@contoso.com“, „ein anderes Konto …“). */
 export function sourceOwnerLabel(owner: IConnectionOwner, user: ICurrentUser | undefined): string {
   if (owner.hidden) {
     return 'ein anderes Konto (Verbindung nicht mit dir geteilt)';
   }
-  if (user && owner.upn && user.login && owner.upn.toLowerCase() === user.login.toLowerCase()) {
-    return 'deine Verbindung';
+  if (user && same(owner.upn, user.login)) {
+    return 'dein Konto';
   }
   return owner.upn || owner.name || 'unbekanntes Konto';
 }

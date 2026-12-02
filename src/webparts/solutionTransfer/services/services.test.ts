@@ -689,7 +689,7 @@ describe('Besitzer einer Verbindung', () => {
   });
 
   it('beschreibt das Konto, mit dem die Aktionen laufen', () => {
-    expect(co.ownerLabel(conn('Stefan Unterweger', 'stefan.unterweger@contoso.com'), me)).toBe('deine Verbindung');
+    expect(co.ownerLabel(conn('Stefan Unterweger', 'stefan.unterweger@contoso.com'), me)).toBe('dein Konto');
     expect(co.ownerLabel(conn('Service Account', 'svc-powerplatform@contoso.com'), me)).toBe('Service Account');
     expect(co.ownerLabel(conn('', 'svc@contoso.com'), me)).toBe('svc@contoso.com');
   });
@@ -707,7 +707,7 @@ describe('Besitzer einer Verbindung', () => {
     expect(refs[2].sourceOwner?.hidden).toBe(true);
     expect(refs[3].sourceOwner).toBeUndefined();
     expect(co.sourceOwnerLabel(refs[0].sourceOwner!, me)).toBe('dwds_s@contoso.com');
-    expect(co.sourceOwnerLabel(refs[1].sourceOwner!, me)).toBe('deine Verbindung');
+    expect(co.sourceOwnerLabel(refs[1].sourceOwner!, me)).toBe('dein Konto');
   });
 
   it('meldet, wenn im Ziel ein anderes Konto verwendet wird als in der Quelle', () => {
@@ -717,7 +717,7 @@ describe('Besitzer einer Verbindung', () => {
     const m = co.ownerMismatches(refs, target, allOwn, me);
     expect(m.map(x => x.ref.logicalName)).toEqual(['SPService', 'Fremd']);
     expect(m[0].source).toBe('dwds_s@contoso.com');
-    expect(m[0].target).toBe('deine Verbindung');
+    expect(m[0].target).toBe('dein Konto');
     // Mit der Verbindung des Service-Kontos passt es; eine nicht sichtbare Quelle + fremde Verbindung ist nicht feststellbar
     expect(co.ownerMismatches(refs, target, { spservice: 't-svc', spus: 't-own', fremd: 't-svc' }, me)).toEqual([]);
   });
@@ -741,6 +741,45 @@ describe('Besitzer einer Verbindung', () => {
     expect(co.refreshedConnection('t-own', [own, tsvc], svc, { 't-own': true, 't-svc': true })).toBe('t-own');
     expect(co.refreshedConnection(undefined, [own, tsvc], svc, { 't-own': true })).toBe('t-svc');
     expect(co.refreshedConnection(undefined, [own], undefined, { 't-own': true })).toBe('t-own');
+  });
+});
+
+describe('Angemeldetes Konto einer Verbindung', () => {
+  const co = require('./connectionOwner') as typeof import('./connectionOwner');
+  const me = { displayName: 'Stefan Unterweger', login: 'stefan.unterweger@contoso.com' };
+  const c = (id: string, createdByUpn: string, accountName?: string): import('../models/types').IConnection =>
+    ({ id, displayName: id, apiName: 'shared_sharepointonline', connectorDisplayName: 'SharePoint', status: 'Connected',
+      createdBy: createdByUpn, createdByUpn, accountName });
+  const ref = (logicalName: string, sourceConnectionId: string): import('../models/types').IConnectionReference =>
+    ({ logicalName, displayName: logicalName, connectorId: '/providers/Microsoft.PowerApps/apis/shared_sharepointonline', sourceConnectionId });
+
+  it('maßgeblich ist das angemeldete Konto, nicht der Ersteller', () => {
+    // Fall aus dem Mandanten: selbst angelegt, aber mit dem Service-Konto angemeldet
+    const selbstAngelegtService = c('src-svc', 'stefan.unterweger@contoso.com', 'dwds_s@contoso.com');
+    expect(co.isOwnConnection(selbstAngelegtService, me)).toBe(false);
+    expect(co.ownerLabel(selbstAngelegtService, me)).toBe('dwds_s@contoso.com (von dir angelegt)');
+    expect(co.runAccount(selbstAngelegtService)).toBe('dwds_s@contoso.com');
+    // Von jemand anderem angelegt, aber mit dem eigenen Konto angemeldet → eigenes Konto
+    expect(co.isOwnConnection(c('x', 'kollege@contoso.com', 'Stefan.Unterweger@contoso.com'), me)).toBe(true);
+    // Ohne angemeldetes Konto: Rückfall auf den Ersteller
+    expect(co.isOwnConnection(c('y', 'stefan.unterweger@contoso.com'), me)).toBe(true);
+    expect(co.ownerLabel(c('z', 'svc@contoso.com', 'svc@contoso.com'), me)).toBe('svc@contoso.com');
+  });
+
+  it('warnt, wenn die Quelle über ein Service-Konto läuft und im Ziel das eigene Konto gewählt ist', () => {
+    const source = [c('src-svc', 'stefan.unterweger@contoso.com', 'dwds_s@contoso.com'), c('src-own', 'stefan.unterweger@contoso.com', 'stefan.unterweger@contoso.com')];
+    const refs = co.attachSourceOwners([ref('SPService', 'src-svc'), ref('SPUS', 'src-own')], source);
+    expect(refs[0].sourceOwner?.upn).toBe('dwds_s@contoso.com');
+    const target = [c('t-own', 'stefan.unterweger@contoso.com', 'stefan.unterweger@contoso.com'),
+      c('t-svc', 'stefan.unterweger@contoso.com', 'dwds_s@contoso.com')];
+    const m = co.ownerMismatches(refs, target, { spservice: 't-own', spus: 't-own' }, me);
+    expect(m.map(x => x.ref.logicalName)).toEqual(['SPService']);
+    expect(m[0].source).toBe('dwds_s@contoso.com');
+    // Im Ziel selbst angelegt und mit dem Service-Konto angemeldet → passt
+    expect(co.ownerMismatches(refs, target, { spservice: 't-svc', spus: 't-own' }, me)).toEqual([]);
+    // Vorbelegung bevorzugt die Verbindung mit dem Service-Konto
+    expect(co.preferredConnection(target, refs[0].sourceOwner)?.id).toBe('t-svc');
+    expect(co.preferredConnection(target, refs[1].sourceOwner)?.id).toBe('t-own');
   });
 });
 

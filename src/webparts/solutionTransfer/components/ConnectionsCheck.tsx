@@ -40,6 +40,12 @@ const EmbeddedHint: React.FC<{ apis: string[] }> = ({ apis }) => (
 
 type GroupStatus = 'ok' | 'assign' | 'missing' | 'unknown';
 
+/** Konten in Worten: eines → nur das Konto; verschiedene → je Verbindungsreferenz („SPService: svc@… · SPUS: dein Konto“) */
+function perRef(items: { ref: string; label: string }[]): string {
+  const labels = items.map(i => i.label).filter((l, i, all) => all.indexOf(l) === i);
+  return labels.length <= 1 ? labels.join('') : items.map(i => `${i.ref}: ${i.label}`).join(' · ');
+}
+
 interface IConnectorGroup {
   apiName: string;
   label: string;
@@ -171,9 +177,9 @@ export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
           {groups.map(g => {
             const mismatch = hasTarget ? ownerMismatches(g.refs, connections, connectionSelection, props.currentUser) : [];
             const st = g.status === 'ok' && mismatch.length > 0 ? STATUS_ICON.assign : STATUS_ICON[g.status];
-            // Konten in der Quelle (ohne Doppelte)
-            const srcOwners = g.refs.filter(r => !!r.sourceOwner).map(r => sourceOwnerLabel(r.sourceOwner as IConnectionOwner, props.currentUser))
-              .filter((o, i, all) => all.indexOf(o) === i);
+            // Konten in der Quelle (je Referenz, wenn sie sich unterscheiden)
+            const srcOwners = perRef(g.refs.filter(r => !!r.sourceOwner)
+              .map(r => ({ ref: r.displayName, label: sourceOwnerLabel(r.sourceOwner as IConnectionOwner, props.currentUser) })));
             return (
               <tr key={g.apiName}>
                 <td>
@@ -199,33 +205,29 @@ export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
                   </Text>
                   {hasTarget && (() => {
                     // Welches Konto steckt hinter den zugeordneten Verbindungen? (Aktionen laufen mit diesem Konto)
-                    const assigned: IConnection[] = [];
-                    g.refs.forEach(r => {
+                    const owners = perRef(g.refs.map(r => {
                       const id = props.connectionSelection[r.logicalName.toLowerCase()] || r.targetConnectionId;
                       const c = id ? props.connections.filter(x => x.id === id)[0] : undefined;
-                      if (c && assigned.indexOf(c) < 0) {
-                        assigned.push(c);
-                      }
-                    });
-                    const owners = assigned.map(c => ownerLabel(c, props.currentUser));
+                      return c ? { ref: r.displayName, label: ownerLabel(c, props.currentUser) } : undefined;
+                    }).filter((x): x is { ref: string; label: string } => !!x));
                     const own = g.usable.filter(c => isOwnConnection(c, props.currentUser)).length;
                     return (
                       <>
-                        {owners.length > 0 && (
+                        {owners && (
                           <Text variant="small" block>
-                            Läuft als: <strong>{owners.filter((o, i) => owners.indexOf(o) === i).join(', ')}</strong>
+                            Läuft als: <strong>{owners}</strong>
                           </Text>
                         )}
-                        {srcOwners.length > 0 && (
+                        {srcOwners && (
                           <Text variant="small" className={mismatch.length > 0 ? styles.warning : styles.muted} block>
-                            In der Quelle: {srcOwners.join(', ')}
+                            In der Quelle: {srcOwners}
                           </Text>
                         )}
                         {g.usable.length > 0 && (
                           <Text variant="small" className={styles.muted} block>
                             {g.usable.length} verwendbare Verbindung{g.usable.length === 1 ? '' : 'en'}
-                            {own === g.usable.length ? ` (${own === 1 ? 'deine' : 'alle deine'})`
-                              : own > 0 ? ` (${own} deine, ${g.usable.length - own} von anderen Konten)` : ' (von anderen Konten)'}
+                            {own === g.usable.length ? ` (${own === 1 ? 'mit deinem Konto' : 'alle mit deinem Konto'})`
+                              : own > 0 ? ` (${own} mit deinem Konto, ${g.usable.length - own} mit anderen Konten)` : ' (mit anderen Konten)'}
                           </Text>
                         )}
                       </>
@@ -298,9 +300,9 @@ export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
       )}
 
       <Text variant="small" className={styles.muted} block>
-        Hinweis: Eine Verbindung gehört immer dem, der sie anlegt – Flows im Ziel laufen dann mit diesem Konto
-        (für Produktion ggf. ein Service-Konto verwenden). Microsoft-365-Verbindungen wie SharePoint oder Outlook
-        lassen sich nicht mit anderen Benutzern teilen.
+        Hinweis: Flows laufen mit dem Konto, mit dem in der Verbindung angemeldet wurde – das kann ein anderes sein als
+        das der Person, die sie angelegt hat (für Produktion ggf. ein Service-Konto verwenden: beim Anlegen mit diesem Konto
+        anmelden). Microsoft-365-Verbindungen wie SharePoint oder Outlook lassen sich nicht mit anderen Benutzern teilen.
       </Text>
     </Stack>
   );

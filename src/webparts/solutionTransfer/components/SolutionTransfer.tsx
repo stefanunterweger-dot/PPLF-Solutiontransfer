@@ -839,7 +839,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       if (personal.length > 0) {
         list.push({
           level: 'warning',
-          text: `In Produktion ${personal.length === 1 ? 'läuft' : 'laufen'} ${personal.join(', ')} mit deiner persönlichen Verbindung. ` +
+          text: `In Produktion ${personal.length === 1 ? 'läuft' : 'laufen'} ${personal.join(', ')} mit deinem persönlichen Konto. ` +
             'Empfehlung: die Verbindung eines Service-Kontos verwenden – sonst stoppt der Flow, wenn dein Konto deaktiviert wird.',
           targetId: `${idBase}-sec34`
         });
