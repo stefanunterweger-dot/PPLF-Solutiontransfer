@@ -4,7 +4,7 @@
     "name": "pplf-solution-transfer-client-side-solution",
     "title": "PPLF Solution Transfer",
     "id": "5b0d7c3e-8f4a-4e21-9a6d-2c1f7e3b9a41",
-    "version": "1.1.0.0",
+    "version": "1.2.0.0",
     "includeClientSideAssets": true,
     "skipFeatureDeployment": true,
     "isDomainIsolated": false,
@@ -31,7 +31,7 @@
         "title": "PPLF Solution Transfer Feature",
         "description": "Stellt das Solution-Transfer-Webpart bereit.",
         "id": "a3c9e1d2-6b7f-4c58-8e0a-1f2d3c4b5a69",
-        "version": "1.1.0.0"
+        "version": "1.2.0.0"
       }
     ]
   },

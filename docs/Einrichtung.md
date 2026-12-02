@@ -1,0 +1,110 @@
+# Einrichtung – was vorbereitet werden muss
+
+Checkliste für die Inbetriebnahme des Webparts **PPLF Solution Transfer** (Version 1.2.0.0).
+Alles läuft **im Namen der angemeldeten Person** über **delegierte** Berechtigungen – keine eigene App-Registrierung,
+kein Client Secret, keine Anwendungsberechtigungen, keine CoE-Tabellen.
+
+| # | Schritt | Wer | Pflicht? | Dauer |
+|---|---|---|---|---|
+| 1 | Paket in den App-Katalog laden | SharePoint-Admin | ja | 5 min |
+| 2 | API-Berechtigungen prüfen bzw. erteilen | Global-Admin oder Privilegierter Rollenadministrator | ja (einmalig) | 5 min |
+| 3 | Protokoll-Liste anlegen | Website-Besitzer | empfohlen | 5 min |
+| 4 | Webpart auf einer Seite einfügen und einstellen | Website-Besitzer | ja | 10 min |
+| 5 | Rollen der Benutzer in den Umgebungen | Power-Platform- bzw. Umgebungs-Admins | ja | laufend |
+| 6 | Erster Test im Mandanten (Diagnose) | Website-Besitzer mit Power-Platform-Zugriff | dringend empfohlen | 20 min |
+
+---
+
+## 1. Paket in den App-Katalog laden
+
+1. Datei `sppkg/pplf-solution-transfer.sppkg` aus diesem Repository herunterladen.
+2. SharePoint Admin Center → *Weitere Features → Apps → Öffnen* → App-Katalog → **Hochladen**.
+3. **„Diese App allen Websites zur Verfügung stellen“** (mandantenweit) auswählen → *Bereitstellen*.
+4. Bei einem **Update** von 1.1: dieselbe Datei hochladen und **Ersetzen** bestätigen. Seiten mit dem Webpart übernehmen die neue Version automatisch (Browser-Zwischenspeicher ggf. mit Strg+F5 leeren).
+
+Version 1.2 fordert **keine neuen** API-Berechtigungen an – es sind dieselben zwei wie bisher.
+
+## 2. API-Berechtigungen (nur delegiert)
+
+Das Webpart braucht genau zwei **delegierte** Berechtigungen für den SharePoint-Dienst „SharePoint Online Web Client Extensibility“:
+
+| API | Berechtigung | Wofür |
+|---|---|---|
+| **Dynamics CRM** | `user_impersonation` | Dataverse Web API aller Umgebungen (Solutions, Export, Import, Rechte) und Dataverse Global Discovery (Umgebungen für reine System Customizer) |
+| **PowerApps Service** | `User` | Umgebungsliste (BAP-API) und Verbindungen im Ziel |
+
+**Erst prüfen, ob schon vorhanden:** Andere SPFx-Lösungen (z. B. das CoE Cockpit) haben diese Berechtigungen oft schon erteilt – sie gelten mandantenweit für alle SPFx-Lösungen.
+SharePoint Admin Center → *Erweitert → API-Zugriff* → Reiter **„Genehmigt“**: Stehen dort *Dynamics CRM – user_impersonation* und *PowerApps Service – User*, ist nichts zu tun.
+Unter „Ausstehend“ erscheinende Anfragen dieses Pakets dann einfach genehmigen.
+
+**Oder per Skript** (prüft selbst, was schon da ist, und ergänzt nur Fehlendes):
+
+```powershell
+.\scripts\Grant-SolutionTransferPermissions.ps1 -WhatIf   # zeigt nur an, was geändert würde
+.\scripts\Grant-SolutionTransferPermissions.ps1           # erteilt fehlende Berechtigungen
+```
+
+- Anmeldung interaktiv mit deinem eigenen Konto (`Connect-MgGraph`), keine eigene App.
+- Nötige Rolle: Globaler Administrator oder Privilegierter Rollenadministrator.
+- Installiert bei Bedarf die Module `Microsoft.Graph.Authentication`, `Microsoft.Graph.Applications` und `Microsoft.Graph.Identity.SignIns` (nur für dein Benutzerkonto).
+
+## 3. Protokoll-Liste (empfohlen)
+
+Ohne Liste funktioniert alles, nur der Reiter „Verlauf“ bleibt leer.
+
+```powershell
+.\scripts\New-SolutionTransferLogList.ps1 -SiteUrl https://<mandant>.sharepoint.com/sites/<website>
+```
+
+- Fragt die **Client ID deiner bestehenden PnP-App-Registrierung** ab (oder `-ClientId` angeben) und meldet sich interaktiv an.
+- Legt die Liste „Solution Transfers“ (anderer Name mit `-ListTitle`) mit allen Spalten, Ansichten und Indizes an. Ist die Liste schon da, werden nur fehlende Spalten ergänzt – vorhandene bleiben unverändert.
+- Zugriff auf Elementebene: **Jede Person sieht und bearbeitet nur ihre eigenen Einträge**, Website-Besitzer sehen alle. Das Webpart filtert zusätzlich selbst nach der angemeldeten Person.
+- Hinweis: Weil jede Person ihre eigenen Einträge bearbeiten kann, ist die Liste ein Verlauf, kein manipulationssicheres Prüfprotokoll. Für Revisionszwecke den Power-Platform-Verlauf („Solutions → Verlauf“) bzw. das Microsoft-Purview-Überwachungsprotokoll nutzen.
+
+## 4. Webpart einfügen und einstellen
+
+Seite bearbeiten → **+** → „Solution Transfer“ → Stift-Symbol:
+
+| Einstellung | Empfehlung |
+|---|---|
+| Protokoll-Liste | die Liste aus Schritt 3 |
+| Link für Rechte-Anfrage | Formular oder Ticket-Link, über den Benutzer fehlende Rollen anfragen |
+| Standardmäßig als verwaltet exportieren | Ja |
+| Import in Produktion erlauben | nach eurer Vorgabe (mit Bestätigung) |
+| Nicht verwaltete Solutions in Produktion | Nein |
+| Diagnosemodus | für den ersten Test **An**, danach **Aus** |
+| Seite „Design“ | Vorlage wählen, bei Bedarf anpassen und als eigene Vorlage speichern |
+
+## 5. Rollen der Benutzer in den Umgebungen
+
+Das ist die einzige laufende Aufgabe – sie liegt bei den Power-Platform- bzw. Umgebungs-Admins:
+
+| Wo | Rolle | Wofür |
+|---|---|---|
+| Quelle und Ziel | **System Customizer** | Solutions lesen, exportieren, importieren; bei Flow/App/Agent die Hilfs-Lösung in der Quelle anlegen und löschen |
+| Ziel | **System Administrator** | nur wenn die Solution Plug-ins oder Sicherheitsrollen enthält |
+| optional | **Environment Maker** | Umgebung erscheint auch ohne Discovery sicher in der Auswahl |
+
+- Empfehlung: je Umgebung eine **Entra-Gruppe mit Gruppen-Team** und diesen Rollen.
+- Umgebungen, in denen jemand Dataverse-Benutzer ist, findet das Webpart automatisch (Global Discovery). Bei Zugriff über ein Gruppen-Team, das die Person noch nie benutzt hat, kann eine Umgebung fehlen – dann hilft „Umgebung fehlt?“ mit der Umgebungs-URL.
+- Verbindungen im Ziel legen die Benutzer selbst an (Knopf „Verbindung anlegen“).
+
+## 6. Erster Test im Mandanten
+
+Alle bisherigen Tests liefen mit Testdaten. Bitte einmal live prüfen:
+
+1. Diagnosemodus einschalten (Schritt 4). Der Reiter **„Diagnose“** erscheint nur für Personen, die die Website verwalten dürfen.
+2. Eine **Entwicklungs-Umgebung** wählen → **„Lesetests ausführen“**. Wichtig sind:
+   - *Zugriff und Solution-Rechte* → grün
+   - *Dataverse Global Discovery* → grün (sonst: reine System Customizer müssen Umgebungen per URL hinzufügen – das Webpart funktioniert trotzdem)
+   - *Power-Automate-API* und *PowerApps-API* → Ergebnis notieren (Grundlage für Etappe 2 und 3)
+3. Optional **„Schreibtest ausführen“** (legt in der Umgebung kurz eine Hilfs-Lösung an und löscht sie wieder).
+4. Mit **„Ergebnis kopieren“** das Ergebnis sichern und weitergeben.
+5. Einen echten Transfer **Entwicklung → Test** mit einem Konto durchführen, das **nur System Customizer** ist – einmal mit einer Solution, einmal mit einem Cloud-Flow.
+6. Diagnosemodus wieder **ausschalten**.
+
+## Gut zu wissen
+
+- **Netzwerk:** Die Browser der Benutzer müssen `api.bap.microsoft.com`, `api.powerapps.com`, `globaldisco.crm.dynamics.com` und die Dataverse-Adressen (`*.crm*.dynamics.com`) erreichen. Das ist bei Power-Platform-Nutzung normalerweise schon der Fall.
+- **Browser-Speicher je Person** (für weniger Aufrufe): Umgebungsliste (Namen und Adressen) bis 24 Stunden, Merker „kein Zugriff“ bis 24 Stunden, Vorname für die Begrüßung für die Sitzung. Keine Inhalte aus Solutions, keine Zugangsdaten.
+- **Was nicht nötig ist:** keine App-Registrierung, kein Client Secret, keine Anwendungsberechtigungen, kein CoE Starter Kit, keine Power-Automate-Flows im Hintergrund, keine Premium-Lizenz für das Webpart selbst.

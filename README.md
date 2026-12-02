@@ -20,7 +20,7 @@ Es läuft direkt auf einer SharePoint-Seite und arbeitet immer **im Kontext des 
 | **Downloads** | Die exportierte Solution-Datei und das Backup kannst du herunterladen |
 | **Nur exportieren** | Exportiert die Solution nur als Datei, ohne Ziel |
 | **Sicherheit** | Bei Produktions-Zielen ist eine zusätzliche Bestätigung nötig. Import in Produktion und „unmanaged in Produktion“ sind in den Webpart-Einstellungen sperrbar |
-| **Verlauf** | Optionale SharePoint-Liste, in die jeder Transfer geschrieben wird. Der Tab „Verlauf“ zeigt die letzten 200 Einträge |
+| **Verlauf** | Optionale SharePoint-Liste, in die jeder abgeschlossene Transfer geschrieben wird. Der Tab „Verlauf“ zeigt die eigenen Einträge (Website-Verwaltung: alle), 50 je Seite mit „Ältere Transfers laden“ |
 
 ## Design – frei einstellbar
 
@@ -58,17 +58,39 @@ In der Vorschau (`preview/index.html`) öffnet **„Design bearbeiten“** diese
 
 ### Verwendete Schnittstellen
 
-Das Webpart greift **nicht** auf die CoE-Starter-Kit-Tabellen zu. Es verwendet nur:
+Das Webpart greift **nicht** auf die CoE-Starter-Kit-Tabellen zu. Alle Daten kommen **live** über Microsoft-Schnittstellen, immer **im Namen der angemeldeten Person** (delegierte Berechtigungen, kein Client Secret, keine eigene App):
 
-- **Power Platform Admin API (BAP)**: Liste der Environments. Admin-Sicht und Benutzer-Sicht werden je einmal mit Paging abgefragt, zusammengeführt und 30 Minuten im Browser zwischengespeichert.
-- **Dataverse Web API** von Quelle und Ziel:
-  - Lesen: `solutions`, `solutioncomponents`, `workflows`, `environmentvariabledefinitions`, `connectionreferences`
-  - Prüfungen: `WhoAmI`, `RetrieveUserSetOfPrivilegesByNames` (Rechte, inklusive Rollen aus Entra-Gruppen-Teams), `RetrieveMissingDependencies`, `StageSolution`
-  - Transfer: `ExportSolutionAsync`, `DownloadSolutionExportData`, `ImportSolutionAsync`, `DeleteAndPromoteAsync`, `PublishAllXmlAsync`, `asyncoperations`, `importjobs`
-  - Bei älteren Environments greift automatisch ein Fallback auf die synchronen Aktionen.
-- **PowerApps API**: Verbindungen im Ziel-Environment für die Verbindungsreferenzen.
+| Schnittstelle | Berechtigung | Wofür |
+|---|---|---|
+| **Power Platform Admin API (BAP)** `api.bap.microsoft.com` | PowerApps Service / User | Umgebungsliste: Admin-Sicht und Benutzer-Sicht (je ein gepagter Aufruf) |
+| **Dataverse Global Discovery** `globaldisco.crm.dynamics.com` | Dynamics CRM / user_impersonation | ergänzt Umgebungen, in denen jemand Dataverse-Benutzer ist, aber nicht Environment Maker (z. B. reiner System Customizer). Best effort – schlägt der Aufruf fehl, bleibt die Liste aus BAP |
+| **PowerApps API** `api.powerapps.com` | PowerApps Service / User | Verbindungen im Ziel (für Verbindungsreferenzen) |
+| **Dataverse Web API** von Quelle und Ziel | Dynamics CRM / user_impersonation | siehe unten |
+| **SharePoint REST** der aktuellen Website | (Webpart-Kontext) | Protokoll-Liste lesen/schreiben, Vorname für die Begrüßung, Bild-Upload in die Website-Ressourcen |
 
-Auch bei großen Tenants gibt es keine Schleifen pro Benutzer, Gruppe oder Environment. Pro Transfer laufen nur wenige, gezielt gefilterte Abfragen.
+Dataverse Web API im Einzelnen:
+- **Lesen:** `solutions`, `solutioncomponents`, `workflows` (inkl. `clientdata` eines gewählten Flows), `canvasapps`, `bots`, `environmentvariabledefinitions`, `connectionreferences`, `publishers`, `organizations`, `systemusers` (`accessmode`), `EntityDefinitions` (Typcodes, Tabellen- und Spaltennamen), `roles`, `appmodules`, `webresourceset`, `importjobs`, `asyncoperations`
+- **Prüfen:** `WhoAmI`, `RetrieveUserSetOfPrivilegesByNames` (Rechte inkl. Rollen aus Entra-Gruppen-Teams; Rückfall `RetrieveUserPrivilegeByPrivilegeName`), `RetrieveMissingDependencies`, `RetrieveCurrentOrganization` (Umgebung per URL), `StageSolution`
+- **Übertragen:** `ExportSolutionAsync`, `DownloadSolutionExportData`, `ImportSolutionAsync`, `DeleteAndPromoteAsync`, `PublishAllXmlAsync`, `PvaPublish` (Agents); Rückfall auf die synchronen Aktionen bei älteren Umgebungen
+- **Hilfs-Lösung (Flow, App, Agent) in der Quelle:** `solutions` anlegen/ändern/löschen, `AddSolutionComponent`, `RemoveSolutionComponent`
+- **Diagnose (nur Website-Verwaltung, nur per Klick):** Lesetests gegen Power-Automate-API, PowerApps-Apps-API und `listPackageResources` sowie ein Schreibtest mit einer Hilfs-Lösung
+
+### Ressourcenschonend
+
+Es gibt keine Schleifen pro Benutzer, Gruppe oder Umgebung. Zusätzlich:
+
+| Was | Wie |
+|---|---|
+| **Umgebungsliste** | je Person bis 4 Stunden im Browser gemerkt (0 Aufrufe), bis 24 Stunden sofort angezeigt und still im Hintergrund erneuert |
+| **Rechte** | ein Aufruf-Paket je Umgebung für alle Rechte – dieselbe Umgebung als Quelle und Ziel wird nicht doppelt geprüft, nach einem Transfer nicht erneut |
+| **Quell-Analyse** | Inhalt, Variablen, Verbindungsreferenzen und Abhängigkeiten 5 Minuten zwischengespeichert. Zielwechsel und Nachlauf nach dem Transfer lesen nur das Ziel |
+| **Namen der Abhängigkeiten** | gebündelt: ein Aufruf je Komponententyp (Blöcke zu 40) statt einer je Komponente, für die Sitzung gemerkt |
+| **Benötigte Solutions im Ziel** | ein Aufruf für alle |
+| **Warten auf Export/Import** | gestaffelt: 5 s in der ersten Minute, dann 10 s, 20 s, 30 s; Fortschritt nur jede dritte Abfrage; im verborgenen Tab höchstens alle 30 s (10-Minuten-Import: ca. 70 statt 240 Abfragen) |
+| **Drosselung (429/503)** | zentrale Wiederholung mit `Retry-After` (sonst 1 s / 2 s / 4 s), höchstens drei Versuche; schreibende Aufrufe nach 504 nie wiederholt |
+| **Neue Verbindungen erkennen** | nur im sichtbaren Tab, alle 30 s, Ende nach 5 Minuten |
+| **Objektliste / Suche** | vollständige Listen werden im Browser gefiltert; Server-Suche erst ab 2 Zeichen und 600 ms Pause |
+| **Verlauf** | 50 Einträge je Seite, beim Reiterwechsel nicht neu geladen |
 
 ## Was kann übertragen werden?
 
@@ -89,16 +111,18 @@ So funktioniert es bei Flow, App und Agent:
 
 Nach jedem Transfer zeigt das Webpart eine Checkliste **„Jetzt noch erledigen“** mit Direktlinks, z. B. Flow einschalten oder Quell-Flow ausschalten, App teilen, Anmeldung und Kanäle des Agents einrichten.
 
-**Diagnosemodus (für Admins):** Ist in den Webpart-Einstellungen *Diagnosemodus* aktiv, erscheint der Tab „Diagnose“. Er prüft, welche Microsoft-Schnittstellen in eurem Tenant aus SharePoint funktionieren. Das ist die Grundlage für Etappe 2 und 3. Das Ergebnis lässt sich per „Ergebnis kopieren“ weitergeben.
+**Diagnosemodus (für Admins):** Ist in den Webpart-Einstellungen *Diagnosemodus* aktiv, erscheint der Tab „Diagnose“ – nur für Personen, die die Website verwalten dürfen. Er prüft, welche Microsoft-Schnittstellen in eurem Tenant aus SharePoint funktionieren. Das ist die Grundlage für Etappe 2 und 3. Das Ergebnis lässt sich per „Ergebnis kopieren“ weitergeben.
 
 Konzept und weitere Etappen: [docs/Konzept-Flows-Apps-Agents.md](docs/Konzept-Flows-Apps-Agents.md)
 
 ## Installation
 
+Eine Schritt-für-Schritt-Checkliste mit allen Vorbereitungen steht in **[docs/Einrichtung.md](docs/Einrichtung.md)**.
+
 1. **Paket bereitstellen:** `sppkg/pplf-solution-transfer.sppkg` in den App-Katalog hochladen und *mandantenweit bereitstellen* auswählen.
 2. **API-Zugriff genehmigen.** Dafür gibt es zwei Wege:
    - SharePoint Admin Center → *Erweitert → API-Zugriff* → die Anfragen **Dynamics CRM / user_impersonation** und **PowerApps Service / User** genehmigen, **oder**
-   - `scripts/Grant-SolutionTransferPermissions.ps1` ausführen. Das Skript läuft über Microsoft Graph im Kontext des angemeldeten Benutzers.
+   - `scripts/Grant-SolutionTransferPermissions.ps1` ausführen. Das Skript läuft über Microsoft Graph im Kontext des angemeldeten Benutzers, erteilt nur **delegierte** Berechtigungen und überspringt, was andere SPFx-Lösungen schon erteilt haben.
 3. **Protokoll-Liste (optional):**
    ```powershell
    .\scripts\New-SolutionTransferLogList.ps1 -SiteUrl https://<tenant>.sharepoint.com/sites/<site>
@@ -113,14 +137,15 @@ Das Webpart erklärt das den Benutzern selbst (oben „Welche Rechte brauche ich
 
 | Wo | Rolle | Wofür |
 |---|---|---|
-| Quelle | **System Customizer** (oder System Administrator) | Solutions lesen, exportieren, Version erhöhen |
+| Quelle | **System Customizer** (oder System Administrator) | Solutions lesen, exportieren, Version erhöhen; bei Flow, App und Agent zusätzlich die Hilfs-Lösung anlegen, füllen und löschen |
 | Ziel | **System Customizer** (oder System Administrator) | Solutions importieren, Tabellen anlegen, Prozesse aktivieren |
 | Ziel | **System Administrator** | nur, wenn die Solution **Plug-ins** oder **Sicherheitsrollen** enthält |
 | Quelle und Ziel | zusätzlich **Environment Maker** | damit das Environment sicher in der Auswahl erscheint |
 | Azure Key Vault | „Key Vault Secrets User“ | nur für Umgebungsvariablen vom Typ „Geheimnis“ |
 
 - **Empfehlung für Admins:** je Environment eine Entra-Gruppe mit einem Gruppen-Team und den Rollen *System Customizer* und *Environment Maker*. Owner-Teams zählen für die Environment-Liste nicht.
-- **Environment-Liste:** Power-Platform-Admins sehen alle Environments. Alle anderen sehen die Environments, in denen sie Environment Maker oder System Administrator sind. Fehlt eines, z. B. bei einem reinen System Customizer, hilft „Environment fehlt?“: Die Benutzer geben die Environment-URL ein. Solche Environments gelten aus Sicherheitsgründen als **Produktion**, weil ihr Typ unbekannt ist.
+- **Environment-Liste:** Power-Platform-Admins sehen alle Environments. Alle anderen sehen die Environments, in denen sie Environment Maker oder System Administrator sind, und – über Global Discovery – die, in denen sie Dataverse-Benutzer sind (z. B. reiner System Customizer). Fehlt trotzdem eines (z. B. Zugriff nur über ein Entra-Gruppen-Team, das noch nie genutzt wurde), hilft „Umgebung fehlt?“: Die Benutzer geben die Environment-URL ein. Der Typ (Produktion, Sandbox …) wird dann aus Dataverse gelesen; ist er unbekannt, gilt die Umgebung aus Sicherheitsgründen als **Produktion**.
+- **„Kein Zugriff“:** Umgebungen, in denen die Prüfung keinen Zugriff ergab, werden ausgegraut und ans Ende sortiert. Der Merker gilt 24 Stunden je Person; „Umgebungen neu laden“ (oben rechts) setzt ihn zurück.
 - **Verbindungen:** Angeboten werden nur Verbindungen, die dem Benutzer gehören oder mit ihm geteilt sind. Fehlende legt er über „Verbindung anlegen“ an.
 - **Link für Rechte-Anfrage:** In den Webpart-Einstellungen lässt sich ein Formular- oder Ticket-Link hinterlegen. Er wird Benutzern angezeigt, denen Rechte fehlen.
 
@@ -128,10 +153,10 @@ Das Webpart erklärt das den Benutzern selbst (oben „Welche Rechte brauche ich
 
 Nach Auswahl der Solution zeigt der Abschnitt „Prüfung“:
 
-1. **Inhalt der Solution:** Apps, Cloud-Flows (mit Namen), Tabellen, Umgebungsvariablen usw.
+1. **Inhalt der Solution:** Apps, Cloud-Flows, Tabellen, Rollen, Umgebungsvariablen usw. – Flows, Prozesse, Tabellen, Canvas- und Model-driven Apps sowie Rollen auch mit Namen („Namen anzeigen“).
 2. **Vollständigkeit:** Komponenten, die die Solution braucht, aber nicht enthält. Außerdem benötigte Solutions, die im Ziel fehlen.
 3. **Deine Rechte:** Ampel für Quelle und Ziel. Fehlt ein Pflichtrecht, ist „Transfer starten“ gesperrt. „Rechte erneut prüfen“ lädt die Rechte neu, z. B. nach einer Rollenvergabe.
-4. **Benötigte Verbindungen:** siehe oben.
+4. **Benötigte Verbindungen:** siehe oben. Nutzt ein Flow Verbindungen direkt (ohne Verbindungsreferenz), weist das Webpart darauf hin: Diese Verbindungen müssen nach dem Transfer im Ziel im Flow neu ausgewählt werden.
 
 Beim Transfer prüft das Ziel das Paket zusätzlich vorab (`StageSolution`). Fehlen dort Abhängigkeiten, startet der Import gar nicht erst, und das Protokoll listet auf, was fehlt.
 
@@ -160,21 +185,27 @@ Beim Transfer prüft das Ziel das Paket zusätzlich vorab (`StageSolution`). Feh
 - **Abhängigkeiten:** Fehlt im Ziel eine benötigte Solution, zeigt das Webpart das schon in der Prüfung an. Beim Transfer prüft das Ziel das Paket vorab, und das Protokoll nennt die fehlenden Komponenten.
 - **Nicht verwalteter Import:** Danach werden im Ziel *alle* Anpassungen veröffentlicht, auch noch unveröffentlichte Änderungen anderer Personen.
 - **Rechteprüfung ist keine Garantie:** Rechte für Key Vault, Verbindungen oder einzelne Komponenten zeigen sich unter Umständen erst beim Import. Das Webpart übersetzt bekannte Fehlercodes dann in verständliche Hinweise.
+- **Gleichzeitiger Transfer:** Überträgt jemand anderes dasselbe Flow-, App- oder Agent-Objekt gerade (Hilfs-Lösung in den letzten 30 Minuten geändert), meldet das Webpart das und bricht das Vorbereiten ab, statt dessen Paket zu überschreiben.
+- **Nicht geprüft** werden Dinge außerhalb von Dataverse: Lizenzen/Premium-Connectoren, Datenrichtlinien (DLP), Gateways, Custom Connectoren und feste Adressen der Quelle in Flows oder Apps. Das Webpart sagt das in der Prüfung offen.
 - **Im Tenant zu testen:** Mehrere Dataverse-Funktionen haben einen automatischen Fallback, falls sie in eurer Umgebung nicht wie dokumentiert antworten: die Sammelabfrage der Rechte, `StageSolution` mit Upload-ID und `PublishAllXmlAsync`. Am besten einmal mit einem Konto testen, das nur System Customizer ist.
 
 ## Entwicklung
 
 ```bash
 npm install
-npm run build                    # Lint + Build + .sppkg (sharepoint/solution/)
+npm run build                    # Lint + Tests (Jest) + Build + .sppkg (sharepoint/solution/)
 npm start                        # Hosted Workbench
 node preview/build-preview.mjs   # Vorschau mit Testdaten -> preview/index.html
 ```
 
 - SPFx 1.24.2 (Heft), React 18, Fluent UI 8, Node 22
 - Code: `src/webparts/solutionTransfer/`
-  - `services/PowerPlatformService.ts`: BAP-API und Verbindungen
-  - `services/DataverseService.ts`: Export, Import, Polling, Umgebungsvariablen, Verbindungsreferenzen
+  - `services/PowerPlatformService.ts`: BAP-API, Global Discovery und Verbindungen
+  - `services/environments.ts`: Zusammenführen der Umgebungsquellen, Zwischenspeicher je Person
+  - `services/DataverseService.ts`: Export, Import, Polling, Umgebungsvariablen, Verbindungsreferenzen, gebündelte Namen, Analyse-Zwischenspeicher
+  - `services/throttle.ts`: Wiederholung bei Drosselung, gestaffeltes Warten, Zwischenspeicher
+  - `services/flowConnections.ts`: eingebettete Flow-Verbindungen erkennen
+  - `services/PreflightService.ts`: Rechte und Abhängigkeiten (Quelle zwischengespeichert, Ziel mit einem Aufruf)
   - `services/TransferService.ts`: Ablaufsteuerung
   - `services/LogService.ts`: SharePoint-Protokoll
   - `components/`: Oberfläche
