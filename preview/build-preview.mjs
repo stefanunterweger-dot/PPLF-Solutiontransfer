@@ -5,13 +5,13 @@ import { writeFileSync } from 'fs';
 import { dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 const here = dirname(fileURLToPath(import.meta.url));
-const mocks = { DataverseService: 'DataverseService.ts', PowerPlatformService: 'PowerPlatformService.ts', LogService: 'LogService.ts' };
+const mocks = { DataverseService: 'DataverseService.ts', PowerPlatformService: 'PowerPlatformService.ts', LogService: 'LogService.ts', MoveService: 'MoveService.ts' };
 const plugin = {
   name: 'spfx-preview',
   setup(build) {
     build.onResolve({ filter: /^@microsoft\/sp-http$/ }, () => ({ path: resolve(here, 'mock/sp-http.ts') }));
     build.onResolve({ filter: /^@microsoft\/sp-property-pane$/ }, () => ({ path: resolve(here, 'mock/sp-property-pane.ts') }));
-    build.onResolve({ filter: /(^|\/)(DataverseService|PowerPlatformService|LogService)$/ }, a => {
+    build.onResolve({ filter: /(^|\/)(DataverseService|PowerPlatformService|LogService|MoveService)$/ }, a => {
       const name = a.path.split('/').pop();
       return { path: resolve(here, 'mock', mocks[name]) };
     });

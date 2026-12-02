@@ -85,10 +85,23 @@ export class DataverseService {
     const host = this.instanceUrl.replace('https://', '').split('.')[0];
     return { environmentId: `manual-${host}`, friendlyName: `${host} (manuell hinzugefügt)`, uniqueName: host };
   }
-  public async getSolutionContent(): Promise<ISolutionContent> {
+  public async getSolutionContent(solutionId?: string): Promise<ISolutionContent> {
     await wait(700);
+    if (solutionId === '00000002-0000-0000-0000-000000000000') {
+      // Testfall „Verschieben“: Solution ohne Tabellen
+      return {
+        total: 9, hasPlugins: false, hasSecurityRoles: false, hasTables: false, hasTableData: false, hasBusinessRules: false,
+        hasBusinessProcessFlows: false, hasRealtimeProcesses: false,
+        groups: [
+          { key: 'flow', label: 'Cloud-Flows', count: 3, names: ['Fahrzeug buchen', 'Buchung bestätigen', 'Erinnerung Rückgabe'] },
+          { key: 'connref', label: 'Verbindungsreferenzen', count: 3 },
+          { key: 'env', label: 'Umgebungsvariablen', count: 2 },
+          { key: 't300', label: 'Canvas-Apps', count: 1, names: ['Fahrzeugbuchung'] }
+        ]
+      };
+    }
     return {
-      total: 15, hasPlugins: false, hasSecurityRoles: false, hasTables: true, hasBusinessRules: true, hasBusinessProcessFlows: false, hasRealtimeProcesses: false,
+      total: 15, hasPlugins: false, hasSecurityRoles: false, hasTables: true, hasTableData: true, hasBusinessRules: true, hasBusinessProcessFlows: false, hasRealtimeProcesses: false,
       groups: [
         { key: 'env', label: 'Umgebungsvariablen', count: 4 },
         { key: 'flow', label: 'Cloud-Flows', count: 3, names: ['Urlaub – Antrag genehmigen', 'Urlaub – Erinnerung', 'Urlaub – Kalender eintragen'] },
@@ -139,6 +152,7 @@ export class DataverseService {
   public invalidateAnalysis(): void { this._cache.clear(); }
   public invalidateObjectLists(): void { /* */ }
   public invalidateSolutionList(): void { /* */ }
+  public invalidateCached(): void { /* */ }
   public static clearAllAccessCaches(): void { /* */ }
   public async resolveComponentNames(items: { type: number; id: string }[]): Promise<Map<string, string>> {
     await wait(200);

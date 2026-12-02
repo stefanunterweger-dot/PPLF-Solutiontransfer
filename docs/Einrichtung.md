@@ -1,6 +1,6 @@
 # Einrichtung – was vorbereitet werden muss
 
-Checkliste für die Inbetriebnahme des Webparts **PPLF Power Platform Transfer** (Version 1.3.2.0).
+Checkliste für die Inbetriebnahme des Webparts **PPLF Power Platform Transfer** (Version 1.4.0.0).
 Alles läuft **im Namen der angemeldeten Person** über **delegierte** Berechtigungen – keine eigene App-Registrierung,
 kein Client Secret, keine Anwendungsberechtigungen, keine CoE-Tabellen.
 
@@ -22,7 +22,7 @@ kein Client Secret, keine Anwendungsberechtigungen, keine CoE-Tabellen.
 3. **„Diese App allen Websites zur Verfügung stellen“** (mandantenweit) auswählen → *Bereitstellen*.
 4. Bei einem **Update**: dieselbe Datei hochladen und **Ersetzen** bestätigen. **Ab Version 1.3 heißt die Datei `pplf-power-platform-transfer.sppkg`** (vorher `pplf-solution-transfer.sppkg`): die alte App „PPLF Solution Transfer“ im App-Katalog löschen und die neue hochladen. Die Produkt-ID ist gleich geblieben – vorhandene Webparts auf Seiten funktionieren danach wieder, und die erteilten API-Berechtigungen bleiben bestehen. Seiten mit dem Webpart übernehmen die neue Version automatisch (Browser-Zwischenspeicher ggf. mit Strg+F5 leeren).
 
-Version 1.2 fordert **keine neuen** API-Berechtigungen an – es sind dieselben zwei wie bisher.
+Auch Version 1.4 fordert **keine neuen** API-Berechtigungen an – es sind dieselben zwei wie bisher.
 
 ## 2. API-Berechtigungen (nur delegiert)
 
@@ -84,7 +84,7 @@ Das ist die einzige laufende Aufgabe – sie liegt bei den Power-Platform- bzw. 
 
 | Wo | Rolle | Wofür |
 |---|---|---|
-| Quelle und Ziel | **System Customizer** | Solutions lesen, exportieren, importieren; bei Flow/App/Agent die Hilfs-Lösung in der Quelle anlegen und löschen; auf Wunsch die Solution nach dem Transfer in der Quelle löschen |
+| Quelle und Ziel | **System Customizer** | Solutions lesen, exportieren, importieren; bei Flow/App/Agent die Hilfs-Lösung in der Quelle anlegen und löschen; beim „Verschieben“ Flows, Apps, Agents, Umgebungsvariablen, Verbindungsreferenzen und die Solution in der Quelle löschen |
 | Ziel | **System Administrator** | nur wenn die Solution Plug-ins oder Sicherheitsrollen enthält |
 | optional | **Environment Maker** | für das Webpart nicht nötig – Umgebungen mit System-Customizer-Rolle findet es über Global Discovery |
 
@@ -110,4 +110,5 @@ Alle bisherigen Tests liefen mit Testdaten. Bitte einmal live prüfen:
 
 - **Netzwerk:** Die Browser der Benutzer müssen `api.bap.microsoft.com`, `api.powerapps.com`, `globaldisco.crm.dynamics.com` und die Dataverse-Adressen (`*.crm*.dynamics.com`) erreichen. Das ist bei Power-Platform-Nutzung normalerweise schon der Fall.
 - **Browser-Speicher je Person** (für weniger Aufrufe): Umgebungsliste (Namen und Adressen) und Global-Discovery-Antwort bis 24 bzw. 4 Stunden, Ergebnis der Rollenprüfung je Umgebung (erlaubt/nicht erlaubt) bis 7 Tage als Startwert (nach 24 Stunden im Hintergrund neu geprüft), Merker „kein Zugriff“ bis 24 Stunden. Die Einträge bleiben im Browser, bis sie ersetzt bzw. aufgeräumt oder die Websitedaten gelöscht werden. Der Vorname für die Begrüßung gilt nur für die Sitzung. Keine Inhalte aus Solutions, keine Zugangsdaten.
+- **Verschieben und Verbindungen:** Die Option „Verschieben“ löscht nach erfolgreichem Import die Inhalte der Solution in der Quelle (Details im README). Verbindungen löscht sie nur, wenn nachweislich niemand sie nutzt; dafür fragt sie zusätzlich die Power-Automate-Schnittstelle (`api.flow.microsoft.com`) nach Flows außerhalb von Solutions. Diese Schnittstelle braucht eine eigene Berechtigung, die das Paket bewusst **nicht** anfordert – ohne sie bleiben Verbindungen beim Verschieben bestehen (mit Hinweis im Bericht). Alles andere funktioniert ohne.
 - **Was nicht nötig ist:** keine App-Registrierung, kein Client Secret, keine Anwendungsberechtigungen, kein CoE Starter Kit, keine Power-Automate-Flows im Hintergrund, keine Premium-Lizenz für das Webpart selbst.
