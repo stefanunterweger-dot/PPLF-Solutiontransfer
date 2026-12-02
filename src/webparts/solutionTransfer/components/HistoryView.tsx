@@ -1,6 +1,6 @@
 import * as React from 'react';
 import {
-  DetailsList, DetailsListLayoutMode, IColumn, Icon, MessageBar, MessageBarType, SearchBox, SelectionMode, Spinner,
+  DefaultButton, DetailsList, DetailsListLayoutMode, IColumn, Icon, MessageBar, MessageBarType, SearchBox, SelectionMode, Spinner,
   Stack, Text, IconButton
 } from '@fluentui/react';
 import { IHistoryEntry } from '../models/types';
@@ -12,6 +12,8 @@ export interface IHistoryViewProps {
   logService: LogService;
   listId: string;
   refreshToken: number;
+  /** SharePoint-ID der angemeldeten Person – nur eigene Einträge laden (Website-Verwalter: alle) */
+  authorId?: number;
 }
 
 const KIND_META: Record<string, { icon: string; label: string }> = {
@@ -68,13 +70,16 @@ const columns: IColumn[] = [
   }
 ];
 
-export const HistoryView: React.FC<IHistoryViewProps> = ({ logService, listId, refreshToken }) => {
+export const HistoryView: React.FC<IHistoryViewProps> = ({ logService, listId, refreshToken, authorId }) => {
   const [items, setItems] = React.useState<IHistoryEntry[]>([]);
+  const [more, setMore] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
+  const [loadingMore, setLoadingMore] = React.useState(false);
   const [error, setError] = React.useState<string>();
   const [search, setSearch] = React.useState('');
   const [reload, setReload] = React.useState(0);
 
+  // Gleicher Stand (kein neuer Transfer, kein „Neu laden“) → zwischengespeichertes Ergebnis, kein Aufruf
   React.useEffect(() => {
     if (!listId) {
       return;
@@ -82,12 +87,24 @@ export const HistoryView: React.FC<IHistoryViewProps> = ({ logService, listId, r
     let cancelled = false;
     setLoading(true);
     setError(undefined);
-    logService.getHistory(listId, 200)
-      .then(r => { if (!cancelled) { setItems(r); } })
+    logService.getHistory(listId, { top: 50, authorId, cacheToken: `${refreshToken}|${reload}` })
+      .then(r => { if (!cancelled) { setItems(r.items); setMore(r.more); } })
       .catch(e => { if (!cancelled) { setError(errorMessage(e)); } })
       .then(() => { if (!cancelled) { setLoading(false); } }, () => undefined);
     return () => { cancelled = true; };
-  }, [listId, refreshToken, reload]);
+  }, [listId, refreshToken, reload, authorId]);
+
+  const loadMore = (): void => {
+    const last = items[items.length - 1];
+    if (!last || loadingMore) {
+      return;
+    }
+    setLoadingMore(true);
+    logService.getHistory(listId, { top: 50, authorId, beforeId: last.id })
+      .then(r => { setItems(prev => prev.concat(r.items)); setMore(r.more); })
+      .catch(e => setError(errorMessage(e)))
+      .then(() => setLoadingMore(false), () => undefined);
+  };
 
   if (!listId) {
     return (
@@ -120,7 +137,8 @@ export const HistoryView: React.FC<IHistoryViewProps> = ({ logService, listId, r
         {!loading && !error && (
           <>
             <Text variant="small" className={styles.muted}>
-              {filtered.length} von {items.length} Transfers · Du siehst deine eigenen Transfers (Site-Besitzer sehen alle).
+              {filtered.length} von {items.length}{more ? '+' : ''} Transfers ·{' '}
+              {authorId !== undefined ? 'Du siehst deine eigenen Transfers.' : 'Angezeigt werden alle Transfers, für die du Leserechte hast.'}
             </Text>
             <div className={styles.tableFrame}>
               <DetailsList
@@ -131,6 +149,10 @@ export const HistoryView: React.FC<IHistoryViewProps> = ({ logService, listId, r
                 compact
               />
             </div>
+            {more && (
+              <DefaultButton text={loadingMore ? 'Wird geladen …' : 'Ältere Transfers laden'} iconProps={{ iconName: 'ChevronDown' }}
+                disabled={loadingMore} onClick={loadMore} styles={{ root: { alignSelf: 'flex-start' } }} />
+            )}
           </>
         )}
       </Stack>

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Version } from '@microsoft/sp-core-library';
+import { SPPermission } from '@microsoft/sp-page-context';
 import {
   type IPropertyPaneConfiguration,
   type IPropertyPaneDropdownOption,
@@ -63,7 +64,7 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
 
   protected async onInit(): Promise<void> {
     await super.onInit();
-    this._powerPlatform = new PowerPlatformService(this.context.aadHttpClientFactory);
+    this._powerPlatform = new PowerPlatformService(this.context.aadHttpClientFactory, this.context.pageContext.user.loginName || '');
     this._logService = new LogService(this.context.spHttpClient, this.context.pageContext.web.absoluteUrl);
     this._assets = new AssetService(this.context.spHttpClient, this.context.pageContext.web.absoluteUrl);
 
@@ -94,14 +95,28 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
     }
     this._assets.getMyFirstName(this.context.pageContext.user.loginName, this.context.pageContext.user.displayName)
       .then(name => {
-        if (name) {
-          try { sessionStorage.setItem(this._firstNameKey(), name); } catch { /* egal */ }
-        }
+        // Auch ein leeres Ergebnis merken – sonst fragt jeder Seitenaufruf erneut nach
+        try { sessionStorage.setItem(this._firstNameKey(), name || ''); } catch { /* egal */ }
         if (name && !this._disposed && this._root) {
           this._firstName = name;
           this.render();
         }
       }, () => undefined);
+  }
+
+  private _userSpId(): number | undefined {
+    const legacy = this.context.pageContext.legacyPageContext as { userId?: unknown } | undefined;
+    const id = legacy ? Number(legacy.userId) : NaN;
+    return isFinite(id) && id > 0 ? id : undefined;
+  }
+
+  private _canManageSite(): boolean {
+    try {
+      const perms = this.context.pageContext.web.permissions;
+      return !!perms && perms.hasPermission(SPPermission.manageWeb);
+    } catch {
+      return false;
+    }
   }
 
   private _firstNameKey(): string {
@@ -126,6 +141,10 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
       allowProductionTarget: this.properties.allowProductionTarget !== false,
       allowUnmanagedToProduction: !!this.properties.allowUnmanagedToProduction,
       userDisplayName: this.context.pageContext.user.displayName,
+      userLogin: this.context.pageContext.user.loginName || '',
+      userSpId: this._userSpId(),
+      // Diagnose nur für Personen, die die Website verwalten dürfen (nicht für alle Leser)
+      canManageSite: this._canManageSite(),
       aadHttpClientFactory: this.context.aadHttpClientFactory,
       powerPlatform: this._powerPlatform,
       logService: this._logService,

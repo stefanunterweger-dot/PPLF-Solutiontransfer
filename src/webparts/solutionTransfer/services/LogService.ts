@@ -47,8 +47,38 @@ export interface ILogEntry {
 }
 
 const NOMETA = 'application/json;odata=nometadata';
+const NO_KIND_KEY = 'pplf-solutiontransfer-log-nokind-v1';
+
+/** Ältere Protokoll-Liste ohne Spalte „Typ“? (für diese Browser-Sitzung gemerkt – spart den Fehlversuch) */
+function listHasNoKind(listId: string): boolean {
+  try {
+    return (sessionStorage.getItem(NO_KIND_KEY) || '').toLowerCase().indexOf(listId.toLowerCase()) >= 0;
+  } catch {
+    return false;
+  }
+}
+
+function rememberNoKind(listId: string): void {
+  try {
+    const current = sessionStorage.getItem(NO_KIND_KEY) || '';
+    if (current.toLowerCase().indexOf(listId.toLowerCase()) < 0) {
+      sessionStorage.setItem(NO_KIND_KEY, `${current}|${listId.toLowerCase()}`);
+    }
+  } catch {
+    // egal
+  }
+}
+
+export interface IHistoryPage {
+  items: IHistoryEntry[];
+  /** Es gibt ältere Einträge („Weitere laden“) */
+  more: boolean;
+}
 
 export class LogService {
+  /** Zuletzt geladener Verlauf (Wechsel zwischen den Reitern lädt nicht neu) */
+  private _historyCache: { key: string; promise: Promise<IHistoryPage> } | undefined;
+
   constructor(private _spHttp: SPHttpClient, private _webUrl: string) {}
 
   public async getLists(): Promise<{ id: string; title: string }[]> {
@@ -73,7 +103,7 @@ export class LogService {
       [LOG_FIELDS.message]: entry.message.substring(0, 60000),
       [LOG_FIELDS.duration]: entry.durationSec
     };
-    if (entry.kind) {
+    if (entry.kind && !listHasNoKind(listId)) {
       body[LOG_FIELDS.kind] = KIND_TEXT[entry.kind] || entry.kind;
     }
     const post = (b: Record<string, unknown>): Promise<SPHttpClientResponse> => this._spHttp.post(
@@ -88,28 +118,63 @@ export class LogService {
       // Ältere Liste ohne Spalte "Typ" – ohne diese Spalte erneut schreiben
       delete body[LOG_FIELDS.kind];
       response = await post(body);
+      if (response.ok) {
+        rememberNoKind(listId);
+      }
     }
     if (!response.ok) {
       throw await toApiError(response);
     }
   }
 
-  public async getHistory(listId: string, top: number = 100): Promise<IHistoryEntry[]> {
+  /**
+   * Verlauf (neueste zuerst), seitenweise zu `top` Einträgen.
+   * `authorId`: nur Einträge dieser Person (zusätzlich zur Listeneinstellung „nur eigene Elemente“).
+   * `beforeId`: ältere Einträge nachladen. `cacheToken`: gleicher Wert = zwischengespeichertes Ergebnis verwenden.
+   */
+  public getHistory(listId: string, opts: { top?: number; authorId?: number; beforeId?: number; cacheToken?: string } = {}): Promise<IHistoryPage> {
+    const key = `${listId}|${opts.authorId || ''}|${opts.top || 50}|${opts.cacheToken || ''}`;
+    if (opts.beforeId === undefined && opts.cacheToken !== undefined && this._historyCache && this._historyCache.key === key) {
+      return this._historyCache.promise;
+    }
+    const promise = this._loadHistory(listId, opts.top || 50, opts.authorId, opts.beforeId);
+    if (opts.beforeId === undefined && opts.cacheToken !== undefined) {
+      const entry = { key, promise };
+      this._historyCache = entry;
+      promise.catch(() => { if (this._historyCache === entry) { this._historyCache = undefined; } });
+    }
+    return promise;
+  }
+
+  private async _loadHistory(listId: string, top: number, authorId?: number, beforeId?: number): Promise<IHistoryPage> {
     const f = LOG_FIELDS;
     const base = ['Id', 'Title', 'Created', 'Author/Title', f.solutionName, f.version, f.sourceEnv, f.targetEnv,
       f.managed, f.status, f.message, f.duration];
+    const filters: string[] = [];
+    if (authorId !== undefined && isFinite(authorId)) {
+      filters.push(`AuthorId eq ${Math.floor(authorId)}`); // Spalte „Author“ ist indiziert (Listen-Skript)
+    }
+    if (beforeId !== undefined && isFinite(beforeId)) {
+      filters.push(`Id lt ${Math.floor(beforeId)}`);
+    }
     const url = (fields: string[]): string =>
-      `${this._webUrl}/_api/web/lists(guid'${checkListId(listId)}')/items?$select=${fields.join(',')}&$expand=Author&$orderby=Id desc&$top=${top}`;
-    let response = await this._spHttp.get(url([...base, f.kind]), SPHttpClient.configurations.v1, { headers: { Accept: NOMETA } });
-    if (!response.ok && response.status === 400) {
+      `${this._webUrl}/_api/web/lists(guid'${checkListId(listId)}')/items?$select=${fields.join(',')}&$expand=Author` +
+      `${filters.length ? `&$filter=${encodeURIComponent(filters.join(' and '))}` : ''}&$orderby=Id desc&$top=${top + 1}`;
+    const noKind = listHasNoKind(listId);
+    let response = await this._spHttp.get(url(noKind ? base : [...base, f.kind]), SPHttpClient.configurations.v1, { headers: { Accept: NOMETA } });
+    if (!response.ok && response.status === 400 && !noKind) {
       // Ältere Protokoll-Listen ohne Spalte "Typ"
       response = await this._spHttp.get(url(base), SPHttpClient.configurations.v1, { headers: { Accept: NOMETA } });
+      if (response.ok) {
+        rememberNoKind(listId);
+      }
     }
     if (!response.ok) {
       throw await toApiError(response);
     }
     const data = await response.json() as { value: Record<string, unknown>[] };
-    return data.value.map(i => ({
+    const more = data.value.length > top;
+    const items = data.value.slice(0, top).map(i => ({
       id: i.Id as number,
       title: (i.Title as string) || '',
       solutionName: (i[f.solutionName] as string) || '',
@@ -126,5 +191,6 @@ export class LogService {
       kind: kindFromText(i[f.kind] as string | undefined) ||
         kindFromText((/^pplf_xfer_(flow|app|agent)_/i.exec((i[f.solutionName] as string) || '') || ['', ''])[1])
     }));
+    return { items, more };
   }
 }

@@ -35,9 +35,10 @@ export const ObjectPicker: React.FC<IObjectPickerProps> = (props) => {
   const onSelectRef = React.useRef(onSelect);
   onSelectRef.current = onSelect;
 
-  // Suche erst nach kurzer Tipp-Pause an den Server schicken
+  // Suche erst nach einer Tipp-Pause (600 ms) und ab 2 Zeichen auslösen. Liegt die Liste schon vollständig vor,
+  // filtert der Dienst im Browser – dann entsteht gar kein Aufruf.
   React.useEffect(() => {
-    const t = window.setTimeout(() => setQuery(search), 400);
+    const t = window.setTimeout(() => setQuery(prev => search.trim().length === 1 ? prev : search), 600);
     return () => window.clearTimeout(t);
   }, [search]);
 

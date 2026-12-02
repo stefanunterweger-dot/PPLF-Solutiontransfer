@@ -15,7 +15,7 @@ import {
   ISolutionContent, ISolutionFile, ITransferObject, ITransferOptions, ITransferStep, StepStatus, TransferKind
 } from '../models/types';
 import {
-  analyzeDependencies, friendlyErrorHint, missingRequired, sourceRequirements, SOURCE_PRIVILEGES, targetRequirements, TARGET_PRIVILEGES
+  ACCESS_PRIVILEGES, analyzeDependencies, friendlyErrorHint, missingRequired, sourceRequirements, targetRequirements
 } from '../services/PreflightService';
 import { isApiError } from '../services/http';
 import { RightsHelpPanel } from './RightsHelpPanel';
@@ -61,22 +61,35 @@ function targetListUrl(kind: TransferKind | undefined, envId: string): string {
   }
 }
 
-const NO_ACCESS_KEY = 'pplf-solutiontransfer-noaccess-v1';
+/** Merker „kein Zugriff“: je Benutzer im Browser, 24 Stunden gültig („Umgebungen neu laden“ setzt ihn zurück). */
+const NO_ACCESS_TTL_MS = 24 * 60 * 60 * 1000;
 
-function readNoAccess(): Set<string> {
+function noAccessKey(user: string): string {
+  return `pplf-solutiontransfer-noaccess-v2|${(user || '').toLowerCase()}`;
+}
+
+function readNoAccess(user: string): Set<string> {
   try {
-    const raw = sessionStorage.getItem(NO_ACCESS_KEY);
-    return new Set<string>(raw ? JSON.parse(raw) as string[] : []);
+    const raw = localStorage.getItem(noAccessKey(user));
+    const parsed = raw ? JSON.parse(raw) as { time?: number; ids?: string[] } : undefined;
+    if (!parsed || !Array.isArray(parsed.ids) || typeof parsed.time !== 'number' || Date.now() - parsed.time > NO_ACCESS_TTL_MS) {
+      return new Set<string>();
+    }
+    return new Set<string>(parsed.ids.filter(id => typeof id === 'string'));
   } catch {
     return new Set<string>();
   }
 }
 
-function writeNoAccess(ids: Set<string>): void {
+function writeNoAccess(user: string, ids: Set<string>): void {
   try {
     const list: string[] = [];
     ids.forEach(id => list.push(id));
-    sessionStorage.setItem(NO_ACCESS_KEY, JSON.stringify(list));
+    if (list.length === 0) {
+      localStorage.removeItem(noAccessKey(user));
+    } else {
+      localStorage.setItem(noAccessKey(user), JSON.stringify({ time: Date.now(), ids: list }));
+    }
   } catch {
     // Speicher nicht verfügbar – nur für diese Ansicht merken
   }
@@ -144,6 +157,8 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const [connectionSelection, setConnectionSelection] = React.useState<Record<string, string>>({});
   const [analysisReload, setAnalysisReload] = React.useState(0);
   const [waitingForConnection, setWaitingForConnection] = React.useState(false);
+  // Flow: Verbindungen, die direkt im Flow stecken (ohne Verbindungsreferenz) – werden im Ziel nicht automatisch gesetzt
+  const [embeddedConnectors, setEmbeddedConnectors] = React.useState<string[]>([]);
   const [connRefreshing, setConnRefreshing] = React.useState(false);
 
   // Optionen
@@ -204,7 +219,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const [scopeDetails, setScopeDetails] = React.useState(false);
   const [accessReload, setAccessReload] = React.useState(0);
   // Environments mit Ergebnis "kein Zugriff" (für diese Browser-Sitzung gemerkt)
-  const [noAccessIds, setNoAccessIds] = React.useState<Set<string>>(() => readNoAccess());
+  const [noAccessIds, setNoAccessIds] = React.useState<Set<string>>(() => readNoAccess(props.userLogin));
   const markAccess = React.useCallback((envId: string, check: IAccessCheck): void => {
     if (check.status === 'error') {
       return; // Prüfung nicht möglich – nichts ändern
@@ -222,10 +237,10 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       } else {
         next.delete(id);
       }
-      writeNoAccess(next);
+      writeNoAccess(props.userLogin, next);
       return next;
     });
-  }, []);
+  }, [props.userLogin]);
   const idBase = React.useId();
   const tabIdOf = (key: string): string => `${idBase}-tab-${key}`;
   const panelId = `${idBase}-panel`;
@@ -235,13 +250,22 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   const loadEnvironments = React.useCallback((force: boolean) => {
     setEnvLoading(true);
     setEnvError(undefined);
+    if (force) {
+      // Ausdrücklich neu laden: auch die Merker „kein Zugriff“ zurücksetzen (Rollen können sich geändert haben)
+      writeNoAccess(props.userLogin, new Set<string>());
+      setNoAccessIds(new Set<string>());
+    }
     powerPlatform.getEnvironments(force)
       .then(r => {
         setEnvironments(r.environments);
+        if (r.stale) {
+          // Liste aus dem Zwischenspeicher sofort zeigen und still im Hintergrund erneuern
+          powerPlatform.getEnvironments(true).then(fresh => setEnvironments(fresh.environments), () => undefined);
+        }
       })
       .catch(e => setEnvError(errorMessage(e)))
       .then(() => setEnvLoading(false), () => undefined);
-  }, [powerPlatform]);
+  }, [powerPlatform, props.userLogin]);
 
   React.useEffect(() => loadEnvironments(false), [loadEnvironments]);
 
@@ -537,27 +561,38 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
   }, [target?.id, connRefs, powerPlatform]);
 
-  // Nach "Verbindung anlegen": beim Zurückkehren in den Tab und alle 15 s erneut prüfen (max. 10 Minuten)
+  // Nach "Verbindung anlegen": beim Zurückkehren in den Tab sofort, sonst alle 30 s erneut prüfen –
+  // nur solange der Tab sichtbar ist, mindestens 10 s Abstand, Ende nach 5 Minuten sichtbarer Wartezeit (max. 15 Minuten)
+  const refreshConnectionsRef = React.useRef(refreshConnections);
+  refreshConnectionsRef.current = refreshConnections;
   React.useEffect(() => {
     if (!waitingForConnection || !target) {
       return;
     }
+    let last = 0;
+    let visibleChecks = 0;
+    let busy = false;
     const check = (): void => {
-      if (document.visibilityState === 'visible') {
-        refreshConnections().catch(() => undefined);
+      if (document.visibilityState !== 'visible' || busy || Date.now() - last < 10000) {
+        return;
+      }
+      last = Date.now();
+      busy = true;
+      visibleChecks++;
+      refreshConnectionsRef.current().catch(() => undefined).then(() => { busy = false; }, () => { busy = false; });
+      if (visibleChecks >= 10) {
+        setWaitingForConnection(false);
       }
     };
-    window.addEventListener('focus', check);
     document.addEventListener('visibilitychange', check);
-    const interval = window.setInterval(check, 15000);
-    const stop = window.setTimeout(() => setWaitingForConnection(false), 10 * 60 * 1000);
+    const interval = window.setInterval(check, 30000);
+    const stop = window.setTimeout(() => setWaitingForConnection(false), 15 * 60 * 1000);
     return () => {
-      window.removeEventListener('focus', check);
       document.removeEventListener('visibilitychange', check);
       window.clearInterval(interval);
       window.clearTimeout(stop);
     };
-  }, [waitingForConnection, target?.id, refreshConnections]);
+  }, [waitingForConnection, target?.id]);
 
   // Warten beenden, sobald jede Verbindungsreferenz eine Verbindung hat
   React.useEffect(() => {
@@ -575,7 +610,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     let cancelled = false;
     setSourceAccessLoading(true);
-    DataverseService.get(aadHttpClientFactory, source.instanceUrl).checkAccess(SOURCE_PRIVILEGES)
+    DataverseService.get(aadHttpClientFactory, source.instanceUrl).checkAccess(ACCESS_PRIVILEGES)
       .then(r => { if (!cancelled) { setSourceAccess(r); markAccess(source.id, r); } })
       .catch(e => { if (!cancelled) { setSourceAccess({ status: 'error', message: errorMessage(e), privileges: {} }); } })
       .then(() => { if (!cancelled) { setSourceAccessLoading(false); } }, () => undefined);
@@ -590,12 +625,24 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     let cancelled = false;
     setTargetAccessLoading(true);
-    DataverseService.get(aadHttpClientFactory, target.instanceUrl).checkAccess(TARGET_PRIVILEGES)
+    DataverseService.get(aadHttpClientFactory, target.instanceUrl).checkAccess(ACCESS_PRIVILEGES)
       .then(r => { if (!cancelled) { setTargetAccess(r); markAccess(target.id, r); } })
       .catch(e => { if (!cancelled) { setTargetAccess({ status: 'error', message: errorMessage(e), privileges: {} }); } })
       .then(() => { if (!cancelled) { setTargetAccessLoading(false); } }, () => undefined);
     return () => { cancelled = true; };
   }, [target?.id, accessReload]);
+
+  // Flow: direkt eingebettete Verbindungen erkennen (ein Aufruf je Flow, zwischengespeichert)
+  React.useEffect(() => {
+    setEmbeddedConnectors([]);
+    if (!source || !isObjectMode || kind !== 'flow' || !selectedObject) {
+      return;
+    }
+    let cancelled = false;
+    DataverseService.get(aadHttpClientFactory, source.instanceUrl).getFlowConnectionInfo(selectedObject.id)
+      .then(r => { if (!cancelled) { setEmbeddedConnectors(r.embedded); } }, () => undefined);
+    return () => { cancelled = true; };
+  }, [source?.id, kind, selectedObject?.id]);
 
   // Inhalt der Solution
   React.useEffect(() => {
@@ -643,7 +690,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
   // ------------------------------------------------------------ Prüfungen
 
   const effectiveVersion = bumpVersion && options.newVersion ? options.newVersion : solution?.version || '';
-  const srcReqs = sourceRequirements(bumpVersion);
+  const srcReqs = sourceRequirements(bumpVersion, isObjectMode);
   const tgtReqs = targetRequirements({
     solutionExists: !!targetSolution,
     upgrade: options.upgrade,
@@ -752,6 +799,26 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     if (olderSolutions.length > 0) {
       list.push({ level: 'info', text: `Im Ziel sind benötigte Solutions in älterer Version installiert (${olderSolutions.map(x => x.friendlyName).join(', ')}). Das Ziel prüft beim Transfer, ob das reicht.` });
     }
+    if (isObjectMode && content && content.hasTables) {
+      const tableGroup = content.groups.filter(g => g.key === 't1')[0];
+      const tableNames = tableGroup && tableGroup.names ? tableGroup.names : [];
+      list.push({
+        level: 'warning',
+        text: `Das Transfer-Paket enthält auch ${tableNames.length === 1 ? 'eine eigene Tabelle' : 'eigene Tabellen'}` +
+          `${tableNames.length > 0 ? ` (${tableNames.slice(0, 5).join(', ')}${tableNames.length > 5 ? ' …' : ''})` : ''}. ` +
+          'Sie werden im Ziel samt Spalten, Formularen und Ansichten angelegt bzw. aktualisiert – Daten (Datensätze) werden nicht übertragen.',
+        targetId: `${idBase}-sec31`
+      });
+    }
+    if (embeddedConnectors.length > 0) {
+      list.push({
+        level: 'warning',
+        text: `Der Flow nutzt ${embeddedConnectors.length === 1 ? 'eine Verbindung' : 'Verbindungen'} direkt, ohne Verbindungsreferenz ` +
+          `(${embeddedConnectors.map(a => PowerPlatformService.connectorLabel(a)).join(', ')}). Nach dem Transfer im Ziel den Flow öffnen, ` +
+          'diese Verbindungen neu auswählen und den Flow einschalten.',
+        targetId: `${idBase}-sec34`
+      });
+    }
     const missingVars = envVars.filter(v => !(envVarValues[v.schemaname.toLowerCase()] || v.targetValue || v.defaultValue));
     if (missingVars.length > 0) {
       list.push({
@@ -771,7 +838,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     }
     return list;
   }, [solution, target, targetSolution, options, bumpVersion, envVars, envVarValues, connRefs, connectionSelection, effectiveVersion,
-    sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content, analysisError, unboundJoined]);
+    sourceBlocked, targetBlocked, sourceAccess, targetAccess, depReport, content, analysisError, unboundJoined, embeddedConnectors]);
 
   const hasErrors = issues.some(i => i.level === 'error');
   // Erst starten, wenn alle Prüfungen fertig sind (Rechte, Inhalt → Plug-ins/Rollen, Abhängigkeiten)
@@ -897,8 +964,11 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
     },
     {
       key: 'verbindungen', icon: 'PlugConnected', label: 'Verbindungen', targetId: secId(34),
-      state: (analyzing ? 'pending' : analysisError ? 'warning' : connRefs.length === 0 ? 'ok' : !target ? 'idle' : unboundRefs > 0 ? 'warning' : 'ok') as CheckState,
-      value: analyzing ? 'wird geprüft …' : analysisError ? 'nicht prüfbar' : connRefs.length === 0 ? 'keine nötig' : !target ? `${connRefs.length} benötigt`
+      state: (analyzing ? 'pending' : analysisError ? 'warning' : embeddedConnectors.length > 0 ? 'warning'
+        : connRefs.length === 0 ? 'ok' : !target ? 'idle' : unboundRefs > 0 ? 'warning' : 'ok') as CheckState,
+      value: analyzing ? 'wird geprüft …' : analysisError ? 'nicht prüfbar'
+        : embeddedConnectors.length > 0 && (connRefs.length === 0 || unboundRefs === 0) ? 'im Ziel neu wählen'
+        : connRefs.length === 0 ? 'keine nötig' : !target ? `${connRefs.length} benötigt`
         : unboundRefs > 0 ? `${unboundRefs} noch offen` : 'alle zugeordnet'
     }
   ];
@@ -1046,6 +1116,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         // Neue Version in der Liste übernehmen
         setSolution(s => s ? { ...s, version: plan.options.newVersion } : s);
         setSolutions(list => list.map(s => s.solutionid === solution.solutionid ? { ...s, version: plan.options.newVersion } : s));
+        DataverseService.get(aadHttpClientFactory, plan.source.instanceUrl).invalidateSolutionList();
         setBumpVersion(false);
       }
     } catch (e) {
@@ -1055,8 +1126,9 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       setRunning(false);
       setHistoryToken(t => t + 1);
       if (!exportOnly) {
+        // Nur den Ziel-Zustand neu lesen (Version, Werte, Bindungen) – die Quell-Analyse ist zwischengespeichert,
+        // Rechte ändern sich durch einen Transfer nicht („Rechte erneut prüfen“ bleibt verfügbar)
         setAnalysisReload(x => x + 1);
-        recheckAccess();
       }
     }
   };
@@ -1087,7 +1159,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         >
           <PivotItem headerText="Transfer" itemKey="transfer" itemIcon="Switch" headerButtonProps={{ 'aria-controls': panelId }} />
           <PivotItem headerText="Verlauf" itemKey="history" itemIcon="History" headerButtonProps={{ 'aria-controls': panelId }} />
-          {props.diagnosticsMode && (
+          {props.diagnosticsMode && props.canManageSite && (
             <PivotItem headerText="Diagnose" itemKey="diagnose" itemIcon="TestBeaker" headerButtonProps={{ 'aria-controls': panelId }} />
           )}
         </Pivot>
@@ -1177,7 +1249,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                           Für die Übertragung legt das Webpart in der Quelle kurz eine <strong>Hilfs-Lösung</strong> „Transfer:{' '}
                           {selectedObject.name}“ an und packt {KIND_LABELS[kind].article} mit allem hinein, was dazugehört
                           (z. B. Verbindungen, Umgebungsvariablen{kind === 'agent' ? ', Themen, Wissen und Aktionen' : ''}).
-                          {' '}{KIND_LABELS[kind].one} selbst wird nicht verändert. Die Hilfs-Lösung wird nach dem Transfer (oder
+                          {' '}{kind === 'app' ? 'Die App' : kind === 'agent' ? 'Der Agent' : 'Der Flow'} selbst wird nicht verändert. Die Hilfs-Lösung wird nach dem Transfer (oder
                           bei „Andere Auswahl“) automatisch gelöscht. Findest du sie später trotzdem noch unter „Lösungen“, kannst
                           du sie gefahrlos löschen.
                         </Text>
@@ -1211,7 +1283,13 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                       error={solError}
                       selectedId={solution?.solutionid}
                       onSelect={s => { if (!running) { setSolution(s); } }}
-                      onRefresh={() => { setSolReload(x => x + 1); setAnalysisReload(x => x + 1); recheckAccess(); }}
+                      onRefresh={() => {
+                        if (source) {
+                          DataverseService.get(aadHttpClientFactory, source.instanceUrl).invalidateAnalysis();
+                        }
+                        setSolReload(x => x + 1);
+                        setAnalysisReload(x => x + 1);
+                      }}
                     />
                   </div>
                 )}
@@ -1282,9 +1360,17 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                   <Stack tokens={{ childrenGap: 16 }}>
                     <CheckOverview tiles={checkTiles} />
                     <MessageBar messageBarType={MessageBarType.info} isMultiline>
-                      <strong>Übertragen wird nur, was in der Solution enthalten ist – als Kopie.</strong> In der Quelle bleibt alles
-                      unverändert (außer der Versionsnummer, wenn du sie erhöhst). Nicht übertragen werden u. a. Daten (Datensätze), SharePoint-Listen, Verbindungen (nur die
-                      Verweise darauf), Freigaben von Apps und Flows sowie alles, was nicht in der Solution liegt.{' '}
+                      {isObjectMode && kind ? (
+                        <><strong>Übertragen wird {KIND_LABELS[kind].article} mit den Teilen aus dem Transfer-Paket – als Kopie.</strong>{' '}
+                        {kind === 'app' ? 'Die App' : kind === 'agent' ? 'Der Agent' : 'Der Flow'} selbst bleibt in der Quelle unverändert;
+                        die Hilfs-Lösung wird danach wieder entfernt. Nicht übertragen werden u. a. Daten (Datensätze), SharePoint-Listen, Verbindungen (nur die
+                        Verweise darauf) und Freigaben.{' '}</>
+                      ) : (
+                        <><strong>Übertragen wird nur, was in der Solution enthalten ist – als Kopie.</strong> Die Inhalte in der Quelle bleiben
+                        unverändert (außer der Versionsnummer, wenn du sie erhöhst, und „Alle Anpassungen veröffentlichen“, wenn du das wählst).
+                        Nicht übertragen werden u. a. Daten (Datensätze), SharePoint-Listen, Verbindungen (nur die
+                        Verweise darauf), Freigaben von Apps und Flows sowie alles, was nicht in der Solution liegt.{' '}</>
+                      )}
                       <Link onClick={() => setScopeDetails(v => !v)} underline
                         aria-expanded={scopeDetails} aria-controls={scopeDetails ? `${idBase}-scope` : undefined}>
                         {scopeDetails ? 'Weniger' : 'Mehr dazu'}
@@ -1355,6 +1441,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
                         disabled={running}
                         onCreateClicked={() => setWaitingForConnection(true)}
                         onRefresh={() => { refreshConnections().catch(() => undefined); }}
+                        embeddedConnectors={embeddedConnectors}
                       />
                     </div>
                   </Stack>
@@ -1572,11 +1659,12 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
           )}
         </div>
         )}
-        {tab === 'diagnose' && props.diagnosticsMode && (
+        {tab === 'diagnose' && props.diagnosticsMode && props.canManageSite && (
           <DiagnosticsView environments={environments} factory={aadHttpClientFactory} powerPlatform={powerPlatform} />
         )}
         {tab === 'history' && (
-          <HistoryView logService={logService} listId={props.logListId} refreshToken={historyToken} />
+          <HistoryView logService={logService} listId={props.logListId} refreshToken={historyToken}
+            authorId={props.canManageSite ? undefined : props.userSpId} />
         )}
       </div>
 

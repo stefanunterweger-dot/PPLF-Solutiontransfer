@@ -14,11 +14,12 @@ const generated: IEnvironment[] = Array.from({ length: 597 }, (_, i) => ({
 }));
 export class PowerPlatformService {
   private _manual: IEnvironment[] = [];
-  public async getEnvironments(): Promise<{ environments: IEnvironment[]; adminCount: number; userCount: number }> {
+  public async getEnvironments(): Promise<{ environments: IEnvironment[]; adminCount: number; userCount: number; discoveryCount: number; stale: boolean }> {
     await wait(700);
-    return { environments: [...named, ...generated, ...this._manual].sort((a, b) => a.displayName.localeCompare(b.displayName, 'de')), adminCount: 600, userCount: 12 };
+    return { environments: [...named, ...generated, ...this._manual].sort((a, b) => a.displayName.localeCompare(b.displayName, 'de')), adminCount: 600, userCount: 12, discoveryCount: 0, stale: false };
   }
   public addManualEnvironment(env: IEnvironment): void { this._manual.push(env); }
+  public async probeDiscovery(): Promise<{ ok: boolean; count: number; error?: string }> { await wait(300); return { ok: true, count: 42 }; }
   private _calls = 0;
   public async getConnections(): Promise<IConnection[]> {
     await wait(400);

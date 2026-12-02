@@ -1,4 +1,5 @@
 import { AadHttpClient, HttpClientResponse } from '@microsoft/sp-http';
+import { MAX_RETRIES, retryDelayMs, shouldRetry } from './throttle';
 
 export class ApiError extends Error {
   public readonly status: number;
@@ -62,6 +63,10 @@ export const ODATA_HEADERS: Record<string, string> = {
   'OData-Version': '4.0'
 };
 
+export function delay(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 export async function requestJson<T>(
   client: AadHttpClient,
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
@@ -70,11 +75,22 @@ export async function requestJson<T>(
   extraHeaders?: Record<string, string>
 ): Promise<T> {
   const headers: Record<string, string> = { ...ODATA_HEADERS, ...(extraHeaders || {}) };
-  const response = await client.fetch(url, AadHttpClient.configurations.v1, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body)
-  });
+  const payload = body === undefined ? undefined : JSON.stringify(body);
+  let response: HttpClientResponse;
+  for (let attempt = 0; ; attempt++) {
+    response = await client.fetch(url, AadHttpClient.configurations.v1, { method, headers, body: payload });
+    // Gedrosselt oder kurz nicht erreichbar: warten (Retry-After des Dienstes beachten) und wiederholen
+    if (response.ok || attempt >= MAX_RETRIES || !shouldRetry(response.status, method)) {
+      break;
+    }
+    let retryAfter: string | undefined;
+    try {
+      retryAfter = response.headers.get('Retry-After') || undefined;
+    } catch {
+      retryAfter = undefined;
+    }
+    await delay(retryDelayMs(attempt + 1, retryAfter));
+  }
   if (!response.ok) {
     throw await toApiError(response);
   }
@@ -83,10 +99,6 @@ export async function requestJson<T>(
   }
   const text = await response.text();
   return (text ? JSON.parse(text) : undefined) as T;
-}
-
-export function delay(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 /** Teilt ein Array in Blöcke (für OR-Filter mit vielen IDs). */

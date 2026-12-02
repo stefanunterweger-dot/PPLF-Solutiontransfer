@@ -14,6 +14,12 @@ export interface ISolutionTransferProps {
   allowProductionTarget: boolean;
   allowUnmanagedToProduction: boolean;
   userDisplayName: string;
+  /** Anmeldename (für Merker je Benutzer im Browser-Speicher) */
+  userLogin: string;
+  /** SharePoint-Benutzer-ID (Verlauf: nur eigene Einträge) */
+  userSpId?: number;
+  /** Darf die Website verwalten (Diagnose-Reiter nur dann) */
+  canManageSite?: boolean;
   aadHttpClientFactory: AadHttpClientFactory;
   powerPlatform: PowerPlatformService;
   logService: LogService;

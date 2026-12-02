@@ -1,0 +1,265 @@
+/// <reference types="jest" />
+/* eslint-disable @typescript-eslint/no-require-imports */
+// SPFx-Bibliothek durch eine kleine Attrappe ersetzen (die Dienste brauchen nur Konfigurations-Konstanten).
+// Die Dienste werden danach per require geladen, damit die Attrappe sicher greift.
+jest.mock('@microsoft/sp-http', () => ({
+  AadHttpClient: { configurations: { v1: {} } },
+  SPHttpClient: { configurations: { v1: {} } }
+}));
+import { MAX_RETRIES, pollDelayMs, PromiseCache, retryDelayMs, shouldRetry } from './throttle';
+import { parseFlowConnections } from './flowConnections';
+import { checkViews, envCacheKey, IBapEnvironment, mergeEnvironments, readEnvCache, skuFromOrganizationType } from './environments';
+const http = require('./http') as typeof import('./http');
+const preflight = require('./PreflightService') as typeof import('./PreflightService');
+const logs = require('./LogService') as typeof import('./LogService');
+
+interface IFakeResponse { ok: boolean; status: number; statusText: string; headers: { get: (n: string) => string | undefined }; text: () => Promise<string>; json: () => Promise<unknown> }
+
+function response(status: number, body: unknown = {}, headers: Record<string, string> = {}): IFakeResponse {
+  const text = typeof body === 'string' ? body : JSON.stringify(body);
+  return {
+    ok: status >= 200 && status < 300, status, statusText: String(status),
+    headers: { get: (n: string) => headers[n] || headers[n.toLowerCase()] || undefined },
+    text: () => Promise.resolve(text),
+    json: () => Promise.resolve(JSON.parse(text))
+  };
+}
+
+describe('Drosselung und Wiederholung', () => {
+  it('wiederholt 429 immer, 503/504 nur bei Lese-Aufrufen', () => {
+    expect(shouldRetry(429, 'POST')).toBe(true);
+    expect(shouldRetry(503, 'GET')).toBe(true);
+    expect(shouldRetry(504, 'POST')).toBe(false);
+    expect(shouldRetry(500, 'GET')).toBe(false);
+    expect(shouldRetry(404, 'GET')).toBe(false);
+  });
+
+  it('beachtet Retry-After (Sekunden und HTTP-Datum) und begrenzt die Wartezeit', () => {
+    expect(retryDelayMs(1, '3')).toBe(3000);
+    expect(retryDelayMs(1, '600')).toBe(60000);
+    const now = Date.parse('2026-12-02T10:00:00Z');
+    expect(retryDelayMs(1, 'Wed, 02 Dec 2026 10:00:05 GMT', now)).toBe(5000);
+    // ohne Angabe: 1 s / 2 s / 4 s (± Zufall)
+    expect(retryDelayMs(1, undefined, now, 0.5)).toBe(1000);
+    expect(retryDelayMs(3, undefined, now, 0.5)).toBe(4000);
+    expect(retryDelayMs(2, 'unsinn', now, 0)).toBe(1500);
+  });
+
+  it('fragt lange Vorgänge seltener ab (und im verborgenen Tab höchstens alle 30 s)', () => {
+    expect(pollDelayMs(10 * 1000)).toBe(5000);
+    expect(pollDelayMs(2 * 60 * 1000)).toBe(10000);
+    expect(pollDelayMs(10 * 60 * 1000)).toBe(20000);
+    expect(pollDelayMs(40 * 60 * 1000)).toBe(30000);
+    expect(pollDelayMs(10 * 1000, true)).toBe(30000);
+    // 10-Minuten-Vorgang: deutlich weniger Abfragen als im festen 5-s-Takt (120)
+    let t = 0;
+    let n = 0;
+    while (t < 10 * 60 * 1000) { t += pollDelayMs(t); n++; }
+    expect(n).toBeLessThan(55);
+  });
+
+  it('requestJson wiederholt nach 429 und liefert dann das Ergebnis', async () => {
+    jest.useFakeTimers();
+    const calls: string[] = [];
+    const queue = [response(429, {}, { 'Retry-After': '1' }), response(200, { value: [1] })];
+    const client = { fetch: (url: string) => { calls.push(url); return Promise.resolve(queue.shift()); } };
+    const p = http.requestJson<{ value: number[] }>(client as never, 'GET', 'https://x/api');
+    await jest.advanceTimersByTimeAsync(1000);
+    await expect(p).resolves.toEqual({ value: [1] });
+    expect(calls.length).toBe(2);
+    jest.useRealTimers();
+  });
+
+  it('requestJson gibt nach höchstens drei Wiederholungen auf', async () => {
+    jest.useFakeTimers();
+    let count = 0;
+    const client = { fetch: () => { count++; return Promise.resolve(response(429, { error: { message: 'Zu viele Anfragen' } }, { 'Retry-After': '1' })); } };
+    const p = http.requestJson(client as never, 'GET', 'https://x/api');
+    const caught = p.catch(e => e);
+    await jest.advanceTimersByTimeAsync(10000);
+    const err = await caught as { status: number; message: string };
+    expect(err.status).toBe(429);
+    expect(count).toBe(MAX_RETRIES + 1);
+    jest.useRealTimers();
+  });
+
+  it('requestJson wiederholt einen schreibenden Aufruf nach 504 nicht', async () => {
+    let count = 0;
+    const client = { fetch: () => { count++; return Promise.resolve(response(504, 'Gateway Timeout')); } };
+    await expect(http.requestJson(client as never, 'POST', 'https://x/api', {})).rejects.toMatchObject({ status: 504 });
+    expect(count).toBe(1);
+  });
+});
+
+describe('Zwischenspeicher', () => {
+  it('teilt gleichzeitige Anfragen, läuft ab und merkt sich keine Fehler', async () => {
+    const cache = new PromiseCache(1000);
+    let loads = 0;
+    const load = (): Promise<number> => { loads++; return Promise.resolve(loads); };
+    await Promise.all([cache.get('a', load, 0), cache.get('a', load, 10)]);
+    expect(loads).toBe(1);
+    await cache.get('a', load, 2000);
+    expect(loads).toBe(2);
+    await expect(cache.get('b', () => Promise.reject(new Error('x')), 0)).rejects.toThrow('x');
+    await Promise.resolve();
+    await expect(cache.get('b', () => Promise.resolve(5), 1)).resolves.toBe(5);
+    cache.clear('a');
+    await cache.get('a', load, 2001);
+    expect(loads).toBe(3);
+  });
+});
+
+describe('Flow-Verbindungen', () => {
+  it('unterscheidet Verbindungsreferenzen und eingebettete Verbindungen', () => {
+    const clientdata = JSON.stringify({ properties: { connectionReferences: {
+      shared_sharepointonline: { api: { name: 'shared_sharepointonline' }, connection: { connectionReferenceLogicalName: 'pplf_sp' } },
+      shared_office365: { connectionName: 'shared-office365-123', source: 'Embedded', id: '/providers/Microsoft.PowerApps/apis/shared_office365' },
+      shared_teams_1: { api: { name: 'shared_teams' }, connection: { name: 'shared-teams-abc' } }
+    } } });
+    const info = parseFlowConnections(clientdata);
+    expect(info.viaReference).toEqual(['shared_sharepointonline']);
+    expect(info.embedded).toEqual(['shared_office365', 'shared_teams']);
+  });
+
+  it('meldet bei unlesbaren Daten keine Warnung', () => {
+    expect(parseFlowConnections('{kaputt').embedded).toEqual([]);
+    expect(parseFlowConnections(undefined).embedded).toEqual([]);
+  });
+});
+
+describe('Umgebungsliste', () => {
+  const bap = (id: string, url: string, sku: string = 'Sandbox'): IBapEnvironment => ({
+    name: id, location: 'europe', properties: { displayName: `Umgebung ${id}`, environmentSku: sku, linkedEnvironmentMetadata: { instanceUrl: url } }
+  });
+
+  it('übersetzt den Organisationstyp vorsichtig (Unbekanntes bleibt „Unbekannt“ = wie Produktion)', () => {
+    expect(skuFromOrganizationType(0)).toBe('Production');
+    expect(skuFromOrganizationType('CustomerTest')).toBe('Sandbox');
+    expect(skuFromOrganizationType('13')).toBe('Developer');
+    expect(skuFromOrganizationType(99)).toBe('Unbekannt');
+    expect(skuFromOrganizationType(undefined)).toBe('Unbekannt');
+  });
+
+  it('ignoriert 401/403 einer Sicht, meldet aber Drosselung und Serverfehler', () => {
+    const ok = { ok: true as const, v: [bap('a', 'https://a.crm4.dynamics.com/')] };
+    expect(checkViews({ ok: false, e: { status: 403 } }, ok).user.length).toBe(1);
+    expect(() => checkViews({ ok: false, e: { status: 429 } }, ok)).toThrow();
+    expect(() => checkViews({ ok: false, e: { status: 401 } }, { ok: false, e: { status: 500 } })).toThrow();
+  });
+
+  it('führt BAP-Sichten und Global Discovery ohne Doppelte zusammen', () => {
+    const list = mergeEnvironments(
+      [bap('a', 'https://a.crm4.dynamics.com/'), bap('ohne-dataverse', '')],
+      [bap('A', 'https://a.crm4.dynamics.com'), bap('b', 'https://b.crm4.dynamics.com')],
+      [
+        { EnvironmentId: 'a', Url: 'https://a.crm4.dynamics.com', FriendlyName: 'doppelt' },
+        { EnvironmentId: 'c', Url: 'https://c.crm4.dynamics.com/', FriendlyName: 'Nur Customizer', OrganizationType: 5, State: 0 },
+        // eslint-disable-next-line no-script-url
+        { EnvironmentId: 'd', Url: 'javascript:alert(1)', FriendlyName: 'unsicher' },
+        { EnvironmentId: 'e', Url: 'https://e.crm4.dynamics.com', FriendlyName: 'deaktiviert', State: 1 }
+      ]);
+    expect(list.map(e => e.id)).toEqual(['c', 'a', 'b']);
+    expect(list[0].sku).toBe('Sandbox');
+    expect(list[0].instanceUrl).toBe('https://c.crm4.dynamics.com');
+  });
+
+  it('nutzt den Zwischenspeicher 4 h ohne Aufruf, bis 24 h mit Erneuerung im Hintergrund', () => {
+    const now = Date.parse('2026-12-02T10:00:00Z');
+    const raw = (ageH: number): string => JSON.stringify({ time: now - ageH * 3600000, environments: [{ id: 'a', instanceUrl: 'https://a.crm4.dynamics.com' }], adminCount: 1 });
+    expect(readEnvCache(raw(1), now)?.stale).toBe(false);
+    expect(readEnvCache(raw(6), now)?.stale).toBe(true);
+    expect(readEnvCache(raw(30), now)).toBeUndefined();
+    expect(readEnvCache('{"time":"x"}', now)).toBeUndefined();
+    expect(envCacheKey('Max@Contoso.com')).toBe(envCacheKey('max@contoso.com'));
+  });
+});
+
+describe('Rechte', () => {
+  it('prüft je Umgebung alle Rechte in einem Aufruf (Quelle und Ziel gemeinsam)', () => {
+    preflight.SOURCE_PRIVILEGES.concat(preflight.TARGET_PRIVILEGES).forEach(p => {
+      expect(preflight.ACCESS_PRIVILEGES).toContain(p);
+    });
+  });
+
+  it('verlangt für Flow/App/Agent in der Quelle das Anlegen und Ändern der Hilfs-Lösung', () => {
+    const reqs = preflight.sourceRequirements(false, true).filter(r => r.required).map(r => r.privilege);
+    expect(reqs).toEqual(expect.arrayContaining(['prvReadSolution', 'prvExportCustomization', 'prvCreateSolution', 'prvWriteSolution']));
+    expect(preflight.sourceRequirements(false, false).filter(r => r.required).map(r => r.privilege)).not.toContain('prvWriteSolution');
+    expect(preflight.sourceRequirements(true, false).filter(r => r.required).map(r => r.privilege)).toContain('prvWriteSolution');
+  });
+
+  it('meldet nur sicher fehlende Pflichtrechte (unbekannt blockiert nicht)', () => {
+    const reqs = preflight.targetRequirements({
+      solutionExists: false, upgrade: false, backup: false, hasPlugins: true, hasSecurityRoles: false, hasTables: false,
+      activateBusinessRules: false, activateBusinessProcessFlows: false, activateRealtimeProcesses: false
+    });
+    const missing = preflight.missingRequired({ status: 'ok', privileges: { prvCreateSolution: false, prvImportCustomization: undefined, prvCreatePluginAssembly: false, prvReadSolution: true } }, reqs);
+    expect(missing.map(m => m.privilege).sort()).toEqual(['prvCreatePluginAssembly', 'prvCreateSolution']);
+    expect(preflight.missingRequired({ status: 'error', privileges: {} }, reqs)).toEqual([]);
+  });
+
+  it('gleicht benötigte Solutions mit EINEM Aufruf im Ziel ab', async () => {
+    let calls = 0;
+    const target = {
+      getSolutionsByUniqueNames: (names: string[]) => {
+        calls++;
+        expect(names).toEqual(['CreatorKitCore', 'Andere']);
+        return Promise.resolve(new Map([['creatorkitcore', { version: '1.0.0.1' }]]));
+      }
+    };
+    const report = await preflight.checkRequiredSolutionsInTarget(target as never, {
+      notInSolution: [], ignored: 0, requiredSolutions: [
+        { uniqueName: 'CreatorKitCore', friendlyName: 'Creator Kit', version: '1.0.0.2', components: [] },
+        { uniqueName: 'Andere', friendlyName: 'Andere', version: '1.0', components: [] }
+      ]
+    });
+    expect(calls).toBe(1);
+    expect(report.requiredSolutions[0]).toMatchObject({ presentInTarget: true, olderInTarget: true, targetVersion: '1.0.0.1' });
+    expect(report.requiredSolutions[1]).toMatchObject({ presentInTarget: false });
+  });
+});
+
+describe('Hilfsfunktionen', () => {
+  it('teilt Listen in Blöcke und maskiert OData-Texte', () => {
+    expect(http.chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
+    expect(http.odataString("O'Brien")).toBe("'O''Brien'");
+  });
+});
+
+describe('Protokoll-Liste', () => {
+  const LIST = '11111111-2222-3333-4444-555555555555';
+
+  it('schreibt die Felder mit den internen Namen aus dem Listen-Skript', async () => {
+    let body: Record<string, unknown> = {};
+    const sp = { post: (_url: string, _c: unknown, opts: { body: string }) => { body = JSON.parse(opts.body); return Promise.resolve(response(201)); } };
+    const svc = new logs.LogService(sp as never, 'https://contoso.sharepoint.com/sites/x');
+    await svc.write(LIST, {
+      kind: 'flow', title: 'T', solutionName: 'S', version: '1.0', sourceEnv: 'A', targetEnv: 'B', managed: true,
+      status: 'Erfolgreich', message: 'M', durationSec: 5
+    });
+    expect(body).toMatchObject({
+      Title: 'T', PPLFSolutionName: 'S', PPLFSolutionVersion: '1.0', PPLFSourceEnvironment: 'A', PPLFTargetEnvironment: 'B',
+      PPLFManaged: true, PPLFStatus: 'Erfolgreich', PPLFMessage: 'M', PPLFDurationSec: 5, PPLFTransferType: 'Flow'
+    });
+  });
+
+  it('lädt nur eigene Einträge seitenweise und merkt sich das Ergebnis', async () => {
+    const urls: string[] = [];
+    const rows = Array.from({ length: 51 }, (_, i) => ({ Id: 100 - i, Title: `T${i}`, Author: { Title: 'Max' } }));
+    const sp = { get: (url: string) => { urls.push(url); return Promise.resolve(response(200, { value: rows })); } };
+    const svc = new logs.LogService(sp as never, 'https://contoso.sharepoint.com/sites/x');
+    const page = await svc.getHistory(LIST, { top: 50, authorId: 7, cacheToken: '1' });
+    expect(page.items.length).toBe(50);
+    expect(page.more).toBe(true);
+    expect(decodeURIComponent(urls[0])).toContain('AuthorId eq 7');
+    await svc.getHistory(LIST, { top: 50, authorId: 7, cacheToken: '1' });
+    expect(urls.length).toBe(1);
+    await svc.getHistory(LIST, { top: 50, authorId: 7, beforeId: 51 });
+    expect(decodeURIComponent(urls[1])).toContain('Id lt 51');
+  });
+
+  it('lehnt eine ungültige Listen-ID ab (landet im REST-Pfad)', async () => {
+    const svc = new logs.LogService({} as never, 'https://contoso.sharepoint.com/sites/x');
+    await expect(svc.getHistory("x')/delete", {})).rejects.toThrow('Ungültige Protokoll-Liste');
+  });
+});

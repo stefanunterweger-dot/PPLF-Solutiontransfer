@@ -4,6 +4,7 @@ import {
 } from '@fluentui/react';
 import { AadHttpClientFactory } from '@microsoft/sp-http';
 import { IEnvironment } from '../models/types';
+import { skuFromOrganizationType } from '../services/environments';
 import { DataverseService } from '../services/DataverseService';
 import { errorMessage } from '../services/utils';
 import { useLayerProps } from '../design/DesignScope';
@@ -79,7 +80,8 @@ export const AddEnvironmentDialog: React.FC<IAddEnvironmentDialogProps> = ({ hid
       onAdded({
         id: info.environmentId,
         displayName: info.friendlyName,
-        sku: 'Unbekannt',
+        // Art aus dem Organisationstyp (unbekannt → wird wie Produktion behandelt)
+        sku: skuFromOrganizationType(info.organizationType),
         region: '',
         instanceUrl: normalized,
         isDefault: false,

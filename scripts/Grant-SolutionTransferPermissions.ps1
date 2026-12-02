@@ -6,6 +6,11 @@
   Das Webpart ruft im Kontext des angemeldeten Benutzers auf:
     - Dynamics CRM      / user_impersonation  (Dataverse Web API aller Environments: Export, Import, Solutions)
     - PowerApps Service / User                (Environment-Liste über die BAP-API, Verbindungen im Ziel)
+  Dieselbe Berechtigung "Dynamics CRM / user_impersonation" deckt auch die Dataverse Global Discovery API ab
+  (globaldisco.crm.dynamics.com – findet Umgebungen, in denen jemand nur System Customizer ist).
+
+  Nur delegierte Berechtigungen (im Namen der angemeldeten Person) – keine Anwendungsberechtigungen.
+  Bereits erteilte Berechtigungen (z. B. durch andere SPFx-Lösungen) werden erkannt und nicht doppelt angelegt.
 
   Normalerweise genehmigt man diese Anfragen im SharePoint Admin Center unter
   "Erweitert > API-Zugriff", nachdem das .sppkg im App-Katalog bereitgestellt wurde.
@@ -23,11 +28,15 @@ param()
 
 $ErrorActionPreference = 'Stop'
 
-if (-not (Get-Module -ListAvailable -Name Microsoft.Graph.Applications)) {
-    Write-Host "Installiere Microsoft.Graph.Applications ..." -ForegroundColor Yellow
-    Install-Module Microsoft.Graph.Applications -Scope CurrentUser -Force
+# Get-MgServicePrincipal liegt in Microsoft.Graph.Applications,
+# Get-/New-/Update-MgOauth2PermissionGrant in Microsoft.Graph.Identity.SignIns
+foreach ($module in @('Microsoft.Graph.Authentication', 'Microsoft.Graph.Applications', 'Microsoft.Graph.Identity.SignIns')) {
+    if (-not (Get-Module -ListAvailable -Name $module)) {
+        Write-Host "Installiere $module ..." -ForegroundColor Yellow
+        Install-Module $module -Scope CurrentUser -Force
+    }
+    Import-Module $module
 }
-Import-Module Microsoft.Graph.Applications
 
 Connect-MgGraph -Scopes 'DelegatedPermissionGrant.ReadWrite.All', 'Application.Read.All' -NoWelcome
 

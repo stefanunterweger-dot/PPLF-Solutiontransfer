@@ -42,9 +42,9 @@ const HOW: { icon: string; title: string; text: string }[] = [
 
 /** Startseite: "Was möchtest du übertragen?" – Texte aus den Design-Einstellungen */
 const TRUST: { icon: string; text: string }[] = [
-  { icon: 'Shield', text: 'In der Quelle bleibt alles unverändert' },
-  { icon: 'CheckList', text: 'Vor jedem Transfer wird alles geprüft' },
-  { icon: 'History', text: 'Jeder Transfer steht im Verlauf' }
+  { icon: 'Shield', text: 'Übertragen wird eine Kopie – das Original bleibt' },
+  { icon: 'CheckList', text: 'Rechte, Verbindungen und fehlende Teile werden vorab geprüft' },
+  { icon: 'History', text: 'Abgeschlossene Transfers stehen im Verlauf' }
 ];
 
 export const StartPage: React.FC<IStartPageProps> = ({ title, intro, illustrations, onSelect }) => (

@@ -45,8 +45,7 @@ export async function prepareTransferPackage(source: DataverseService, obj: ITra
   const componentType = await componentTypeOf(source, obj.kind);
   // Liegen gebliebene eigene Hilfs-Lösungen (z. B. nach geschlossenem Tab) aufräumen – Best effort
   await source.deleteStaleTransferPackages(uniqueName, 2).then(() => undefined, () => undefined);
-  const existed = !!(await source.getSolutionByUniqueName(uniqueName));
-  const solution = await source.ensureTransferSolution(uniqueName, friendly, transferVersion(new Date()));
+  const { solution, existed } = await source.ensureTransferSolution(uniqueName, friendly, transferVersion(new Date()));
   try {
     await source.addSolutionComponent(uniqueName, obj.id, componentType, true);
     // Verwaltete Tabellen (System-/fremde Solutions) nicht mitschicken
@@ -57,6 +56,8 @@ export async function prepareTransferPackage(source: DataverseService, obj: ITra
     }
     throw e;
   }
+  // Inhalt des Pakets hat sich geändert → zwischengespeicherte Analysen dieser Umgebung verwerfen
+  source.invalidateAnalysis(true);
   return { ...solution, friendlyname: friendly };
 }
 

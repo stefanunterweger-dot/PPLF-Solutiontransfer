@@ -2,7 +2,10 @@ import { IHistoryEntry } from '../../src/webparts/solutionTransfer/models/types'
 export interface ILogEntry { title: string }
 export class LogService {
   public async write(): Promise<void> { /* */ }
-  public async getHistory(): Promise<IHistoryEntry[]> {
+  public async getHistory(): Promise<{ items: IHistoryEntry[]; more: boolean }> {
+    return { items: await this._items(), more: false };
+  }
+  private async _items(): Promise<IHistoryEntry[]> {
     await new Promise(r => setTimeout(r, 400));
     return [
       { id: 4, kind: 'flow', title: 'Urlaub – Antrag genehmigen', solutionName: 'pplf_xfer_flow_flow0', version: '1.0.20261201.1430', sourceEnv: 'PPLF Entwicklung', targetEnv: 'PPLF Test', managed: false, status: 'Erfolgreich', message: 'Cloud-Flow „Urlaub – Antrag genehmigen“ erfolgreich nach "PPLF Test" übertragen.', durationSec: 48, created: new Date(Date.now() - 600e3).toISOString(), author: 'Stefan' },

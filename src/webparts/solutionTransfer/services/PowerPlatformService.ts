@@ -1,13 +1,16 @@
 import { AadHttpClient, AadHttpClientFactory } from '@microsoft/sp-http';
 import { IConnection, IEnvironment } from '../models/types';
 import { requestJson } from './http';
+import {
+  checkViews, envCacheKey, IBapEnvironment, IDiscoveryInstance, IEnvironmentList, mergeEnvironments, readEnvCache, ViewResult
+} from './environments';
 
 const POWERAPPS_RESOURCE = 'https://service.powerapps.com/';
 const BAP = 'https://api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform';
 const POWERAPPS = 'https://api.powerapps.com/providers/Microsoft.PowerApps';
-const CACHE_KEY = 'pplf-solutiontransfer-environments-v2';
+/** Dataverse Global Discovery (gleiche delegierte Berechtigung „Dynamics CRM – user_impersonation“) */
+const GLOBAL_DISCOVERY = 'https://globaldisco.crm.dynamics.com';
 const MANUAL_KEY = 'pplf-solutiontransfer-manual-environments-v1';
-const CACHE_MINUTES = 30;
 
 const CONNECTOR_LABELS: Record<string, string> = {
   shared_sharepointonline: 'SharePoint',
@@ -37,19 +40,6 @@ const CONNECTOR_LABELS: Record<string, string> = {
   shared_azureblob: 'Azure Blob Storage'
 };
 
-interface IBapEnvironment {
-  name: string;
-  location: string;
-  properties: {
-    displayName: string;
-    environmentSku?: string;
-    isDefault?: boolean;
-    governanceConfiguration?: { protectionLevel?: string };
-    linkedEnvironmentMetadata?: { instanceUrl?: string };
-    states?: { management?: { id?: string } };
-  };
-}
-
 interface IPaged<T> {
   value: T[];
   nextLink?: string;
@@ -77,66 +67,88 @@ interface IApiInfo {
  */
 export class PowerPlatformService {
   private _clientPromise: Promise<AadHttpClient>;
+  private _factory: AadHttpClientFactory;
   private _connectionCache = new Map<string, Promise<IConnection[]>>();
   private _connectorNames = new Map<string, string>();
+  private _loading: Promise<IEnvironmentList> | undefined;
+  /** Ergebnis des letzten Discovery-Aufrufs (für die Diagnose) */
+  public lastDiscoveryError: string | undefined;
 
-  constructor(factory: AadHttpClientFactory) {
+  /** @param userKey Anmeldename – der Zwischenspeicher im Browser gilt je Person */
+  constructor(factory: AadHttpClientFactory, private _userKey: string = '') {
+    this._factory = factory;
     this._clientPromise = factory.getClient(POWERAPPS_RESOURCE);
   }
 
   /**
-   * Environments mit Dataverse, die der Benutzer verwenden kann.
-   * Es werden IMMER beide Sichten abgefragt und zusammengeführt (je ein gepagter Aufruf, kein Durchlauf pro Environment):
-   *  - Admin-Sicht (scopes/admin): Power-Platform-Admins sehen alle Environments; alle anderen bekommen
-   *    keinen Fehler, sondern nur Environments, in denen sie System Administrator sind.
-   *  - Benutzer-Sicht: Environments, in denen der Benutzer Environment Maker ist (auch über Entra-Gruppen-Teams).
-   * Ein reiner System Customizer (ohne Environment Maker) erscheint in keiner Sicht → "Environment hinzufügen" per URL.
+   * Umgebungen mit Dataverse, die der Benutzer verwenden kann – live aus drei Quellen (je ein gepagter Aufruf,
+   * kein Durchlauf pro Umgebung), parallel abgefragt und zusammengeführt:
+   *  - BAP Admin-Sicht: Power-Platform-Admins sehen alle Umgebungen, andere nur die, in denen sie Admin sind.
+   *  - BAP Benutzer-Sicht: Umgebungen mit Rolle Environment Maker (auch über Entra-Gruppen-Teams).
+   *  - Dataverse Global Discovery: Umgebungen, in denen die Person Dataverse-Benutzer ist (z. B. reine System Customizer).
+   *    Best effort – schlägt sie fehl, bleibt die Liste aus BAP.
+   * Zwischenspeicher je Benutzer im Browser: bis 4 h ohne Aufruf, bis 24 h sofort anzeigen (`stale` = bitte im Hintergrund erneuern).
    */
-  public async getEnvironments(forceRefresh: boolean = false): Promise<{ environments: IEnvironment[]; adminCount: number; userCount: number }> {
+  public async getEnvironments(forceRefresh: boolean = false): Promise<IEnvironmentList & { stale: boolean }> {
     if (!forceRefresh) {
-      const cached = this._readCache();
+      let raw: string | undefined;
+      try {
+        raw = localStorage.getItem(envCacheKey(this._userKey)) || undefined;
+      } catch {
+        raw = undefined;
+      }
+      const cached = readEnvCache(raw);
       if (cached) {
-        return { ...cached, environments: this._withManual(cached.environments) };
+        return { ...cached.data, environments: this._withManual(cached.data.environments), stale: cached.stale };
       }
     }
+    // Gleichzeitige Anfragen (z. B. Hintergrund-Erneuerung und Klick auf „neu laden“) teilen sich einen Abruf
+    if (!this._loading) {
+      this._loading = this._loadEnvironments();
+      const clear = (): void => { this._loading = undefined; };
+      this._loading.then(clear, clear);
+    }
+    const result = await this._loading;
+    return { ...result, environments: this._withManual(result.environments), stale: false };
+  }
+
+  private async _loadEnvironments(): Promise<IEnvironmentList> {
     const client = await this._clientPromise;
-    const [adminRes, userRes] = await Promise.all([
-      this._getAll<IBapEnvironment>(client, `${BAP}/scopes/admin/environments?api-version=2021-04-01`)
-        .then(v => ({ ok: true as const, v }), (e: unknown) => ({ ok: false as const, e })),
-      this._getAll<IBapEnvironment>(client, `${BAP}/environments?api-version=2021-04-01`)
-        .then(v => ({ ok: true as const, v }), (e: unknown) => ({ ok: false as const, e }))
+    const settle = <T>(p: Promise<T[]>): Promise<ViewResult<T>> =>
+      p.then(v => ({ ok: true as const, v }), (e: unknown) => ({ ok: false as const, e }));
+    const [adminRes, userRes, discovery] = await Promise.all([
+      settle(this._getAll<IBapEnvironment>(client, `${BAP}/scopes/admin/environments?api-version=2021-04-01`)),
+      settle(this._getAll<IBapEnvironment>(client, `${BAP}/environments?api-version=2021-04-01`)),
+      this._getDiscoveryInstances()
     ]);
-    // 401/403 = Sicht nicht verfügbar → leer. Andere Fehler (429, 5xx, Netzwerk) nicht verschlucken:
-    // sonst fehlen Environments ohne Meldung, und die unvollständige Liste landet 30 Minuten im Cache.
-    const isAuthError = (e: unknown): boolean => {
-      const status = (e as { status?: number } | undefined)?.status;
-      return status === 401 || status === 403;
-    };
-    if (!adminRes.ok && !userRes.ok) {
-      throw isAuthError(adminRes.e) ? userRes.e : adminRes.e;
+    const views = checkViews(adminRes, userRes);
+    const environments = mergeEnvironments(views.admin, views.user, discovery);
+    const result: IEnvironmentList = { environments, adminCount: views.admin.length, userCount: views.user.length, discoveryCount: discovery.length };
+    try {
+      localStorage.setItem(envCacheKey(this._userKey), JSON.stringify({ time: Date.now(), ...result }));
+    } catch {
+      // Speicher voll oder deaktiviert – egal
     }
-    if (!adminRes.ok && !isAuthError(adminRes.e)) {
-      throw adminRes.e;
-    }
-    if (!userRes.ok && !isAuthError(userRes.e)) {
-      throw userRes.e;
-    }
-    const admin = adminRes.ok ? adminRes.v : [];
-    const user = userRes.ok ? userRes.v : [];
+    return result;
+  }
 
-    const byId = new Map<string, IEnvironment>();
-    [...admin, ...user]
-      .filter(e => !!e.properties?.linkedEnvironmentMetadata?.instanceUrl)
-      .forEach(e => {
-        if (!byId.has(e.name.toLowerCase())) {
-          byId.set(e.name.toLowerCase(), PowerPlatformService._mapEnvironment(e));
-        }
-      });
-    const environments = Array.from(byId.values()).sort((a, b) => a.displayName.localeCompare(b.displayName, 'de'));
+  /** Diagnose: Global Discovery einmal direkt aufrufen (Anzahl gefundener Umgebungen oder Fehler). */
+  public async probeDiscovery(): Promise<{ ok: boolean; count: number; error?: string }> {
+    const list = await this._getDiscoveryInstances();
+    return { ok: !this.lastDiscoveryError, count: list.length, error: this.lastDiscoveryError };
+  }
 
-    const result = { environments, adminCount: admin.length, userCount: user.length };
-    this._writeCache(result);
-    return { ...result, environments: this._withManual(environments) };
+  /** Global Discovery: Umgebungen, in denen die Person Dataverse-Benutzer ist. Fehler → leere Liste (Grund in lastDiscoveryError). */
+  private async _getDiscoveryInstances(): Promise<IDiscoveryInstance[]> {
+    try {
+      const client = await this._factory.getClient(GLOBAL_DISCOVERY);
+      const res = await requestJson<{ value?: IDiscoveryInstance[] }>(client, 'GET', `${GLOBAL_DISCOVERY}/api/discovery/v2.0/Instances`);
+      this.lastDiscoveryError = undefined;
+      return res && Array.isArray(res.value) ? res.value : [];
+    } catch (e) {
+      this.lastDiscoveryError = e instanceof Error ? e.message : String(e);
+      return [];
+    }
   }
 
   /**
@@ -184,18 +196,6 @@ export class PowerPlatformService {
     } catch {
       return [];
     }
-  }
-
-  private static _mapEnvironment(e: IBapEnvironment): IEnvironment {
-    return {
-      id: e.name,
-      displayName: e.properties.displayName || e.name,
-      sku: e.properties.environmentSku || (e.properties.isDefault ? 'Default' : 'Unbekannt'),
-      region: e.location,
-      instanceUrl: (e.properties.linkedEnvironmentMetadata?.instanceUrl || '').replace(/\/+$/, ''),
-      isDefault: !!e.properties.isDefault,
-      isManaged: e.properties.governanceConfiguration?.protectionLevel === 'Standard'
-    };
   }
 
   /**
@@ -298,29 +298,5 @@ export class PowerPlatformService {
       guard++;
     }
     return all;
-  }
-
-  private _readCache(): { environments: IEnvironment[]; adminCount: number; userCount: number } | undefined {
-    try {
-      const raw = sessionStorage.getItem(CACHE_KEY);
-      if (!raw) {
-        return undefined;
-      }
-      const parsed = JSON.parse(raw) as { time: number; environments: IEnvironment[]; adminCount: number; userCount: number };
-      if (Date.now() - parsed.time > CACHE_MINUTES * 60 * 1000) {
-        return undefined;
-      }
-      return { environments: parsed.environments, adminCount: parsed.adminCount, userCount: parsed.userCount };
-    } catch {
-      return undefined;
-    }
-  }
-
-  private _writeCache(data: { environments: IEnvironment[]; adminCount: number; userCount: number }): void {
-    try {
-      sessionStorage.setItem(CACHE_KEY, JSON.stringify({ time: Date.now(), ...data }));
-    } catch {
-      // Speicher voll oder deaktiviert – egal
-    }
   }
 }

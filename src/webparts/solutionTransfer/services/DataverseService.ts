@@ -1,6 +1,8 @@
 import { AadHttpClient, AadHttpClientFactory } from '@microsoft/sp-http';
 import { IAccessCheck, IConnectionReference, IEnvironmentVariable, ISolution, ISolutionContent, ITransferObject } from '../models/types';
 import { ApiError, chunk, delay, isApiError, odataString, requestJson } from './http';
+import { pageHidden, pollDelayMs, PromiseCache } from './throttle';
+import { IFlowConnectionInfo, parseFlowConnections } from './flowConnections';
 
 interface IODataList<T> {
   value: T[];
@@ -71,6 +73,8 @@ export interface IOrganizationInfo {
   environmentId: string;
   friendlyName: string;
   uniqueName: string;
+  /** Organisationstyp (z. B. Customer = Produktion, CustomerTest = Sandbox) */
+  organizationType?: number | string;
 }
 
 export interface IImportFailure {
@@ -81,8 +85,11 @@ export interface IImportFailure {
 /** Fortschritts-Callback: Text + optional Prozent (0–100). */
 export type ProgressCallback = (text: string, percent?: number) => void;
 
-const ASYNC_POLL_MS = 5000;
 const ASYNC_TIMEOUT_MS = 90 * 60 * 1000;
+/** Quell-Analyse (Inhalt, Variablen, Verbindungsreferenzen, Abhängigkeiten) so lange wiederverwenden */
+const ANALYSIS_TTL_MS = 5 * 60 * 1000;
+/** Höchstens so viele Namen je Komponententyp auflösen (Anzeige) */
+const MAX_NAMES_PER_TYPE = 60;
 const SYSTEM_SOLUTIONS = ['Default', 'Active', 'Basic', 'Cr', 'System'];
 
 
@@ -140,7 +147,12 @@ export class DataverseService {
   public readonly instanceUrl: string;
   private readonly _api: string;
   private readonly _clientPromise: Promise<AadHttpClient>;
-  private _connRefTypeCode: number | undefined;
+  /** Zwischenspeicher der Quell-Analyse (5 Minuten; „Neu laden“ leert ihn) */
+  private readonly _analysis = new PromiseCache(ANALYSIS_TTL_MS);
+  /** Anzeigenamen von Komponenten für die ganze Sitzung (Schlüssel: Typ|ID) */
+  private readonly _names = new Map<string, string>();
+  private _publisherId: Promise<string> | undefined;
+  private _staleCleanupDone = false;
 
   public static get(factory: AadHttpClientFactory, instanceUrl: string): DataverseService {
     const key = instanceUrl.toLowerCase().replace(/\/+$/, '');
@@ -161,7 +173,33 @@ export class DataverseService {
   // ---------------------------------------------------------------- Solutions
 
   /** Alle sichtbaren Solutions (ohne System-Solutions). */
-  public async getSolutions(onlyUnmanaged: boolean): Promise<ISolution[]> {
+  public getSolutions(onlyUnmanaged: boolean): Promise<ISolution[]> {
+    return this._analysis.get(`list|${onlyUnmanaged}`, () => this._loadSolutions(onlyUnmanaged));
+  }
+
+  /**
+   * Zwischengespeicherte Analyse-Daten verwerfen (Solution-Liste, Inhalt, Variablen, Verbindungsreferenzen,
+   * Abhängigkeiten). Für „Neu laden“ und nach dem Vorbereiten eines Transfer-Pakets.
+   */
+  public invalidateAnalysis(keepObjectLists: boolean = false): void {
+    if (!keepObjectLists) {
+      this._analysis.clear();
+      return;
+    }
+    ['list|', 'vars|', 'refs|', 'content|', 'deps|', 'x|'].forEach(p => this._analysis.clear(p));
+  }
+
+  /** Nur die zwischengespeicherte Solution-Liste verwerfen (z. B. nach dem Erhöhen der Version). */
+  public invalidateSolutionList(): void {
+    this._analysis.clear('list|');
+  }
+
+  /** Ergebnis einer Analyse der Quelle für 5 Minuten wiederverwenden (z. B. beim Wechsel des Ziels). */
+  public cachedAnalysis<T>(key: string, load: () => Promise<T>): Promise<T> {
+    return this._analysis.get(`x|${key}`, load);
+  }
+
+  private async _loadSolutions(onlyUnmanaged: boolean): Promise<ISolution[]> {
     let filter = 'isvisible eq true';
     if (onlyUnmanaged) {
       filter += ' and ismanaged eq false';
@@ -211,7 +249,11 @@ export class DataverseService {
   // ------------------------------------------- Umgebungsvariablen / Verbindungsreferenzen
 
   /** Umgebungsvariablen einer Solution inkl. aktuellem Wert. */
-  public async getSolutionEnvironmentVariables(solutionId: string): Promise<IEnvironmentVariable[]> {
+  public getSolutionEnvironmentVariables(solutionId: string): Promise<IEnvironmentVariable[]> {
+    return this._analysis.get(`vars|${solutionId}`, () => this._loadSolutionEnvironmentVariables(solutionId));
+  }
+
+  private async _loadSolutionEnvironmentVariables(solutionId: string): Promise<IEnvironmentVariable[]> {
     const ids = await this._getSolutionComponentIds(solutionId, 380);
     const result: IEnvironmentVariable[] = [];
     for (const part of chunk(ids, 40)) {
@@ -238,10 +280,15 @@ export class DataverseService {
   }
 
   /** Verbindungsreferenzen einer Solution. */
-  public async getSolutionConnectionReferences(solutionId: string): Promise<IConnectionReference[]> {
-    const typeCode = await this._getConnectionReferenceTypeCode();
+  public getSolutionConnectionReferences(solutionId: string): Promise<IConnectionReference[]> {
+    return this._analysis.get(`refs|${solutionId}`, () => this._loadSolutionConnectionReferences(solutionId));
+  }
+
+  private async _loadSolutionConnectionReferences(solutionId: string): Promise<IConnectionReference[]> {
+    const typeCode = await this.getEntityTypeCode('connectionreference');
     if (typeCode === undefined) {
-      return [];
+      // Nicht still „keine Verbindungen nötig“ melden – das wäre eine falsche Entwarnung
+      throw new Error('Die Verbindungsreferenzen konnten nicht gelesen werden (Tabellen-Information nicht abrufbar). Bitte später erneut versuchen.');
     }
     const ids = await this._getSolutionComponentIds(solutionId, typeCode);
     const result: IConnectionReference[] = [];
@@ -420,16 +467,20 @@ export class DataverseService {
     importJobId?: string
   ): Promise<IAsyncResult> {
     const started = Date.now();
+    let tick = 0;
+    let lastPercent: number | undefined;
     while (Date.now() - started < ASYNC_TIMEOUT_MS) {
-      await delay(ASYNC_POLL_MS);
+      // Gestaffelt: 5 s in der ersten Minute, dann seltener; im verborgenen Tab höchstens alle 30 s
+      await delay(pollDelayMs(Date.now() - started, pageHidden()));
+      tick++;
       let op: IAsyncOperation;
       try {
         op = await this._get<IAsyncOperation>(
           `asyncoperations(${asyncOperationId})?$select=statecode,statuscode,message,friendlymessage`);
       } catch (e) {
-        // Kurzzeitige Fehler (z. B. 429/503) tolerieren
+        // Kurzzeitige Fehler (429/5xx) tolerieren – requestJson hat bereits mit Retry-After wiederholt
         const err = e as ApiError;
-        if (err.status === 429 || err.status >= 500) {
+        if (isApiError(err) && (err.status === 429 || err.status >= 500)) {
           continue;
         }
         throw e;
@@ -441,10 +492,11 @@ export class DataverseService {
         const succeeded = op.statuscode === 30;
         return { succeeded, message: op.friendlymessage || op.message || (succeeded ? 'OK' : `Status ${op.statuscode}`) };
       }
-      let percent: number | undefined;
-      if (importJobId) {
-        percent = await this.getImportProgress(importJobId);
+      // Fortschritt nur bei jeder dritten Abfrage lesen (spart Aufrufe, Anzeige bleibt aktuell genug)
+      if (importJobId && tick % 3 === 1) {
+        lastPercent = await this.getImportProgress(importJobId);
       }
+      const percent = lastPercent;
       onProgress(`${label} läuft … (${elapsed}${percent !== undefined ? `, ${Math.round(percent)} %` : ''})`, percent);
     }
     return { succeeded: false, message: `${label}: Zeitüberschreitung nach ${ASYNC_TIMEOUT_MS / 60000} Minuten. Bitte im Maker-Portal unter "Solutions > Verlauf" prüfen.` };
@@ -483,8 +535,7 @@ export class DataverseService {
     privilegeNames.forEach(n => { unknown[n] = undefined; });
     let userId: string;
     try {
-      const who = await this._get<{ UserId: string }>('WhoAmI');
-      userId = who.UserId;
+      userId = await this.getUserId();
     } catch (e) {
       const err = e as ApiError;
       if (isApiError(err) && (err.status === 401 || err.status === 403 || (err.code || '').toLowerCase() === '0x80072560')) {
@@ -533,24 +584,29 @@ export class DataverseService {
 
   /** Umgebungsinfo (Environment-ID, Name) – für manuell eingegebene Environment-URLs. */
   public async getOrganizationInfo(): Promise<IOrganizationInfo> {
-    const res = await this._get<{ Detail: { EnvironmentId?: string; FriendlyName?: string; UniqueName?: string; UrlName?: string } }>(
+    const res = await this._get<{ Detail: { EnvironmentId?: string; FriendlyName?: string; UniqueName?: string; UrlName?: string; OrganizationType?: number | string } }>(
       `RetrieveCurrentOrganization(AccessType=@p1)?@p1=${encodeURIComponent("Microsoft.Dynamics.CRM.EndpointAccessType'Default'")}`);
     return {
       environmentId: res.Detail.EnvironmentId || '',
       friendlyName: res.Detail.FriendlyName || res.Detail.UrlName || this.instanceUrl,
-      uniqueName: res.Detail.UniqueName || ''
+      uniqueName: res.Detail.UniqueName || '',
+      organizationType: res.Detail.OrganizationType
     };
   }
 
   // ---------------------------------------------------------------- Inhalt & Abhängigkeiten
 
   /** Übersicht über die Root-Komponenten einer Solution (Apps, Flows, Tabellen …). */
-  public async getSolutionContent(solutionId: string): Promise<ISolutionContent> {
+  public getSolutionContent(solutionId: string): Promise<ISolutionContent> {
+    return this._analysis.get(`content|${solutionId}`, () => this._loadSolutionContent(solutionId));
+  }
+
+  private async _loadSolutionContent(solutionId: string): Promise<ISolutionContent> {
     // Nur Root-Komponenten (ohne Spalten/Formulare/Ansichten einer Tabelle).
     // rootsolutioncomponentid ist ein Uniqueidentifier (kein Lookup) → kein _..._value
     const rows = await this._getAll<{ componenttype: number; objectid: string }>(
       `solutioncomponents?$select=componenttype,objectid&$filter=${encodeURIComponent(`_solutionid_value eq ${solutionId} and rootsolutioncomponentid eq null`)}`);
-    const connRefType = await this._getConnectionReferenceTypeCode();
+    const connRefType = await this.getEntityTypeCode('connectionreference');
     const groups = new Map<string, { key: string; label: string; count: number; names?: string[] }>();
     const add = (key: string, label: string, name?: string): void => {
       const g = groups.get(key) || { key, label, count: 0 };
@@ -564,6 +620,9 @@ export class DataverseService {
 
     const workflowIds: string[] = [];
     const wfFlags = { br: false, bpf: false, rt: false };
+    // Für diese Typen zeigt die Übersicht auch die Namen (gebündelt geladen, je Typ höchstens 60)
+    const NAMED_TYPES = [1, 20, 80, 300];
+    const toName: { type: number; id: string }[] = [];
     rows.forEach(r => {
       const type = Number(r.componenttype);
       if (type === 29) {
@@ -571,10 +630,23 @@ export class DataverseService {
       } else if (connRefType !== undefined && type === connRefType) {
         add('connref', 'Verbindungsreferenzen');
       } else {
-        const label = DataverseService.componentTypeLabel(type);
-        add(`t${type}`, label);
+        add(`t${type}`, DataverseService.componentTypeLabel(type));
+        if (NAMED_TYPES.indexOf(type) >= 0) {
+          toName.push({ type, id: r.objectid });
+        }
       }
     });
+    if (toName.length > 0) {
+      const names = await this.resolveComponentNames(toName, true).catch(() => new Map<string, string>());
+      toName.forEach(c => {
+        const n = names.get(DataverseService.nameKey(c.type, c.id));
+        const g = groups.get(`t${c.type}`);
+        if (n && g) {
+          g.names = g.names || [];
+          g.names.push(n);
+        }
+      });
+    }
 
     // Prozesse nach Kategorie unterscheiden (Cloud-Flow, Geschäftsregel, …) inkl. Namen
     for (const part of chunk(workflowIds, 40)) {
@@ -610,11 +682,13 @@ export class DataverseService {
   }
 
   /** Komponenten, die die Solution benötigt, die aber nicht in ihr enthalten sind. */
-  public async getMissingDependencies(uniqueName: string): Promise<IRawDependency[]> {
-    const client = await this._clientPromise;
-    const url = `${this._api}RetrieveMissingDependencies(SolutionUniqueName=@p1)?@p1=${encodeURIComponent(odataString(uniqueName))}`;
-    const res = await requestJson<IODataList<IRawDependency> | undefined>(client, 'GET', url);
-    return res && res.value ? res.value : [];
+  public getMissingDependencies(uniqueName: string): Promise<IRawDependency[]> {
+    return this._analysis.get(`deps|${uniqueName.toLowerCase()}`, async () => {
+      const client = await this._clientPromise;
+      const url = `${this._api}RetrieveMissingDependencies(SolutionUniqueName=@p1)?@p1=${encodeURIComponent(odataString(uniqueName))}`;
+      const res = await requestJson<IODataList<IRawDependency> | undefined>(client, 'GET', url);
+      return res && res.value ? res.value : [];
+    });
   }
 
   /** Solutions per ID (für die Zuordnung von Abhängigkeiten). */
@@ -629,63 +703,156 @@ export class DataverseService {
     return map;
   }
 
-  /** Lesbarer Name einer Komponente (Best effort, sonst Typ + ID). */
-  public async getComponentName(type: number, objectId: string, parentId?: string): Promise<string> {
-    const typeLabel = DataverseService.componentTypeLabel(type, true);
-    try {
+  /** Solutions per eindeutigem Namen (ein Aufruf für bis zu 40 Namen) – Schlüssel: uniquename in Kleinbuchstaben. */
+  public async getSolutionsByUniqueNames(uniqueNames: string[]): Promise<Map<string, ISolution>> {
+    const map = new Map<string, ISolution>();
+    for (const part of chunk(uniqueNames, 40)) {
+      const filter = part.map(n => `uniquename eq ${odataString(n)}`).join(' or ');
+      const raw = await this._getAll<IRawSolution>(
+        `solutions?$select=solutionid,uniquename,friendlyname,version,ismanaged&$filter=${encodeURIComponent(filter)}`);
+      raw.forEach(r => map.set(r.uniquename.toLowerCase(), DataverseService._mapSolution(r)));
+    }
+    return map;
+  }
+
+  /** Schlüssel für Komponentennamen (Typ|ID). */
+  public static nameKey(type: number, objectId: string): string {
+    return `${type}|${(objectId || '').toLowerCase()}`;
+  }
+
+  /** Ersatzname, wenn ein Name nicht ermittelbar ist. */
+  public static fallbackName(type: number, objectId: string): string {
+    return `${DataverseService.componentTypeLabel(type, true)} (${(objectId || '').substring(0, 8)}…)`;
+  }
+
+  /**
+   * Lesbare Namen vieler Komponenten mit wenigen Aufrufen: je Typ EIN Aufruf mit OR-Filter (Blöcke zu 40),
+   * Spalten je Tabelle ein Aufruf. Ergebnisse bleiben für die Sitzung gespeichert.
+   * `plain` = nur der Name (für die Inhaltsübersicht), sonst „Typ „Name““.
+   * Nicht auflösbare Komponenten fehlen in der Ergebnisliste (Aufrufer nutzt fallbackName).
+   */
+  public async resolveComponentNames(items: { type: number; id: string; parent?: string }[], plain: boolean = false): Promise<Map<string, string>> {
+    const result = new Map<string, string>();
+    const prefix = plain ? 'p|' : 'l|';
+    const todo = new Map<number, { id: string; parent?: string }[]>();
+    items.forEach(i => {
+      const key = DataverseService.nameKey(i.type, i.id);
+      const known = this._names.get(prefix + key);
+      if (known !== undefined) {
+        result.set(key, known);
+        return;
+      }
+      const list = todo.get(i.type) || [];
+      if (list.length < MAX_NAMES_PER_TYPE && !list.some(x => x.id.toLowerCase() === i.id.toLowerCase())) {
+        list.push({ id: i.id, parent: i.parent });
+      }
+      todo.set(i.type, list);
+    });
+    const connRefType = todo.size > 0 ? await this.getEntityTypeCode('connectionreference') : undefined;
+    const label = (type: number, name: string): string => {
+      if (plain) {
+        return name;
+      }
       switch (type) {
-        case 1: {
-          const e = await this._get<{ LogicalName: string; DisplayName?: { UserLocalizedLabel?: { Label?: string } } }>(
-            `EntityDefinitions(${objectId})?$select=LogicalName,DisplayName`);
-          return `Tabelle „${e.DisplayName?.UserLocalizedLabel?.Label || e.LogicalName}“ (${e.LogicalName})`;
-        }
-        case 2: {
-          if (parentId) {
-            const a = await this._get<{ LogicalName: string; DisplayName?: { UserLocalizedLabel?: { Label?: string } } }>(
-              `EntityDefinitions(${parentId})/Attributes(${objectId})?$select=LogicalName,DisplayName`);
-            const t = await this._get<{ LogicalName: string }>(`EntityDefinitions(${parentId})?$select=LogicalName`);
-            return `Spalte „${a.DisplayName?.UserLocalizedLabel?.Label || a.LogicalName}“ (${t.LogicalName}.${a.LogicalName})`;
-          }
-          break;
-        }
-        case 29: {
-          const w = await this._get<{ name: string }>(`workflows(${objectId})?$select=name`);
-          return `Prozess/Flow „${w.name}“`;
-        }
-        case 300: {
-          const c = await this._get<{ displayname?: string; name?: string }>(`canvasapps(${objectId})?$select=displayname,name`);
-          return `Canvas-App „${c.displayname || c.name}“`;
-        }
-        case 61: {
-          const w = await this._get<{ name: string }>(`webresourceset(${objectId})?$select=name`);
-          return `Webressource „${w.name}“`;
-        }
-        case 380: {
-          const v = await this._get<{ schemaname: string; displayname?: string }>(
-            `environmentvariabledefinitions(${objectId})?$select=schemaname,displayname`);
-          return `Umgebungsvariable „${v.displayname || v.schemaname}“`;
-        }
-        case 20: {
-          const r = await this._get<{ name: string }>(`roles(${objectId})?$select=name`);
-          return `Sicherheitsrolle „${r.name}“`;
-        }
-        case 80: {
-          const m = await this._get<{ name: string }>(`appmodules(${objectId})?$select=name`);
-          return `Model-driven App „${m.name}“`;
-        }
-        default: {
-          const connRefType = await this._getConnectionReferenceTypeCode();
-          if (connRefType !== undefined && type === connRefType) {
-            const c = await this._get<{ connectionreferencedisplayname?: string; connectionreferencelogicalname: string }>(
-              `connectionreferences(${objectId})?$select=connectionreferencedisplayname,connectionreferencelogicalname`);
-            return `Verbindungsreferenz „${c.connectionreferencedisplayname || c.connectionreferencelogicalname}“`;
-          }
-        }
+        case 29: return `Prozess/Flow „${name}“`;
+        case 300: return `Canvas-App „${name}“`;
+        case 61: return `Webressource „${name}“`;
+        case 380: return `Umgebungsvariable „${name}“`;
+        case 20: return `Sicherheitsrolle „${name}“`;
+        case 80: return `Model-driven App „${name}“`;
+        default: return `Verbindungsreferenz „${name}“`;
+      }
+    };
+    const putText = (type: number, id: string, text: string): void => {
+      const key = DataverseService.nameKey(type, id);
+      this._names.set(prefix + key, text);
+      result.set(key, text);
+    };
+    const put = (type: number, id: string, name: string | undefined): void => {
+      if (name) {
+        putText(type, id, label(type, name));
+      }
+    };
+    // Tabelle → Abfrage (Entitätsname, ID-Spalte, Namensspalte(n))
+    const tables: Record<number, [string, string, string[]]> = {
+      29: ['workflows', 'workflowid', ['name']],
+      300: ['canvasapps', 'canvasappid', ['displayname', 'name']],
+      61: ['webresourceset', 'webresourceid', ['displayname', 'name']],
+      380: ['environmentvariabledefinitions', 'environmentvariabledefinitionid', ['displayname', 'schemaname']],
+      20: ['roles', 'roleid', ['name']],
+      80: ['appmodules', 'appmoduleid', ['name']]
+    };
+    const jobs: Promise<void>[] = [];
+    todo.forEach((list, type) => {
+      const t = type === connRefType && connRefType !== undefined
+        ? ['connectionreferences', 'connectionreferenceid', ['connectionreferencedisplayname', 'connectionreferencelogicalname']] as [string, string, string[]]
+        : tables[type];
+      if (t) {
+        const [entity, idField, nameFields] = t;
+        chunk(list, 40).forEach(part => {
+          jobs.push(this._getAll<Record<string, string>>(
+            `${entity}?$select=${idField},${nameFields.join(',')}&$filter=${encodeURIComponent(part.map(x => `${idField} eq ${x.id}`).join(' or '))}`)
+            .then(rows => rows.forEach(r => put(type, r[idField], nameFields.map(f => r[f]).filter(v => !!v)[0])), () => undefined));
+        });
+      } else if (type === 1) {
+        jobs.push(this._resolveTableNames(list.map(x => x.id), plain).then(m => m.forEach((n, id) => putText(1, id, n)), () => undefined));
+      } else if (type === 2) {
+        const byParent = new Map<string, string[]>();
+        list.filter(x => !!x.parent).forEach(x => {
+          const p = (x.parent as string).toLowerCase();
+          byParent.set(p, [...(byParent.get(p) || []), x.id]);
+        });
+        byParent.forEach((ids, parent) => {
+          jobs.push(this._resolveColumnNames(parent, ids, plain).then(m => m.forEach((n, id) => putText(2, id, n)), () => undefined));
+        });
+      }
+    });
+    await Promise.all(jobs);
+    return result;
+  }
+
+  /** Tabellennamen: ein Metadaten-Aufruf mit OR-Filter; falls nicht unterstützt, höchstens 10 Einzelaufrufe. */
+  private async _resolveTableNames(ids: string[], plain: boolean): Promise<Map<string, string>> {
+    interface IEntityDef { MetadataId: string; LogicalName: string; DisplayName?: { UserLocalizedLabel?: { Label?: string } } }
+    const map = new Map<string, string>();
+    const text = (e: IEntityDef): string => {
+      const display = e.DisplayName?.UserLocalizedLabel?.Label || e.LogicalName;
+      return plain ? display : `Tabelle „${display}“ (${e.LogicalName})`;
+    };
+    try {
+      for (const part of chunk(ids, 40)) {
+        const filter = part.map(id => `MetadataId eq ${id}`).join(' or ');
+        const res = await this._get<IODataList<IEntityDef>>(
+          `EntityDefinitions?$select=MetadataId,LogicalName,DisplayName&$filter=${encodeURIComponent(filter)}`);
+        res.value.forEach(e => map.set(e.MetadataId.toLowerCase(), text(e)));
       }
     } catch {
-      // Name nicht ermittelbar
+      await Promise.all(ids.slice(0, 10).map(id => this._get<IEntityDef>(`EntityDefinitions(${id})?$select=MetadataId,LogicalName,DisplayName`)
+        .then(e => { map.set(id.toLowerCase(), text(e)); }, () => undefined)));
     }
-    return `${typeLabel} (${objectId.substring(0, 8)}…)`;
+    return map;
+  }
+
+  /** Spaltennamen einer Tabelle: ein Aufruf (Attribute mit OR-Filter), Rückfall: höchstens 10 Einzelaufrufe. */
+  private async _resolveColumnNames(parentId: string, ids: string[], plain: boolean): Promise<Map<string, string>> {
+    interface IAttr { MetadataId: string; LogicalName: string; DisplayName?: { UserLocalizedLabel?: { Label?: string } } }
+    const map = new Map<string, string>();
+    let tableName = '';
+    const text = (a: IAttr): string => {
+      const display = a.DisplayName?.UserLocalizedLabel?.Label || a.LogicalName;
+      return plain ? display : `Spalte „${display}“ (${tableName ? `${tableName}.` : ''}${a.LogicalName})`;
+    };
+    try {
+      const filter = ids.map(id => `MetadataId eq ${id}`).join(' or ');
+      const res = await this._get<{ LogicalName: string; Attributes?: IAttr[] }>(
+        `EntityDefinitions(${parentId})?$select=LogicalName&$expand=Attributes($select=MetadataId,LogicalName,DisplayName;$filter=${encodeURIComponent(filter)})`);
+      tableName = res.LogicalName;
+      (res.Attributes || []).forEach(a => map.set(a.MetadataId.toLowerCase(), text(a)));
+    } catch {
+      await Promise.all(ids.slice(0, 10).map(id => this._get<IAttr>(`EntityDefinitions(${parentId})/Attributes(${id})?$select=MetadataId,LogicalName,DisplayName`)
+        .then(a => { map.set(id.toLowerCase(), text(a)); }, () => undefined)));
+    }
+    return map;
   }
 
   /**
@@ -756,7 +923,11 @@ export class DataverseService {
     let p = this._typeCodes.get(logicalName);
     if (!p) {
       p = this._get<{ ObjectTypeCode: number }>(`EntityDefinitions(LogicalName='${logicalName}')?$select=ObjectTypeCode`)
-        .then(r => r.ObjectTypeCode, () => undefined);
+        .then(r => r.ObjectTypeCode, () => {
+          // Fehler nicht für die ganze Sitzung merken – beim nächsten Mal erneut versuchen
+          this._typeCodes.delete(logicalName);
+          return undefined;
+        });
       this._typeCodes.set(logicalName, p);
     }
     return p;
@@ -766,7 +937,23 @@ export class DataverseService {
    * Flows, Canvas-Apps oder Agents in diesem Environment (nur was in Dataverse liegt).
    * Serverseitig gefiltert (Suche, "nur meine") und auf 200 Einträge begrenzt – bei großen Environments suchen.
    */
-  public async listObjects(kind: 'flow' | 'app' | 'agent', search: string, onlyMine: boolean): Promise<{ items: ITransferObject[]; more: boolean }> {
+  public listObjects(kind: 'flow' | 'app' | 'agent', search: string, onlyMine: boolean): Promise<{ items: ITransferObject[]; more: boolean }> {
+    const term = (search || '').trim();
+    const base = `obj|${kind}|${onlyMine}|`;
+    if (term) {
+      // Liegt die ungefilterte Liste schon vollständig vor, nur im Browser filtern (kein Aufruf)
+      return this._analysis.get(base, () => this._loadObjects(kind, '', onlyMine)).then(all => {
+        if (!all.more) {
+          const t = term.toLowerCase();
+          return { items: all.items.filter(i => i.name.toLowerCase().indexOf(t) >= 0), more: false };
+        }
+        return this._analysis.get(base + term.toLowerCase(), () => this._loadObjects(kind, term, onlyMine));
+      });
+    }
+    return this._analysis.get(base, () => this._loadObjects(kind, '', onlyMine));
+  }
+
+  private async _loadObjects(kind: 'flow' | 'app' | 'agent', search: string, onlyMine: boolean): Promise<{ items: ITransferObject[]; more: boolean }> {
     const me = await this.getUserId().then(id => id, () => undefined);
     const userId = onlyMine ? me : undefined;
     const term = (search || '').trim().replace(/'/g, "''");
@@ -790,9 +977,11 @@ export class DataverseService {
       if (userId) { filters.push(`_ownerid_value eq ${userId}`); }
       path = `bots?$select=botid,name,schemaname,statuscode,publishedon,modifiedon,_ownerid_value&$orderby=name&$top=201&$filter=${encodeURIComponent(filters.join(' and '))}`;
     }
-    const res = await this._get<IODataList<Record<string, unknown>>>(path);
+    // canvasapps kennt $top/$orderby nicht überall – Seitengröße per Prefer-Header begrenzen (nur erste Seite lesen)
+    const res = await requestJson<IODataList<Record<string, unknown>>>(await this._clientPromise, 'GET', this._api + path, undefined,
+      kind === 'app' ? { 'Prefer': 'odata.maxpagesize=201' } : undefined);
     const rows = res.value || [];
-    const items: ITransferObject[] = rows.map(r => {
+    const items: ITransferObject[] = rows.slice(0, 201).map(r => {
       const owner = (r._ownerid_value as string || '').toLowerCase();
       const isMine = !!me && owner === me.toLowerCase();
       if (kind === 'flow') {
@@ -815,11 +1004,27 @@ export class DataverseService {
     });
     // canvasapps unterstützt $orderby/$top nicht überall – clientseitig sortieren/begrenzen
     items.sort((a, b) => a.name.localeCompare(b.name, 'de'));
-    return { items: items.slice(0, 200), more: items.length > 200 };
+    return { items: items.slice(0, 200), more: items.length > 200 || (kind === 'app' && !!res['@odata.nextLink']) };
+  }
+
+  /** Verbindungen eines Cloud-Flows: über Verbindungsreferenz oder direkt eingebettet (ein Aufruf, zwischengespeichert). */
+  public getFlowConnectionInfo(workflowId: string): Promise<IFlowConnectionInfo> {
+    return this._analysis.get(`flowconn|${workflowId.toLowerCase()}`, async () => {
+      const w = await this._get<{ clientdata?: string }>(`workflows(${workflowId})?$select=clientdata`);
+      return parseFlowConnections(w.clientdata);
+    });
   }
 
   /** Herausgeber für Transfer-Pakete: "CDS Default Publisher", sonst Herausgeber der Default-Solution. */
-  private async _getTransferPublisherId(): Promise<string> {
+  private _getTransferPublisherId(): Promise<string> {
+    if (!this._publisherId) {
+      this._publisherId = this._loadTransferPublisherId();
+      this._publisherId.catch(() => { this._publisherId = undefined; });
+    }
+    return this._publisherId;
+  }
+
+  private async _loadTransferPublisherId(): Promise<string> {
     const pubs = await this._get<IODataList<{ publisherid: string }>>(
       `publishers?$select=publisherid&$filter=${encodeURIComponent("friendlyname eq 'CDS Default Publisher'")}`);
     if (pubs.value.length > 0) {
@@ -837,30 +1042,43 @@ export class DataverseService {
    * Legt das Transfer-Paket (nicht verwaltete Solution) an bzw. verwendet ein vorhandenes mit gleichem Namen.
    * Der eindeutige Name ist je Objekt fest – so aktualisiert ein erneuter Transfer das Ziel statt zu duplizieren.
    */
-  public async ensureTransferSolution(uniqueName: string, friendlyName: string, version: string): Promise<ISolution> {
-    const existing = await this.getSolutionByUniqueName(uniqueName);
-    if (existing) {
+  public async ensureTransferSolution(uniqueName: string, friendlyName: string, version: string): Promise<{ solution: ISolution; existed: boolean }> {
+    const found = await this._get<IODataList<IRawSolution & { _createdby_value?: string; createdby?: { fullname?: string } }>>(
+      `solutions?$select=solutionid,uniquename,friendlyname,version,ismanaged,modifiedon,_createdby_value` +
+      `&$expand=createdby($select=fullname)&$filter=${encodeURIComponent(`uniquename eq ${odataString(uniqueName)}`)}`);
+    const raw = found.value[0];
+    if (raw) {
+      const existing = DataverseService._mapSolution(raw);
       if (existing.ismanaged) {
         throw new Error('In dieser Umgebung ist das Objekt eine fertige, schreibgeschützte Version (aus einem früheren Transfer). ' +
           'Bitte aus der ursprünglichen Umgebung übertragen.');
       }
+      // Gerade von jemand anderem in Arbeit? (gleiches Objekt, Paket in den letzten 30 Minuten geändert)
+      const me = await this.getUserId();
+      const recent = !!raw.modifiedon && Date.now() - new Date(raw.modifiedon).getTime() < 30 * 60 * 1000;
+      if (recent && raw._createdby_value && raw._createdby_value.toLowerCase() !== me.toLowerCase()) {
+        const who = raw.createdby && raw.createdby.fullname ? raw.createdby.fullname : 'Eine andere Person';
+        throw new Error(`${who} überträgt dieses Objekt gerade. Bitte in etwa einer halben Stunde erneut versuchen.`);
+      }
       await this.setSolutionVersion(existing.solutionid, version);
-      return { ...existing, version };
+      return { solution: { ...existing, version }, existed: true };
     }
     const publisherId = await this._getTransferPublisherId();
-    await requestJson(await this._clientPromise, 'POST', `${this._api}solutions`, {
+    const created = await requestJson<IRawSolution | undefined>(await this._clientPromise, 'POST',
+      `${this._api}solutions?$select=solutionid,uniquename,friendlyname,version,ismanaged,modifiedon`, {
       uniquename: uniqueName,
       friendlyname: friendlyName.substring(0, 255),
       version,
       description: 'Hilfs-Lösung des Webparts "Solution Transfer". In der Quelle nach dem Transfer überflüssig (wird automatisch gelöscht). ' +
         'Im Ziel als verwaltete Version installiert: NICHT löschen – das würde das übertragene Objekt entfernen.',
       'publisherid@odata.bind': `/publishers(${publisherId})`
-    });
-    const created = await this.getSolutionByUniqueName(uniqueName);
-    if (!created) {
+    }, { 'Prefer': 'return=representation' });
+    // Antwort enthält den neuen Datensatz – nur wenn nicht, nachlesen
+    const solution = created && created.solutionid ? DataverseService._mapSolution(created) : await this.getSolutionByUniqueName(uniqueName);
+    if (!solution) {
       throw new Error('Das Transfer-Paket konnte nicht angelegt werden.');
     }
-    return created;
+    return { solution, existed: false };
   }
 
   /** Nimmt eine Komponente (inkl. benötigter Komponenten) in eine Solution auf. */
@@ -879,6 +1097,10 @@ export class DataverseService {
    * Nicht verwaltete Solutions: nur der Container wird gelöscht, die Komponenten bleiben erhalten.
    */
   public async deleteStaleTransferPackages(keepUniqueName: string, olderThanHours: number): Promise<void> {
+    if (this._staleCleanupDone) {
+      return; // einmal je Sitzung und Umgebung genügt
+    }
+    this._staleCleanupDone = true;
     const me = await this.getUserId();
     const cutoff = new Date(Date.now() - olderThanHours * 3600000).toISOString();
     const filter = `startswith(uniquename,'pplf_xfer_') and ismanaged eq false and _createdby_value eq ${me} and modifiedon lt ${cutoff}`;
@@ -898,19 +1120,49 @@ export class DataverseService {
   public async removeManagedTables(solutionUniqueName: string, solutionId: string): Promise<number> {
     const rows = await this._getAll<{ objectid: string }>(
       `solutioncomponents?$select=objectid&$filter=${encodeURIComponent(`_solutionid_value eq ${solutionId} and componenttype eq 1`)}`);
+    const tables = await this.getTableInfo(rows.map(r => r.objectid));
     let removed = 0;
-    for (const r of rows) {
+    for (const t of tables) {
+      if (!t.isManaged) {
+        continue;
+      }
       try {
-        const e = await this._get<{ IsManaged?: boolean }>(`EntityDefinitions(${r.objectid})?$select=IsManaged`);
-        if (e.IsManaged) {
-          await this._post('RemoveSolutionComponent', { ComponentId: r.objectid, ComponentType: 1, SolutionUniqueName: solutionUniqueName });
-          removed++;
-        }
+        await this._post('RemoveSolutionComponent', { ComponentId: t.id, ComponentType: 1, SolutionUniqueName: solutionUniqueName });
+        removed++;
       } catch {
-        // einzelne Tabelle nicht prüfbar – bleibt im Paket
+        // einzelne Tabelle nicht entfernbar – bleibt im Paket
       }
     }
     return removed;
+  }
+
+  /**
+   * Tabellen-Infos (Name, verwaltet?) mit einem Metadaten-Aufruf je 40 Tabellen.
+   * Rückfall, falls der OR-Filter nicht unterstützt wird: Einzelaufrufe.
+   */
+  public async getTableInfo(ids: string[]): Promise<{ id: string; logicalName: string; displayName: string; isManaged: boolean }[]> {
+    interface IDef { MetadataId: string; LogicalName: string; IsManaged?: boolean; DisplayName?: { UserLocalizedLabel?: { Label?: string } } }
+    const map = (d: IDef): { id: string; logicalName: string; displayName: string; isManaged: boolean } => ({
+      id: d.MetadataId, logicalName: d.LogicalName, displayName: d.DisplayName?.UserLocalizedLabel?.Label || d.LogicalName, isManaged: !!d.IsManaged
+    });
+    if (ids.length === 0) {
+      return [];
+    }
+    try {
+      const all: IDef[] = [];
+      for (const part of chunk(ids, 40)) {
+        const res = await this._get<IODataList<IDef>>(
+          `EntityDefinitions?$select=MetadataId,LogicalName,IsManaged,DisplayName&$filter=${encodeURIComponent(part.map(id => `MetadataId eq ${id}`).join(' or '))}`);
+        all.push(...res.value);
+      }
+      return all.map(map);
+    } catch {
+      const list: IDef[] = [];
+      for (const id of ids) {
+        await this._get<IDef>(`EntityDefinitions(${id})?$select=MetadataId,LogicalName,IsManaged,DisplayName`).then(d => { list.push(d); }, () => undefined);
+      }
+      return list.map(map);
+    }
   }
 
   /** Löscht eine (nicht verwaltete) Solution. Bei nicht verwalteten Solutions bleiben die Komponenten erhalten. */
@@ -935,7 +1187,7 @@ export class DataverseService {
         return code;
       }
       onProgress('Agent wird im Ziel bereitgestellt …');
-      await delay(5000);
+      await delay(pollDelayMs(Date.now() - started, pageHidden()));
     }
     return 3;
   }
@@ -953,18 +1205,6 @@ export class DataverseService {
   }
 
   // ---------------------------------------------------------------- intern
-
-  private async _getConnectionReferenceTypeCode(): Promise<number | undefined> {
-    if (this._connRefTypeCode === undefined) {
-      try {
-        const def = await this._get<{ ObjectTypeCode: number }>(`EntityDefinitions(LogicalName='connectionreference')?$select=ObjectTypeCode`);
-        this._connRefTypeCode = def.ObjectTypeCode;
-      } catch {
-        return undefined;
-      }
-    }
-    return this._connRefTypeCode;
-  }
 
   private async _getSolutionComponentIds(solutionId: string, componentType: number): Promise<string[]> {
     const rows = await this._getAll<{ objectid: string }>(

@@ -73,9 +73,9 @@ export class DataverseService {
         { key: 'env', label: 'Umgebungsvariablen', count: 4 },
         { key: 'flow', label: 'Cloud-Flows', count: 3, names: ['Urlaub – Antrag genehmigen', 'Urlaub – Erinnerung', 'Urlaub – Kalender eintragen'] },
         { key: 'connref', label: 'Verbindungsreferenzen', count: 3 },
-        { key: 't1', label: 'Tabellen', count: 2 },
-        { key: 't300', label: 'Canvas-Apps', count: 1 },
-        { key: 't80', label: 'Model-driven Apps', count: 1 },
+        { key: 't1', label: 'Tabellen', count: 2, names: ['Abteilung', 'Urlaubsantrag'] },
+        { key: 't300', label: 'Canvas-Apps', count: 1, names: ['Urlaubsantrag'] },
+        { key: 't80', label: 'Model-driven Apps', count: 1, names: ['Urlaub Verwaltung'] },
         { key: 'wf2', label: 'Geschäftsregeln', count: 1, names: ['Urlaubstage prüfen'] }
       ]
     };
@@ -97,13 +97,40 @@ export class DataverseService {
       ['system', { solutionid: 'system', uniquename: 'System', friendlyname: 'System', version: '9.2', ismanaged: true }]
     ]);
   }
-  public async getComponentName(type: number, id: string): Promise<string> {
+  public static nameKey(type: number, id: string): string { return `${type}|${(id || '').toLowerCase()}`; }
+  public static fallbackName(type: number, id: string): string { return `Komponente (Typ ${type}, ${id.substring(0, 8)}…)`; }
+  public static componentTypeLabel(type: number): string { return `Typ ${type}`; }
+  private _cache = new Map<string, Promise<unknown>>();
+  public cachedAnalysis<T>(key: string, load: () => Promise<T>): Promise<T> {
+    let p = this._cache.get(key) as Promise<T> | undefined;
+    if (!p) { p = load(); this._cache.set(key, p); }
+    return p;
+  }
+  public invalidateAnalysis(): void { this._cache.clear(); }
+  public async resolveComponentNames(items: { type: number; id: string }[]): Promise<Map<string, string>> {
+    await wait(200);
     const names: Record<string, string> = {
       col1: 'Spalte „Abteilung“ (pplf_urlaub.pplf_abteilung)', form1: 'Formular „Urlaubsantrag – Hauptformular“',
       ck1: 'Benutzerdefiniertes Steuerelement „Fluent Details List“', app1: 'Canvas-App „Urlaubsantrag“'
     };
-    return names[id] || `Komponente (Typ ${type})`;
+    const m = new Map<string, string>();
+    items.forEach(i => { if (names[i.id]) { m.set(DataverseService.nameKey(i.type, i.id), names[i.id]); } });
+    return m;
   }
+  public async getSolutionsByUniqueNames(names: string[]): Promise<Map<string, ISolution>> {
+    const m = new Map<string, ISolution>();
+    for (const n of names) {
+      const s = await this.getSolutionByUniqueName(n);
+      if (s) { m.set(n.toLowerCase(), s); }
+    }
+    return m;
+  }
+  public async getFlowConnectionInfo(id: string): Promise<{ viaReference: string[]; embedded: string[] }> {
+    await wait(200);
+    // Testfall: der zweite Flow nutzt Outlook direkt (ohne Verbindungsreferenz)
+    return id.indexOf('flow-1-') === 0 ? { viaReference: ['shared_sharepointonline'], embedded: ['shared_office365'] } : { viaReference: ['shared_sharepointonline'], embedded: [] };
+  }
+  public async getTableInfo(): Promise<{ id: string; logicalName: string; displayName: string; isManaged: boolean }[]> { return []; }
   public async stageSolution(): Promise<{ ok: boolean; missing: string[]; validationErrors: string[] }> {
     await wait(900); return { ok: true, missing: [], validationErrors: [] };
   }
@@ -124,8 +151,8 @@ export class DataverseService {
         modifiedon: new Date(Date.now() - i * 86400000 * 2).toISOString(), schemaName: kind === 'agent' ? `cr_${d[0].replace(/\W/g, '')}` : undefined }));
     return { items, more: false };
   }
-  public async ensureTransferSolution(uniqueName: string, friendlyName: string, version: string): Promise<ISolution> {
-    await wait(700); return { solutionid: `tmp-${uniqueName}`, uniquename: uniqueName, friendlyname: friendlyName, version, ismanaged: false };
+  public async ensureTransferSolution(uniqueName: string, friendlyName: string, version: string): Promise<{ solution: ISolution; existed: boolean }> {
+    await wait(700); return { solution: { solutionid: `tmp-${uniqueName}`, uniquename: uniqueName, friendlyname: friendlyName, version, ismanaged: false }, existed: false };
   }
   public async addSolutionComponent(): Promise<void> { await wait(600); }
   public async deleteStaleTransferPackages(): Promise<void> { await wait(100); }

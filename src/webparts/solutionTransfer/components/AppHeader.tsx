@@ -91,7 +91,7 @@ export const AppHeader: React.FC<IAppHeaderProps> = ({ title, firstName, environ
               <Icon iconName="Globe" aria-hidden="true" /> {environmentCount} Umgebungen
             </span>
           )}
-          <TooltipHost content="Liste der Umgebungen neu laden (wird sonst 30 Minuten zwischengespeichert)">
+          <TooltipHost content="Liste der Umgebungen neu laden (wird sonst bis zu 4 Stunden im Browser zwischengespeichert)">
             <IconButton
               className={`${styles.headerAction} ${styles.headerIconAction}`}
               iconProps={{ iconName: 'Refresh' }}

@@ -73,6 +73,19 @@ export async function runReadDiagnostics(
     onResult({ key: 'bottype', title: 'Komponententyp „Agent“ (bot)', status: 'warning', summary: errorMessage(e) });
   }
 
+  // 3b) Dataverse Global Discovery (findet Umgebungen ohne Environment-Maker-Rolle, z. B. reine System Customizer)
+  try {
+    const d = await pp.probeDiscovery();
+    onResult({
+      key: 'discovery', title: 'Dataverse Global Discovery (Umgebungen für System Customizer)',
+      status: d.ok ? 'ok' : 'warning',
+      summary: d.ok ? `Funktioniert – ${d.count} Umgebungen, in denen du Dataverse-Benutzer bist` : 'Nicht erreichbar – Umgebungen ohne Maker-Rolle müssen per URL hinzugefügt werden',
+      details: d.error ? snippet(d.error) : undefined
+    });
+  } catch (e) {
+    onResult({ key: 'discovery', title: 'Dataverse Global Discovery (Umgebungen für System Customizer)', status: 'warning', summary: errorMessage(e) });
+  }
+
   // 4) Power-Automate-API mit dem vorhandenen PowerApps-Token (entscheidet über neue Freigabe für "Meine Flows")
   try {
     const r = await pp.probe('GET', `${FLOW_API}/environments/${envId}/flows?api-version=2016-11-01&$top=5`);
@@ -151,10 +164,10 @@ export async function runWriteDiagnostics(
 ): Promise<void> {
   const dv = DataverseService.get(factory, env.instanceUrl);
   const uniqueName = 'pplf_xfer_diagnosetest';
-  let solutionId: string | undefined;
+  let solutionId = '';
   try {
     const sol = await dv.ensureTransferSolution(uniqueName, 'Transfer: Diagnosetest', transferVersion(new Date()));
-    solutionId = sol.solutionid;
+    solutionId = sol.solution.solutionid;
     onResult({ key: 'w-create', title: 'Transfer-Paket anlegen', status: 'ok', summary: 'Angelegt' });
   } catch (e) {
     onResult({ key: 'w-create', title: 'Transfer-Paket anlegen', status: 'error', summary: errorMessage(e) });

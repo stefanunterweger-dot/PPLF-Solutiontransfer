@@ -19,7 +19,19 @@ export interface IConnectionsCheckProps {
   disabled: boolean;
   onCreateClicked: (apiName: string) => void;
   onRefresh: () => void;
+  /** Flow: Connectoren, deren Verbindung direkt im Flow steckt (ohne Verbindungsreferenz) */
+  embeddedConnectors?: string[];
 }
+
+/** Hinweis: Diese Verbindungen setzt das Webpart im Ziel nicht automatisch. */
+const EmbeddedHint: React.FC<{ apis: string[] }> = ({ apis }) => (
+  <MessageBar messageBarType={MessageBarType.warning} isMultiline>
+    <strong>Direkt eingebettete {apis.length === 1 ? 'Verbindung' : 'Verbindungen'}:</strong>{' '}
+    {apis.map(a => PowerPlatformService.connectorLabel(a)).join(', ')}. Der Flow nutzt {apis.length === 1 ? 'diese Verbindung' : 'diese Verbindungen'} ohne
+    Verbindungsreferenz. Der Transfer funktioniert trotzdem – danach im Ziel den Flow öffnen, die Verbindung{apis.length === 1 ? '' : 'en'} neu
+    auswählen und den Flow einschalten.
+  </MessageBar>
+);
 
 type GroupStatus = 'ok' | 'assign' | 'missing' | 'unknown';
 
@@ -103,10 +115,11 @@ export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
   if (loading) {
     return <Spinner label="Verbindungen werden geprüft …" />;
   }
+  const embedded = props.embeddedConnectors || [];
   if (connRefs.length === 0) {
-    return (
+    return embedded.length > 0 ? <EmbeddedHint apis={embedded} /> : (
       <Text className={styles.muted} block>
-        <Icon iconName="CompletedSolid" className={styles.done} ariaLabel="in Ordnung" /> Es werden keine Verbindungen
+        <Icon iconName="CompletedSolid" className={styles.done} ariaLabel="in Ordnung" /> Es werden keine Verbindungsreferenzen
         benötigt.
       </Text>
     );
@@ -118,6 +131,7 @@ export const ConnectionsCheck: React.FC<IConnectionsCheckProps> = (props) => {
 
   return (
     <Stack tokens={{ childrenGap: 10 }}>
+      {embedded.length > 0 && <EmbeddedHint apis={embedded} />}
       <Text block>
         Benötigt {groups.length === 1 ? 'wird eine Verbindung' : `werden Verbindungen`} für{' '}
         <strong>{groups.map(g => g.label).join(', ')}</strong>.

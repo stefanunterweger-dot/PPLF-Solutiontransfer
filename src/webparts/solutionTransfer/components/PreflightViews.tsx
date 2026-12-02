@@ -134,7 +134,7 @@ export const ContentSummary: React.FC<IContentSummaryProps> = ({ loading, error,
       </div>
       {named.length > 0 && (
         <Link onClick={() => setShowNames(v => !v)} underline aria-expanded={showNames} aria-controls={showNames ? namesId : undefined}>
-          {showNames ? 'Namen ausblenden' : 'Flows und Prozesse anzeigen'}
+          {showNames ? 'Namen ausblenden' : 'Namen anzeigen'}
         </Link>
       )}
       {showNames && (
@@ -149,7 +149,8 @@ export const ContentSummary: React.FC<IContentSummaryProps> = ({ loading, error,
       )}
       <Text variant="small" className={styles.muted} block>
         {objectMode
-          ? 'Diese Teile hat das Webpart automatisch zusammengestellt. Du musst nichts ergänzen.'
+          ? 'Diese Teile hat das Webpart automatisch zusammengestellt. Was Dataverse als Abhängigkeit kennt, ist dabei oder wird unten als fehlend gemeldet. ' +
+            'Nicht geprüft werden z. B. Lizenzen, Datenrichtlinien, Gateways und feste Adressen der Quelle im Flow oder in der App.'
           : 'Fehlt hier etwas (z. B. eine App, ein Flow oder eine Tabelle)? Dann ist es nicht in der Solution und wird nicht übertragen – im Maker-Portal unter „Vorhandene hinzufügen“ ergänzen.'}
       </Text>
     </Stack>

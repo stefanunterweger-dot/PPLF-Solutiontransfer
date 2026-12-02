@@ -1,4 +1,4 @@
-import { IAccessCheck, IDependencyReport, IMissingComponent } from '../models/types';
+import { IAccessCheck, IDependencyReport } from '../models/types';
 import { DataverseService } from './DataverseService';
 import { compareVersions } from './utils';
 
@@ -30,6 +30,12 @@ export const TARGET_PRIVILEGES = [
   'prvCreateEntity', 'prvWriteEntity', 'prvActivateBusinessRule', 'prvActivateBusinessProcessFlow', 'prvActivateSynchronousWorkflow'
 ];
 
+/**
+ * Alle Rechte, die das Webpart kennt – je Umgebung EIN Aufruf für alle (zwischengespeichert).
+ * Dieselbe Umgebung kann so als Quelle und als Ziel dienen, ohne erneut zu prüfen.
+ */
+export const ACCESS_PRIVILEGES = TARGET_PRIVILEGES.concat(SOURCE_PRIVILEGES.filter(p => TARGET_PRIVILEGES.indexOf(p) < 0));
+
 export interface IRequirement {
   privilege: string;
   label: string;
@@ -40,13 +46,25 @@ export interface IRequirement {
   role: string;
 }
 
-/** Welche Rechte im Quell-Environment für den gewählten Ablauf nötig sind. */
-export function sourceRequirements(bumpVersion: boolean): IRequirement[] {
-  return [
+/**
+ * Welche Rechte im Quell-Environment für den gewählten Ablauf nötig sind.
+ * Flow, App oder Agent: Das Webpart legt in der Quelle eine Hilfs-Lösung an, füllt sie und löscht sie danach wieder.
+ */
+export function sourceRequirements(bumpVersion: boolean, objectMode: boolean = false): IRequirement[] {
+  const reqs: IRequirement[] = [
     { privilege: 'prvReadSolution', label: PRIVILEGE_LABELS.prvReadSolution, when: 'immer', required: true, role: 'System Customizer' },
-    { privilege: 'prvExportCustomization', label: PRIVILEGE_LABELS.prvExportCustomization, when: 'immer', required: true, role: 'System Customizer' },
-    { privilege: 'prvWriteSolution', label: 'Solutions ändern (Version erhöhen)', when: 'Version erhöhen', required: bumpVersion, role: 'System Customizer' }
+    { privilege: 'prvExportCustomization', label: PRIVILEGE_LABELS.prvExportCustomization, when: 'immer', required: true, role: 'System Customizer' }
   ];
+  if (objectMode) {
+    reqs.push(
+      { privilege: 'prvCreateSolution', label: 'Solutions anlegen (Hilfs-Lösung)', when: 'Flow, App oder Agent vorbereiten', required: true, role: 'System Customizer' },
+      { privilege: 'prvWriteSolution', label: 'Solutions ändern (Hilfs-Lösung füllen)', when: 'Flow, App oder Agent vorbereiten', required: true, role: 'System Customizer' },
+      { privilege: 'prvDeleteSolution', label: 'Solutions löschen (Hilfs-Lösung aufräumen)', when: 'nach dem Transfer', required: false, role: 'System Customizer' }
+    );
+  } else {
+    reqs.push({ privilege: 'prvWriteSolution', label: 'Solutions ändern (Version erhöhen)', when: 'Version erhöhen', required: bumpVersion, role: 'System Customizer' });
+  }
+  return reqs;
 }
 
 /** Welche Rechte im Ziel-Environment für den gewählten Ablauf nötig sind. */
@@ -88,16 +106,17 @@ export function missingRequired(check: IAccessCheck | undefined, reqs: IRequirem
 }
 
 /**
- * Wertet RetrieveMissingDependencies der Quelle aus:
+ * Wertet RetrieveMissingDependencies der Quelle aus (nur Quelle, unabhängig vom Ziel – 5 Minuten zwischengespeichert):
  * - Basis-Solution "Active" (nicht verwaltet) → Komponente ist in der Quelle vorhanden, aber nicht in der Solution
- * - verwaltete Basis-Solution → muss im Ziel installiert sein (wird gegen das Ziel geprüft)
+ * - verwaltete Basis-Solution → muss im Ziel installiert sein (Abgleich mit dem Ziel: checkRequiredSolutionsInTarget)
  * - System/Basic → Plattform, ignorieren
+ * Namen werden gebündelt aufgelöst (ein Aufruf je Komponententyp statt einer je Komponente).
  */
-export async function analyzeDependencies(
-  source: DataverseService,
-  target: DataverseService | undefined,
-  uniqueName: string
-): Promise<IDependencyReport> {
+export function analyzeSourceDependencies(source: DataverseService, uniqueName: string): Promise<IDependencyReport> {
+  return source.cachedAnalysis(`depreport|${uniqueName.toLowerCase()}`, () => loadSourceDependencies(source, uniqueName));
+}
+
+async function loadSourceDependencies(source: DataverseService, uniqueName: string): Promise<IDependencyReport> {
   const deps = await source.getMissingDependencies(uniqueName);
   const report: IDependencyReport = { notInSolution: [], requiredSolutions: [], ignored: 0 };
   if (deps.length === 0) {
@@ -108,19 +127,18 @@ export async function analyzeDependencies(
   const baseSolutions = await source.getSolutionsByIds(baseIds);
 
   // Komponenten deduplizieren, Abhängige sammeln
-  interface IEntry { dep: typeof deps[0]; dependents: string[] }
+  interface IEntry { dep: typeof deps[0]; dependents: { type: number; id: string; parent?: string }[] }
   const byComponent = new Map<string, IEntry>();
   deps.forEach(d => {
-    const key = `${d.requiredcomponenttype}|${(d.requiredcomponentobjectid || '').toLowerCase()}`;
+    const key = DataverseService.nameKey(Number(d.requiredcomponenttype), d.requiredcomponentobjectid);
     const entry = byComponent.get(key) || { dep: d, dependents: [] };
-    const dependent = `${d.dependentcomponenttype}|${d.dependentcomponentobjectid}|${d.dependentcomponentparentid || ''}`;
-    if (entry.dependents.indexOf(dependent) < 0) {
-      entry.dependents.push(dependent);
+    if (!entry.dependents.some(x => x.id === d.dependentcomponentobjectid && x.type === Number(d.dependentcomponenttype))) {
+      entry.dependents.push({ type: Number(d.dependentcomponenttype), id: d.dependentcomponentobjectid, parent: d.dependentcomponentparentid || undefined });
     }
     byComponent.set(key, entry);
   });
 
-  // 1) ALLE Einträge einordnen (ohne weitere Requests)
+  // 1) Einträge einordnen (ohne weitere Aufrufe)
   const active: IEntry[] = [];
   const solutionGroups = new Map<string, { uniqueName: string; friendlyName: string; version: string; sample: IEntry[] }>();
   byComponent.forEach(entry => {
@@ -140,79 +158,63 @@ export async function analyzeDependencies(
     }
   });
 
-  // 2) Namen begrenzt und gedrosselt auflösen (Dataverse lehnt > 52 parallele Requests je Benutzer mit 429 ab)
-  const MAX_PARALLEL = 6;
-  const MAX_NAMED = 30;
-  let running = 0;
-  const queue: (() => void)[] = [];
-  const limited = (fn: () => Promise<string>): Promise<string> => new Promise<string>((resolve, reject) => {
-    const run = (): void => {
-      running++;
-      fn().then(resolve, reject).then(() => {
-        running--;
-        const next = queue.shift();
-        if (next) {
-          next();
-        }
-      }, () => undefined);
-    };
-    if (running < MAX_PARALLEL) {
-      run();
-    } else {
-      queue.push(run);
-    }
-  });
-  const nameCache = new Map<string, Promise<string>>();
-  const nameOf = (type: number, id: string, parent?: string): Promise<string> => {
-    const k = `${type}|${id}`;
-    let p = nameCache.get(k);
-    if (!p) {
-      p = limited(() => source.getComponentName(type, id, parent));
-      nameCache.set(k, p);
-    }
-    return p;
-  };
-  const fallbackName = (d: typeof deps[0]): string =>
-    `${DataverseService.componentTypeLabel(Number(d.requiredcomponenttype), true)} (${(d.requiredcomponentobjectid || '').substring(0, 8)}…)`;
+  // 2) Namen gebündelt auflösen: benötigte Komponenten + je bis zu zwei abhängige
+  const wanted: { type: number; id: string; parent?: string }[] = [];
+  const req = (e: IEntry): { type: number; id: string; parent?: string } =>
+    ({ type: Number(e.dep.requiredcomponenttype), id: e.dep.requiredcomponentobjectid, parent: e.dep.requiredcomponentparentid || undefined });
+  active.forEach(e => { wanted.push(req(e)); wanted.push(...e.dependents.slice(0, 2)); });
+  solutionGroups.forEach(g => g.sample.forEach(e => wanted.push(req(e))));
+  const names = await source.resolveComponentNames(wanted).catch(() => new Map<string, string>());
+  const nameOf = (c: { type: number; id: string }): string =>
+    names.get(DataverseService.nameKey(c.type, c.id)) || DataverseService.fallbackName(c.type, c.id);
 
-  report.notInSolution = await Promise.all(active.map(async (entry, i): Promise<IMissingComponent> => {
-    if (i >= MAX_NAMED) {
-      return { label: fallbackName(entry.dep), neededBy: [] };
-    }
-    const label = await nameOf(Number(entry.dep.requiredcomponenttype), entry.dep.requiredcomponentobjectid, entry.dep.requiredcomponentparentid);
-    const neededBy = await Promise.all(entry.dependents.slice(0, 2).map(s => {
-      const [t, id, parent] = s.split('|');
-      return nameOf(Number(t), id, parent || undefined);
-    }));
-    return { label, neededBy };
-  }));
-
-  // 3) Verwaltete Basis-Solutions im Ziel prüfen (installiert? Version?)
-  const groups = Array.from(solutionGroups.values());
-  await Promise.all(groups.map(async g => {
-    const components = await Promise.all(g.sample.map(e =>
-      nameOf(Number(e.dep.requiredcomponenttype), e.dep.requiredcomponentobjectid, e.dep.requiredcomponentparentid)));
-    let presentInTarget: boolean | undefined;
-    let olderInTarget: boolean | undefined;
-    let targetVersion: string | undefined;
-    if (target) {
-      try {
-        const t = await target.getSolutionByUniqueName(g.uniqueName);
-        targetVersion = t ? t.version : undefined;
-        presentInTarget = !!t;
-        olderInTarget = !!t && compareVersions(t.version, g.version) < 0;
-      } catch {
-        presentInTarget = undefined;
-      }
-    }
-    report.requiredSolutions.push({
-      uniqueName: g.uniqueName, friendlyName: g.friendlyName, version: g.version,
-      presentInTarget, olderInTarget, targetVersion, components
-    });
+  report.notInSolution = active.map(e => ({ label: nameOf(req(e)), neededBy: e.dependents.slice(0, 2).map(nameOf) }));
+  report.requiredSolutions = Array.from(solutionGroups.values()).map(g => ({
+    uniqueName: g.uniqueName, friendlyName: g.friendlyName, version: g.version, components: g.sample.map(e => nameOf(req(e)))
   }));
   report.notInSolution.sort((a, b) => a.label.localeCompare(b.label, 'de'));
   report.requiredSolutions.sort((a, b) => a.friendlyName.localeCompare(b.friendlyName, 'de'));
   return report;
+}
+
+/**
+ * Abgleich mit dem Ziel: Sind die benötigten verwalteten Solutions dort installiert (und aktuell genug)?
+ * Ein einziger Aufruf für alle Solutions (OR-Filter) – das Quell-Ergebnis bleibt unverändert.
+ */
+export async function checkRequiredSolutionsInTarget(target: DataverseService | undefined, report: IDependencyReport): Promise<IDependencyReport> {
+  if (!target || report.requiredSolutions.length === 0) {
+    return report;
+  }
+  let installed: Map<string, { version: string }> | undefined;
+  try {
+    installed = await target.getSolutionsByUniqueNames(report.requiredSolutions.map(g => g.uniqueName));
+  } catch {
+    installed = undefined; // nicht prüfbar → "unbekannt"
+  }
+  return {
+    ...report,
+    requiredSolutions: report.requiredSolutions.map(g => {
+      if (!installed) {
+        return { ...g, presentInTarget: undefined, olderInTarget: undefined, targetVersion: undefined };
+      }
+      const t = installed.get(g.uniqueName.toLowerCase());
+      return {
+        ...g,
+        presentInTarget: !!t,
+        olderInTarget: !!t && compareVersions(t.version, g.version) < 0,
+        targetVersion: t ? t.version : undefined
+      };
+    })
+  };
+}
+
+/** Quelle analysieren (zwischengespeichert) und – falls gewählt – mit dem Ziel abgleichen. */
+export async function analyzeDependencies(
+  source: DataverseService,
+  target: DataverseService | undefined,
+  uniqueName: string
+): Promise<IDependencyReport> {
+  return checkRequiredSolutionsInTarget(target, await analyzeSourceDependencies(source, uniqueName));
 }
 
 /** Verständlicher Zusatztext für bekannte Dataverse-Fehlercodes. */
