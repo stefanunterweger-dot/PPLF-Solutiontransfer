@@ -55,12 +55,16 @@ export const RightsHelpPanel: React.FC<IRightsHelpPanelProps> = ({ isOpen, helpU
         <h4 className={styles.sectionLabel}>Damit eine Umgebung in der Auswahl erscheint</h4>
         <ul className={styles.helpList}>
           <li>
-            Zusätzlich die Rolle <strong>Environment Maker</strong> (oder System Administrator) – dann erscheint die
-            Umgebung sicher in der Liste. Bist du nur System Customizer, fehlt sie dort unter Umständen.
+            In der Auswahl stehen nur Umgebungen, in denen du <strong>System Administrator</strong> oder{' '}
+            <strong>System Customizer</strong> bist (direkt oder über ein Team bzw. eine Entra-Gruppe). Umgebungen ohne
+            Dataverse fehlen immer – dorthin lässt sich nichts übertragen.
           </li>
           <li>
-            Fehlt eine Umgebung, nutze <strong>„Umgebung fehlt?“</strong> unter der Auswahl und gib ihre
-            Adresse ein (z. B. https://contoso.crm4.dynamics.com).
+            Gerade eine Rolle bekommen? Oben rechts <strong>„Umgebungen neu laden“</strong> – sonst gilt die Prüfung 24 Stunden.
+          </li>
+          <li>
+            Fehlt eine Umgebung trotzdem (z. B. Rolle über eine Entra-Gruppe, Umgebung aber noch nie geöffnet), nutze{' '}
+            <strong>„Umgebung fehlt?“</strong> unter der Auswahl und wähle sie aus oder gib ihre Adresse ein.
           </li>
         </ul>
       </div>
@@ -68,8 +72,8 @@ export const RightsHelpPanel: React.FC<IRightsHelpPanelProps> = ({ isOpen, helpU
       <div>
         <h4 className={styles.sectionLabel}>Hinweise für Admins</h4>
         <ul className={styles.helpList}>
-          <li>Rollen können direkt oder über <strong>Entra-Gruppen-Teams</strong> vergeben werden (Owner-Teams zählen für die Liste der Umgebungen nicht).</li>
-          <li>Empfehlung: eine Entra-Gruppe je Umgebung mit den Rollen <em>System Customizer</em> + <em>Environment Maker</em>.</li>
+          <li>Rollen können direkt oder über <strong>Entra-Gruppen-Teams</strong> vergeben werden (Rolle nur über ein Owner-Team: Umgebung ggf. über „Umgebung fehlt?“ hinzufügen).</li>
+          <li>Empfehlung: eine Entra-Gruppe je Umgebung mit einem Gruppen-Team und der Rolle <em>System Customizer</em>.</li>
           <li>Benutzer brauchen eine gültige Power-Apps-/Power-Automate-Lizenz, sonst werden Rechte eingeschränkt.</li>
           <li>Ist im Ziel „Nicht verwaltete Anpassungen blockieren“ aktiv, sind nur verwaltete Solutions möglich.</li>
         </ul>

@@ -359,3 +359,87 @@ describe('Dataverse-Dienst', () => {
     expect(calls.length).toBe(before);
   });
 });
+
+describe('Rollenfilter der Umgebungsliste', () => {
+  const ea = require('./environmentAccess') as typeof import('./environmentAccess');
+  const env = (id: string, url: string): import('../models/types').IEnvironment =>
+    ({ id, displayName: id, sku: 'Sandbox', region: 'europe', instanceUrl: url, isDefault: false, isManaged: false });
+
+  it('entscheidet über Global Discovery vorab: kein Benutzer = ausblenden, System Administrator = anzeigen, sonst prüfen', () => {
+    const index = ea.buildDiscoveryIndex([
+      { EnvironmentId: 'ADMIN', Url: 'https://admin.crm4.dynamics.com', IsUserSysAdmin: true, State: 0 },
+      { EnvironmentId: 'member', Url: 'https://member.crm4.dynamics.com/', IsUserSysAdmin: false, State: 0 },
+      { EnvironmentId: 'aus', Url: 'https://aus.crm4.dynamics.com', IsUserSysAdmin: true, State: 1 }
+    ], false);
+    expect(ea.preDecide(env('admin', 'https://admin.crm4.dynamics.com'), index)).toBe('allow');
+    expect(ea.preDecide(env('andere-id', 'https://member.crm4.dynamics.com'), index)).toBe('check');
+    expect(ea.preDecide(env('fremd', 'https://fremd.crm4.dynamics.com'), index)).toBe('deny');
+    expect(ea.preDecide(env('aus', 'https://aus.crm4.dynamics.com'), index)).toBe('deny');
+    // Discovery fehlgeschlagen oder leer → kein Vorfilter, alles prüfen
+    expect(ea.preDecide(env('fremd', 'https://fremd.crm4.dynamics.com'), ea.buildDiscoveryIndex([], false))).toBe('check');
+    expect(ea.preDecide(env('admin', 'https://admin.crm4.dynamics.com'), ea.buildDiscoveryIndex([{ EnvironmentId: 'admin', IsUserSysAdmin: true }], true))).toBe('check');
+  });
+
+  it('erkennt System Administrator/Customizer an „Anpassungen exportieren/importieren“', () => {
+    expect(ea.decideFromAccess({ status: 'ok', privileges: { prvExportCustomization: true, prvImportCustomization: true } })).toBe('allow');
+    expect(ea.decideFromAccess({ status: 'ok', privileges: { prvExportCustomization: false, prvImportCustomization: false } })).toBe('deny');
+    expect(ea.decideFromAccess({ status: 'noAccess', privileges: {} })).toBe('deny');
+    // unklar → nicht ausblenden
+    expect(ea.decideFromAccess({ status: 'error', privileges: {} })).toBeUndefined();
+    expect(ea.decideFromAccess({ status: 'ok', privileges: { prvExportCustomization: false } })).toBeUndefined();
+  });
+
+  it('merkt Entscheidungen 24 Stunden, ohne sie bei jeder Runde zu verlängern', () => {
+    const t0 = Date.parse('2026-12-02T08:00:00Z');
+    const raw1 = ea.writeRoleCache(undefined, { a: 'allow', b: 'deny' }, t0);
+    expect(ea.readRoleCache(raw1, t0 + 3600000)).toEqual({ a: 'allow', b: 'deny' });
+    const raw2 = ea.writeRoleCache(raw1, { a: 'allow' }, t0 + 20 * 3600000);
+    // a behält den alten Zeitpunkt → nach 25 h abgelaufen
+    expect(ea.readRoleCache(raw2, t0 + 25 * 3600000)).toEqual({});
+    expect(ea.readRoleCache('{kaputt', t0)).toEqual({});
+    expect(ea.roleCacheKey('Max@Contoso.com')).toBe(ea.roleCacheKey('max@contoso.com'));
+  });
+});
+
+describe('Rollenfilter – Ablauf und Aufrufe', () => {
+  const ea = require('./environmentAccess') as typeof import('./environmentAccess');
+  const rf = require('./EnvironmentRoleFilter') as typeof import('./EnvironmentRoleFilter');
+  const env = (id: string): import('../models/types').IEnvironment =>
+    ({ id, displayName: id, sku: 'Sandbox', region: 'europe', instanceUrl: `https://${id}-rf.crm4.dynamics.com`, isDefault: false, isManaged: false });
+
+  it('prüft nur, was Discovery offen lässt, und merkt sich das Ergebnis', async () => {
+    const calls: string[] = [];
+    const client = {
+      fetch: (u: string) => {
+        const url = decodeURIComponent(u);
+        calls.push(url);
+        if (url.indexOf('WhoAmI') >= 0) { return Promise.resolve(response(200, { UserId: 'ich' })); }
+        if (url.indexOf('accessmode') >= 0) { return Promise.resolve(response(200, { accessmode: 0 })); }
+        // b = System Customizer, c = nur Basic User
+        const customizer = url.indexOf('https://b-rf') === 0;
+        return Promise.resolve(response(200, { RolePrivileges: customizer
+          ? [{ PrivilegeName: 'prvExportCustomization' }, { PrivilegeName: 'prvImportCustomization' }, { PrivilegeName: 'prvReadSolution' }]
+          : [{ PrivilegeName: 'prvReadSolution' }] }));
+      }
+    };
+    const factory = { getClient: () => Promise.resolve(client) };
+    const pp = {
+      getDiscoveryIndex: () => Promise.resolve(ea.buildDiscoveryIndex([
+        { EnvironmentId: 'a', IsUserSysAdmin: true }, { EnvironmentId: 'b' }, { EnvironmentId: 'c' }
+      ], false)),
+      isManual: (id: string) => id === 'm'
+    };
+    const candidates = ['a', 'b', 'c', 'd', 'm'].map(env);
+    const r = await rf.filterEnvironmentsByRole(factory as never, pp as never, 'rf-test@contoso.com', candidates, { force: false, isManual: pp.isManual });
+    expect(r.environments.map(e => e.id)).toEqual(['a', 'b', 'm']);
+    expect(r.checked).toBe(2);
+    // keine Aufrufe an a (System Administrator laut Discovery), d (kein Benutzer) und m (selbst hinzugefügt)
+    expect(calls.some(c => c.indexOf('https://a-rf') === 0 || c.indexOf('https://d-rf') === 0 || c.indexOf('https://m-rf') === 0)).toBe(false);
+    // zweiter Durchlauf: alles aus dem gemerkten Ergebnis, kein einziger Aufruf
+    const before = calls.length;
+    const r2 = await rf.filterEnvironmentsByRole(factory as never, pp as never, 'rf-test@contoso.com', candidates, { force: false, isManual: pp.isManual });
+    expect(r2.environments.map(e => e.id)).toEqual(['a', 'b', 'm']);
+    expect(calls.length).toBe(before);
+    expect(r2.checked).toBe(0);
+  });
+});

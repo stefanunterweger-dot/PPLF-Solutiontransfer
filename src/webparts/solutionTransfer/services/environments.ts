@@ -26,6 +26,8 @@ export interface IDiscoveryInstance {
   Region?: string;
   State?: number;
   OrganizationType?: number | string;
+  /** Person ist in dieser Umgebung System Administrator */
+  IsUserSysAdmin?: boolean;
 }
 
 export interface IEnvironmentList {

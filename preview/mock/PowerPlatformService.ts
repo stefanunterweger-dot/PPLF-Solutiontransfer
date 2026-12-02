@@ -1,5 +1,6 @@
 /* Vorschau-Mock: 600 Environments wie im echten Tenant. */
 import { IConnection, IEnvironment } from '../../src/webparts/solutionTransfer/models/types';
+import { buildDiscoveryIndex, IDiscoveryIndex } from '../../src/webparts/solutionTransfer/services/environmentAccess';
 const wait = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
 const SKUS = ['Production', 'Sandbox', 'Developer', 'Sandbox', 'Developer', 'Trial'];
 const REGIONS = ['europe', 'europe', 'europe', 'unitedstates'];
@@ -19,6 +20,13 @@ export class PowerPlatformService {
     return { environments: [...named, ...generated, ...this._manual].sort((a, b) => a.displayName.localeCompare(b.displayName, 'de')), adminCount: 600, userCount: 12, adminOnlyCount: 588, manualCount: this._manual.length, stale: false };
   }
   public addManualEnvironment(env: IEnvironment): void { this._manual.push(env); }
+  public isManual(id: string): boolean { return this._manual.some(e => e.id === id); }
+  /** Testfall Rollenfilter: Dataverse-Benutzer in den PPLF-Umgebungen und 12 weiteren, System Administrator nur in „PPLF Entwicklung“ */
+  public async getDiscoveryIndex(): Promise<IDiscoveryIndex> {
+    await wait(300);
+    const member = [...named, ...generated.slice(0, 12)];
+    return buildDiscoveryIndex(member.map(e => ({ EnvironmentId: e.id, Url: e.instanceUrl, FriendlyName: e.displayName, State: 0, IsUserSysAdmin: e.id === 'env-dev' })), false);
+  }
   public async probeDiscovery(): Promise<{ ok: boolean; count: number; error?: string }> { await wait(300); return { ok: true, count: 42 }; }
   public async getDiscoverySuggestions(known: IEnvironment[]): Promise<{ environments: IEnvironment[]; error?: string }> {
     await wait(500);

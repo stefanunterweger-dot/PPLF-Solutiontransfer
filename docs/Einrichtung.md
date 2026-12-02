@@ -1,6 +1,6 @@
 # Einrichtung – was vorbereitet werden muss
 
-Checkliste für die Inbetriebnahme des Webparts **PPLF Solution Transfer** (Version 1.2.1.0).
+Checkliste für die Inbetriebnahme des Webparts **PPLF Solution Transfer** (Version 1.2.2.0).
 Alles läuft **im Namen der angemeldeten Person** über **delegierte** Berechtigungen – keine eigene App-Registrierung,
 kein Client Secret, keine Anwendungsberechtigungen, keine CoE-Tabellen.
 
@@ -83,10 +83,10 @@ Das ist die einzige laufende Aufgabe – sie liegt bei den Power-Platform- bzw. 
 |---|---|---|
 | Quelle und Ziel | **System Customizer** | Solutions lesen, exportieren, importieren; bei Flow/App/Agent die Hilfs-Lösung in der Quelle anlegen und löschen |
 | Ziel | **System Administrator** | nur wenn die Solution Plug-ins oder Sicherheitsrollen enthält |
-| optional | **Environment Maker** | Umgebung erscheint sicher in der Auswahl (wie in make.powerapps.com) |
+| optional | **Environment Maker** | nicht nötig für das Webpart (nur zum Bauen von Apps und Flows) |
 
 - Empfehlung: je Umgebung eine **Entra-Gruppe mit Gruppen-Team** und diesen Rollen.
-- Die Liste zeigt dieselben Umgebungen wie make.powerapps.com, aber nur solche mit Dataverse, plus Umgebungen, die man als Admin verwaltet. Fehlt eine (z. B. reiner System Customizer), hilft „Umgebung fehlt?“: Dort stehen Vorschläge aus Global Discovery (sofern die Diagnose in Schritt 6 grün ist), oder man gibt die Umgebungs-URL ein.
+- Die Auswahl zeigt **nur Umgebungen, in denen die Person System Administrator oder System Customizer ist** (direkt oder über Team/Entra-Gruppen-Team). Beim ersten Öffnen prüft das Webpart das einmal (Fortschrittsanzeige), danach 24 Stunden aus dem Browser-Speicher. Nach einer neuen Rollenvergabe: oben rechts „Umgebungen neu laden“. Fehlt eine Umgebung trotzdem (z. B. Rolle über eine Entra-Gruppe, Umgebung aber noch nie geöffnet), hilft „Umgebung fehlt?“.
 - Verbindungen im Ziel legen die Benutzer selbst an (Knopf „Verbindung anlegen“).
 
 ## 6. Erster Test im Mandanten

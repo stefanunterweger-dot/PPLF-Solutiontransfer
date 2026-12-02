@@ -62,8 +62,8 @@ Das Webpart greift **nicht** auf die CoE-Starter-Kit-Tabellen zu. Alle Daten kom
 
 | Schnittstelle | Berechtigung | Wofür |
 |---|---|---|
-| **Power Platform Admin API (BAP)** `api.bap.microsoft.com` | PowerApps Service / User | Umgebungsliste: Benutzer-Sicht (dieselben Umgebungen wie in make.powerapps.com) und Admin-Sicht (Umgebungen, die man verwaltet), je ein gepagter Aufruf. Nur Umgebungen mit Dataverse – in andere lässt sich nichts übertragen |
-| **Dataverse Global Discovery** `globaldisco.crm.dynamics.com` | Dynamics CRM / user_impersonation | nur im Dialog „Umgebung fehlt?“: schlägt Umgebungen vor, in denen man als Dataverse-Benutzer eingetragen ist (ein Aufruf je Sitzung, nur beim Öffnen). Bewusst nicht in der Hauptliste, weil in Umgebungen ohne Sicherheitsgruppe jeder lizenzierte Benutzer eingetragen ist – auch ohne Rolle |
+| **Power Platform Admin API (BAP)** `api.bap.microsoft.com` | PowerApps Service / User | Kandidaten für die Umgebungsliste: Benutzer-Sicht (wie make.powerapps.com) und Admin-Sicht, je ein gepagter Aufruf, nur Umgebungen mit Dataverse. Angezeigt werden davon nur die, in denen die Person **System Administrator oder System Customizer** ist (siehe Rollenfilter) |
+| **Dataverse Global Discovery** `globaldisco.crm.dynamics.com` | Dynamics CRM / user_impersonation | ein Aufruf je Sitzung: Vorfilter für den Rollenfilter (kein Dataverse-Benutzer → ausblenden ohne weiteren Aufruf, System Administrator → anzeigen ohne weiteren Aufruf) und Vorschläge im Dialog „Umgebung fehlt?“ |
 | **PowerApps API** `api.powerapps.com` | PowerApps Service / User | Verbindungen im Ziel (für Verbindungsreferenzen) |
 | **Dataverse Web API** von Quelle und Ziel | Dynamics CRM / user_impersonation | siehe unten |
 | **SharePoint REST** der aktuellen Website | (Webpart-Kontext) | Protokoll-Liste lesen/schreiben, Vorname für die Begrüßung, Bild-Upload in die Website-Ressourcen |
@@ -81,7 +81,7 @@ Es gibt keine Schleifen pro Benutzer, Gruppe oder Umgebung. Zusätzlich:
 
 | Was | Wie |
 |---|---|
-| **Umgebungsliste** | je Person bis 4 Stunden im Browser gemerkt (0 Aufrufe), bis 24 Stunden sofort angezeigt und still im Hintergrund erneuert; „Umgebungen neu laden“ holt sie sofort frisch. Der Tooltip an der Anzahl zeigt, wie viele wie in make.powerapps.com und wie viele zusätzlich als Admin kommen |
+| **Umgebungsliste** | Kandidaten je Person bis 4 Stunden im Browser gemerkt (0 Aufrufe), bis 24 Stunden sofort angezeigt und still im Hintergrund erneuert. **Rollenfilter:** Ergebnis je Umgebung 24 Stunden gemerkt; geprüft (3 kleine Aufrufe) werden nur Umgebungen, die Global Discovery nicht schon entscheidet – dieses Ergebnis nutzt später auch die Rechteprüfung bei der Auswahl. „Umgebungen neu laden“ prüft alles neu |
 | **Rechte** | ein Aufruf-Paket je Umgebung für alle Rechte – dieselbe Umgebung als Quelle und Ziel wird nicht doppelt geprüft, nach einem Transfer nicht erneut |
 | **Quell-Analyse** | Inhalt, Variablen, Verbindungsreferenzen und Abhängigkeiten 5 Minuten zwischengespeichert – ein Zielwechsel liest nur das Ziel. Nach einem Transfer und bei „Solutions neu laden“ wird frisch gelesen |
 | **Namen der Abhängigkeiten** | gebündelt: ein Aufruf je Komponententyp (Blöcke zu 40) statt einer je Komponente, für die Sitzung gemerkt |
@@ -144,7 +144,7 @@ Das Webpart erklärt das den Benutzern selbst (oben „Welche Rechte brauche ich
 | Azure Key Vault | „Key Vault Secrets User“ | nur für Umgebungsvariablen vom Typ „Geheimnis“ |
 
 - **Empfehlung für Admins:** je Environment eine Entra-Gruppe mit einem Gruppen-Team und den Rollen *System Customizer* und *Environment Maker*. Owner-Teams zählen für die Environment-Liste nicht.
-- **Environment-Liste:** Jede Person sieht dieselben Umgebungen wie in make.powerapps.com – aber nur solche mit Dataverse, denn in Umgebungen ohne Dataverse gibt es keine Solutions. Dazu kommen Umgebungen, die sie als Admin verwaltet (Power-Platform-Admins: alle). Fehlt eine (z. B. reiner System Customizer ohne Maker-Rolle oder Zugriff über ein Entra-Gruppen-Team, das noch nie genutzt wurde), hilft „Umgebung fehlt?“: Dort schlägt das Webpart Umgebungen vor, in denen die Person als Dataverse-Benutzer eingetragen ist, oder sie gibt die Environment-URL ein. Der Typ (Produktion, Sandbox …) wird dann aus Dataverse gelesen; ist er unbekannt, gilt die Umgebung aus Sicherheitsgründen als **Produktion**.
+- **Environment-Liste:** Jede Person sieht nur Umgebungen mit Dataverse, in denen sie **System Administrator oder System Customizer** ist – direkt, über ein Team oder ein Entra-Gruppen-Team (geprüft über die Rechte „Anpassungen exportieren/importieren“, die beide Rollen haben; eine eigene Rolle mit diesen Rechten zählt ebenso). Kandidaten sind die Umgebungen aus make.powerapps.com und die, die sie als Admin verwaltet. Fehlt eine (z. B. Rolle über eine Entra-Gruppe, Umgebung aber noch nie geöffnet), hilft „Umgebung fehlt?“: Vorschläge aus Global Discovery oder die Environment-URL. Selbst hinzugefügte Umgebungen bleiben sichtbar; die Rechte prüft das Webpart bei der Auswahl.
 
   ![Dialog „Umgebung fehlt?“ mit Vorschlägen](preview/screenshots/45-umgebung-fehlt.png)
 

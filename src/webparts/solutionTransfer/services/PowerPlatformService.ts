@@ -5,6 +5,7 @@ import {
   checkViews, countAdminOnly, discoverySuggestions, envCacheKey, IBapEnvironment, IDiscoveryInstance, IEnvironmentList, mergeEnvironments,
   readEnvCache, ViewResult
 } from './environments';
+import { buildDiscoveryIndex, IDiscoveryIndex } from './environmentAccess';
 
 const POWERAPPS_RESOURCE = 'https://service.powerapps.com/';
 const BAP = 'https://api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform';
@@ -151,11 +152,26 @@ export class PowerPlatformService {
    * Ein Aufruf je Sitzung, nur wenn der Dialog geöffnet wird.
    */
   public getDiscoverySuggestions(known: IEnvironment[]): Promise<{ environments: IEnvironment[]; error?: string }> {
+    return this._loadDiscovery().then(r => ({ environments: discoverySuggestions(r.list, known), error: r.error }));
+  }
+
+  /** Global Discovery als Vorfilter für die Rollenprüfung (ein Aufruf je Sitzung, geteilt mit den Vorschlägen). */
+  public getDiscoveryIndex(): Promise<IDiscoveryIndex> {
+    return this._loadDiscovery().then(r => buildDiscoveryIndex(r.list, !!r.error));
+  }
+
+  /** Wurde die Umgebung über „Umgebung fehlt?“ selbst hinzugefügt? (wird nie ausgeblendet) */
+  public isManual(environmentId: string): boolean {
+    const id = (environmentId || '').toLowerCase();
+    return this._readManual().some(e => e.id.toLowerCase() === id);
+  }
+
+  private _loadDiscovery(): Promise<{ list: IDiscoveryInstance[]; error?: string }> {
     if (!this._discovery) {
       this._discovery = this._getDiscoveryInstances().then(list => ({ list, error: this.lastDiscoveryError }));
       this._discovery.then(r => { if (r.error) { this._discovery = undefined; } }, () => { this._discovery = undefined; });
     }
-    return this._discovery.then(r => ({ environments: discoverySuggestions(r.list, known), error: r.error }));
+    return this._discovery;
   }
 
   /** Diagnose: Global Discovery einmal direkt aufrufen (Anzahl gefundener Umgebungen oder Fehler). */

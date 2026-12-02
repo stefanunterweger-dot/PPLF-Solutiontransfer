@@ -21,6 +21,7 @@ import { isApiError } from '../services/http';
 import { RightsHelpPanel } from './RightsHelpPanel';
 import { AddEnvironmentDialog } from './AddEnvironmentDialog';
 import { AccessCheckView, ContentSummary, DependencyReportView } from './PreflightViews';
+import { filterEnvironmentsByRole } from '../services/EnvironmentRoleFilter';
 import { DataverseService } from '../services/DataverseService';
 import { PowerPlatformService } from '../services/PowerPlatformService';
 import { buildSteps, ITransferPlan, runTransfer } from '../services/TransferService';
@@ -109,17 +110,16 @@ function writeNoAccess(user: string, ids: Set<string>): void {
   }
 }
 
-/** Erklärung an der Umgebungsanzahl: woher die Umgebungen kommen (Vergleich mit make.powerapps.com). */
-function environmentHint(total: number, adminOnly: number, manual: number): string {
-  const maker = Math.max(0, total - adminOnly - manual);
-  const parts = [`${maker} wie in make.powerapps.com (nur Umgebungen mit Dataverse)`];
-  if (adminOnly > 0) {
-    parts.push(`${adminOnly} zusätzlich, weil du sie als Admin verwaltest`);
+/** Erklärung an der Umgebungsanzahl: welche Umgebungen angezeigt werden. */
+function environmentHint(total: number, info: { candidates: number; unknown: number; skipped: boolean }): string {
+  if (info.skipped) {
+    return `${total} Umgebungen – deine Rollen konnten nicht vorab geprüft werden, daher werden alle angezeigt. Die Rechte prüft das Webpart bei der Auswahl.`;
   }
-  if (manual > 0) {
-    parts.push(`${manual} über „Umgebung fehlt?“ hinzugefügt`);
+  let text = `${total} Umgebungen, in denen du System Administrator oder System Customizer bist (geprüft: ${info.candidates} Umgebungen mit Dataverse aus make.powerapps.com bzw. als Admin).`;
+  if (info.unknown > 0) {
+    text += ` Bei ${info.unknown} war die Prüfung gerade nicht möglich – sie werden vorsichtshalber angezeigt.`;
   }
-  return `${total} Umgebungen: ${parts.join(', ')}.`;
+  return `${text} Neue Rolle bekommen? Oben rechts „Umgebungen neu laden“.`;
 }
 
 const KIND_ICONS: Record<TransferKind, string> = { solution: 'Package', flow: 'Flow', app: 'AppIconDefault', agent: 'Robot' };
@@ -160,8 +160,10 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
 
   // Environments
   const [environments, setEnvironments] = React.useState<IEnvironment[]>([]);
-  // Herkunft der Umgebungen (für die Erklärung an der Anzahl im Kopfbereich)
-  const [envSources, setEnvSources] = React.useState<{ adminOnly: number; manual: number }>({ adminOnly: 0, manual: 0 });
+  // Rollenfilter: alle Kandidaten (BAP), Ergebnis-Infos und Fortschritt der ersten Prüfung
+  const [allCandidates, setAllCandidates] = React.useState<IEnvironment[]>([]);
+  const [envFilterInfo, setEnvFilterInfo] = React.useState<{ candidates: number; unknown: number; skipped: boolean }>({ candidates: 0, unknown: 0, skipped: false });
+  const [envProgress, setEnvProgress] = React.useState<{ done: number; total: number }>();
   const [envLoading, setEnvLoading] = React.useState(true);
   const [envError, setEnvError] = React.useState<string>();
   const [source, setSource] = React.useState<IEnvironment>();
@@ -277,9 +279,13 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
 
   // ------------------------------------------------------------ Laden
 
+  // Generation des Ladevorgangs – ältere (z. B. Hintergrund-Erneuerung) dürfen neuere nicht überschreiben
+  const envGenRef = React.useRef(0);
   const loadEnvironments = React.useCallback((force: boolean) => {
+    const gen = ++envGenRef.current;
     setEnvLoading(true);
     setEnvError(undefined);
+    setEnvProgress(undefined);
     if (force) {
       // Ausdrücklich neu laden: Merker „kein Zugriff“ zurücksetzen und Rechte neu prüfen (Rollen können sich geändert haben)
       writeNoAccess(props.userLogin, new Set<string>());
@@ -287,21 +293,31 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       DataverseService.clearAllAccessCaches();
       setAccessReload(x => x + 1);
     }
-    powerPlatform.getEnvironments(force)
-      .then(r => {
-        setEnvironments(r.environments);
-        setEnvSources({ adminOnly: r.adminOnlyCount, manual: r.manualCount });
-        if (r.stale) {
-          // Liste aus dem Zwischenspeicher sofort zeigen und still im Hintergrund erneuern
-          powerPlatform.getEnvironments(true).then(fresh => {
-            setEnvironments(fresh.environments);
-            setEnvSources({ adminOnly: fresh.adminOnlyCount, manual: fresh.manualCount });
-          }, () => undefined);
+    // Nur Umgebungen zeigen, in denen die Person System Administrator oder System Customizer ist
+    const applyRoleFilter = (candidates: IEnvironment[], forceRoles: boolean, showProgress: boolean): Promise<void> =>
+      filterEnvironmentsByRole(aadHttpClientFactory, powerPlatform, props.userLogin, candidates, {
+        force: forceRoles,
+        isManual: id => powerPlatform.isManual(id),
+        onProgress: showProgress ? (done, total) => { if (gen === envGenRef.current) { setEnvProgress({ done, total }); } } : undefined
+      }).then(f => {
+        if (gen === envGenRef.current) {
+          setAllCandidates(candidates);
+          setEnvironments(f.environments);
+          setEnvFilterInfo({ candidates: f.candidates, unknown: f.unknown, skipped: f.skipped });
         }
-      })
-      .catch(e => setEnvError(errorMessage(e)))
-      .then(() => setEnvLoading(false), () => undefined);
-  }, [powerPlatform, props.userLogin]);
+      });
+    powerPlatform.getEnvironments(force)
+      .then(r => applyRoleFilter(r.environments, force, true).then(() => {
+        if (r.stale) {
+          // Liste aus dem Zwischenspeicher sofort zeigen und still im Hintergrund erneuern (gemerkte Rollen gelten weiter)
+          powerPlatform.getEnvironments(true)
+            .then(fresh => gen === envGenRef.current ? applyRoleFilter(fresh.environments, false, false) : undefined)
+            .catch(() => undefined);
+        }
+      }))
+      .catch(e => { if (gen === envGenRef.current) { setEnvError(errorMessage(e)); } })
+      .then(() => { if (gen === envGenRef.current) { setEnvLoading(false); setEnvProgress(undefined); } }, () => undefined);
+  }, [powerPlatform, props.userLogin, aadHttpClientFactory]);
 
   React.useEffect(() => loadEnvironments(false), [loadEnvironments]);
 
@@ -1196,7 +1212,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
         title={props.title}
         firstName={props.firstName}
         environmentCount={envLoading ? undefined : environments.length}
-        environmentHint={envLoading ? undefined : environmentHint(environments.length, envSources.adminOnly, envSources.manual)}
+        environmentHint={envLoading ? undefined : environmentHint(environments.length, envFilterInfo)}
         refreshDisabled={envLoading || running}
         onShowRights={() => setRightsHelpOpen(true)}
         onRefresh={() => loadEnvironments(true)}
@@ -1230,7 +1246,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
           )}
           {envLoading ? (
             <Spinner
-              label="Umgebungen werden geladen …"
+              label={envProgress ? `Deine Rollen werden geprüft … (${envProgress.done} von ${envProgress.total} Umgebungen)` : 'Umgebungen werden geladen …'}
               styles={{
                 root: { marginTop: 24 },
                 label: { color: 'var(--pplf-on-page-muted, #5c5c5c)' },
@@ -1799,7 +1815,7 @@ const SolutionTransferApp: React.FC<ISolutionTransferProps> = (props) => {
       <AddEnvironmentDialog
         hidden={!addEnvFor}
         factory={aadHttpClientFactory}
-        loadSuggestions={() => powerPlatform.getDiscoverySuggestions(environments)}
+        loadSuggestions={() => powerPlatform.getDiscoverySuggestions(allCandidates.length > 0 ? allCandidates : environments)}
         onDismiss={() => setAddEnvFor(undefined)}
         onAdded={env => {
           powerPlatform.addManualEnvironment(env);

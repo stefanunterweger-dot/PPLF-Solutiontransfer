@@ -132,8 +132,9 @@ export const AddEnvironmentDialog: React.FC<IAddEnvironmentDialogProps> = ({ hid
     >
       <Stack tokens={{ childrenGap: 10 }}>
         <Text block>
-          In der Liste stehen dieselben Umgebungen wie in make.powerapps.com (nur solche mit Dataverse) und die, die du
-          als Admin verwaltest. Fehlt eine, wähle sie unten aus oder gib ihre URL ein.
+          In der Liste stehen nur Umgebungen mit Dataverse, in denen du <strong>System Administrator</strong> oder{' '}
+          <strong>System Customizer</strong> bist. Fehlt eine (z. B. Rolle über eine Entra-Gruppe, Umgebung aber noch nie
+          geöffnet), wähle sie unten aus oder gib ihre URL ein.
         </Text>
         {loadSuggestions && (
           <div>
