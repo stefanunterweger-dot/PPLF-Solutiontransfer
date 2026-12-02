@@ -500,7 +500,17 @@ describe('Ausgeblendete Solutions', () => {
   const sf = require('./solutionFilter') as typeof import('./solutionFilter');
 
   it('liest die Einstellung: ohne Wert die drei Lists-Vorlagen, sonst eine Zeile je Muster, unsichere Muster verworfen', () => {
-    expect(sf.parseHiddenPatterns(undefined)).toEqual(['Work_progress_tracker_*', 'Content_scheduler_*', 'Recruitment_tracker_*']);
+    expect(sf.parseHiddenPatterns(undefined)).toEqual(['Work_progress_tracker_*', 'Content_scheduler_*', 'Recruitment_tracker_*', 'Media_library_?????', 'Invoices_?????']);
+    // SharePoint-Bibliotheksvorlagen (Medienbibliothek, Rechnungen)
+    expect(sf.isHiddenSolution('Media_library_36k00', sf.DEFAULT_HIDDEN_SOLUTIONS)).toBe(true);
+    expect(sf.isHiddenSolution('Invoices_c2yle', sf.DEFAULT_HIDDEN_SOLUTIONS)).toBe(true);
+    expect(sf.isHiddenSolution('Media_library_bilds', sf.DEFAULT_HIDDEN_SOLUTIONS)).toBe(true);
+    expect(sf.isHiddenSolution('PPLF_Invoices', sf.DEFAULT_HIDDEN_SOLUTIONS)).toBe(false);
+    // eigene Solutions mit ähnlichem Namen bleiben sichtbar
+    expect(sf.isHiddenSolution('Invoices_Freigabe', sf.DEFAULT_HIDDEN_SOLUTIONS)).toBe(false);
+    expect(sf.isHiddenSolution('Media_library_App', sf.DEFAULT_HIDDEN_SOLUTIONS)).toBe(false);
+    // Muster mit ? werden nicht schon beim Abruf gefiltert
+    expect(sf.serverPrefixes(['Invoices_?????', 'Content_scheduler_*'])).toEqual(['Content_scheduler_']);
     expect(sf.parseHiddenPatterns('')).toEqual([]);
     expect(sf.parseHiddenPatterns("Issue_tracker_*\n  Asset_*  ;foo') or (x\n*\nissue_tracker_*")).toEqual(['Issue_tracker_*', 'Asset_*']);
     expect(sf.parseHiddenPatterns(42)).toEqual([]);
@@ -541,5 +551,9 @@ describe('Platzhalter-Vergleich', () => {
     expect(sf.isHiddenSolution('a_b_c', ['a*b*c'])).toBe(true);
     expect(sf.isHiddenSolution('a_c_b', ['a*b*c'])).toBe(false);
     expect(sf.isHiddenSolution('abc', ['abc*bc'])).toBe(false);
+    expect(sf.isHiddenSolution('ab_12345', ['ab_?????'])).toBe(true);
+    expect(sf.isHiddenSolution('ab_1234', ['ab_?????'])).toBe(false);
+    expect(sf.isHiddenSolution('ab_123456', ['ab_?????'])).toBe(false);
+    expect(sf.isHiddenSolution('xa_y_z', ['?a*z'])).toBe(true);
   });
 });

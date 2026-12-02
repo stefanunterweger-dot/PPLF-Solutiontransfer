@@ -18,7 +18,7 @@ import { PowerPlatformService } from './services/PowerPlatformService';
 import { LogService } from './services/LogService';
 import { AssetService } from './services/AssetService';
 import { DEFAULT_DESIGN, normalizeDesign, type IDesignSettings } from './design/designSettings';
-import { DEFAULT_HIDDEN_SOLUTIONS, parseHiddenPatterns } from './services/solutionFilter';
+import { DEFAULT_HIDDEN_SOLUTIONS, parseHiddenPatterns, PREVIOUS_DEFAULT_HIDDEN_SOLUTIONS } from './services/solutionFilter';
 // Die Einstellungsseite (Farbwähler, Bildfeld …) wird nur beim Öffnen der Einstellungen geladen – nicht für jeden Leser
 import type * as DesignPane from './propertyPane/designPage';
 import type * as PaneFields from './propertyPane/customFields';
@@ -80,7 +80,9 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
     });
 
     // Bestehende Webparts: Standard-Muster für ausgeblendete Solutions eintragen (in den Einstellungen sichtbar und änderbar)
-    if (typeof this.properties.hiddenSolutions !== 'string') {
+    // Ein unverändert übernommener früherer Standard wird auf den neuen gehoben (selbst angepasste Listen bleiben unverändert)
+    if (typeof this.properties.hiddenSolutions !== 'string' ||
+      PREVIOUS_DEFAULT_HIDDEN_SOLUTIONS.indexOf(this.properties.hiddenSolutions.replace(/\r/g, '').trim()) >= 0) {
       this.properties.hiddenSolutions = DEFAULT_HIDDEN_SOLUTIONS.join('\n');
     }
 
@@ -242,7 +244,7 @@ export default class SolutionTransferWebPart extends BaseClientSideWebPart<ISolu
                   description: strings.HiddenSolutionsDescription,
                   multiline: true,
                   rows: 4,
-                  onGetErrorMessage: (v: string) => (v || '').split(/[\r\n,;]+/).some(p => !!p.trim() && !/^[A-Za-z0-9_*]+$/.test(p.trim()))
+                  onGetErrorMessage: (v: string) => (v || '').split(/[\r\n,;]+/).some(p => !!p.trim() && !/^[A-Za-z0-9_*?]+$/.test(p.trim()))
                     ? strings.HiddenSolutionsInvalid : ''
                 }),
                 PropertyPaneTextField('helpUrl', {
