@@ -939,6 +939,8 @@ describe('Verschieben: Regeln (rein)', () => {
     expect(keep({ shared: 'yes', sharedCount: 2 })).toContain('geteilt');
     expect(keep({ shared: 'unknown' })).toContain('nicht prüfen');
     expect(keep({ readDepthGlobal: false })).toContain('Rechten');
+    expect(keep({ readDepthGlobal: false, readDepthDetail: 'Lesen von Flows: Organisation, Lesen von Verbindungsreferenzen: Benutzer' }))
+      .toContain('gefunden: Lesen von Flows: Organisation, Lesen von Verbindungsreferenzen: Benutzer');
     expect(keep({ otherRefs: undefined })).toContain('nicht prüfen');
     expect(keep({ otherRefs: ['Andere Referenz'] })).toContain('Andere Referenz');
     expect(keep({ otherFlows: undefined })).toContain('Power-Automate');
@@ -976,7 +978,7 @@ describe('Verschieben: Ablauf gegen nachgebildetes Dataverse', () => {
   interface IRoute { re: RegExp; fn: (u: string, init: { method: string; body?: string }) => IFakeResponse }
 
   /** Quelle und Ziel mit je eigenen Antworten; alle Aufrufe in einer gemeinsamen Liste (Reihenfolge prüfbar). */
-  function setup(name: string, opts: { targetFlowOn?: boolean; tables?: boolean; agentTargetStatus?: number; agentTargetPublished?: boolean } = {}): {
+  function setup(name: string, opts: { targetFlowOn?: boolean; tables?: boolean; agentTargetStatus?: number; agentTargetPublished?: boolean; canvas?: boolean } = {}): {
     ctx: import('./MoveService').IMoveContext; calls: string[]; deletedConnections: string[]
   } {
     const calls: string[] = [];
@@ -987,7 +989,11 @@ describe('Verschieben: Ablauf gegen nachgebildetes Dataverse', () => {
     const sourceRoutes: IRoute[] = [
       { re: /solutioncomponents\?\$select=componenttype,objectid&/, fn: () => response(200, { value: [
         { componenttype: 29, objectid: 'f1' }, { componenttype: CONNREF, objectid: 'r1' }, { componenttype: 380, objectid: 'v1' },
-        { componenttype: opts.tables ? 1 : 62, objectid: 'm1' }].concat(opts.agentTargetStatus !== undefined ? [{ componenttype: 10200, objectid: 'b1' }] : []) }) },
+        { componenttype: opts.tables ? 1 : 62, objectid: 'm1' }].concat(opts.agentTargetStatus !== undefined ? [{ componenttype: 10200, objectid: 'b1' }] : [])
+        .concat(opts.canvas ? [{ componenttype: 300, objectid: 'c1' }] : []) }) },
+      { re: /^GET .*canvasapps\?\$select=canvasappid,displayname/, fn: () => response(200, { value: [
+        { canvasappid: 'c1', displayname: 'TEST APP', name: 'cr_testapp_1a2b3', canvasapptype: 0, ismanaged: false,
+          lastmodifiedtime: '2026-01-01T00:00:00Z', lastpublishtime: '2026-01-01T00:00:30Z' }] }) },
       { re: /^GET .*bots\?\$select=botid,name,schemaname/, fn: () => response(200, { value: [
         { botid: 'b1', name: 'Helfer', schemaname: 'pplf_helfer', ismanaged: false, publishedon: '2026-01-01T00:00:00Z' }] }) },
       { re: /EntityDefinitions\(LogicalName='connectionreference'\)\?\$select=ObjectTypeCode/, fn: () => response(200, { ObjectTypeCode: CONNREF }) },
@@ -1014,8 +1020,10 @@ describe('Verschieben: Ablauf gegen nachgebildetes Dataverse', () => {
       { re: /^GET .*workflows\?\$select=workflowid,name&\$filter=category eq 5 and contains/, fn: () => response(200, { value: [] }) }
     ];
     const targetRoutes: IRoute[] = [
-      { re: /bots\?\$select=botid,statuscode,publishedon/, fn: () => response(200, { value: [
-        { botid: 'b1', statuscode: opts.agentTargetStatus, publishedon: opts.agentTargetPublished ? '2026-02-01T00:00:00Z' : null }] }) },
+      // Canvas-App hat im Ziel eine andere ID, aber denselben eindeutigen Namen
+      { re: /canvasapps\?\$select=canvasappid,name&\$filter=name eq 'cr_testapp_1a2b3'/, fn: () => response(200, { value: [{ canvasappid: 'neu-im-ziel', name: 'cr_testapp_1a2b3' }] }) },
+      { re: /bots\?\$select=botid,schemaname,statuscode,publishedon/, fn: () => response(200, { value: [
+        { botid: 'anders-im-ziel', schemaname: 'pplf_helfer', statuscode: opts.agentTargetStatus, publishedon: opts.agentTargetPublished ? '2026-02-01T00:00:00Z' : null }] }) },
       { re: /workflows\?\$select=workflowid,statecode/, fn: () => response(200, { value: [{ workflowid: 'f1', statecode: opts.targetFlowOn === false ? 0 : 1 }] }) },
       { re: /connectionreferences\?\$select=connectionreferenceid,connectionreferencelogicalname,connectionid/, fn: () => response(200, { value: [
         { connectionreferenceid: 'r1', connectionreferencelogicalname: 'pplf_sp', connectionid: 'shared-sp-ziel' }] }) },
@@ -1076,13 +1084,12 @@ describe('Verschieben: Ablauf gegen nachgebildetes Dataverse', () => {
     expect(report.kept.map(k => k.text)).toEqual(['Siteübersicht – wird nicht automatisch gelöscht']);
   });
 
-  it('löscht nichts, was im Ziel nicht lauffähig ist – und behält dann auch die Solution', async () => {
+  it('löscht nichts, was im Ziel nicht lauffähig ist – die Solution selbst wird trotzdem gelöscht', async () => {
     const { ctx, calls } = setup('zielaus', { targetFlowOn: false });
     const report = await ms.executeMove(ctx);
-    expect(calls.filter(c => /^(PATCH|DELETE)/.test(c))).toEqual([]);
-    expect(report.containerDeleted).toBe(false);
-    expect(report.kept.filter(k => !k.final).length).toBe(3);
-    expect(report.containerKeptReason).toContain('weiteren Versuch');
+    expect(calls.filter(c => /^(PATCH|DELETE)/.test(c)).map(c => c.replace(/https:\/\/[^/]+\/api\/data\/v9\.2\//, ''))).toEqual(['DELETE solutions(s1)']);
+    expect(report.containerDeleted).toBe(true);
+    expect(report.kept.filter(k => !k.final).map(k => k.name).sort()).toEqual(['Liste', 'SharePoint', 'Urlaub melden']);
   });
 
   it('löscht bei Tabellen in der Solution gar nichts', async () => {
@@ -1099,16 +1106,25 @@ describe('Verschieben: Ablauf gegen nachgebildetes Dataverse', () => {
       const report = await ms.executeMove(ctx);
       expect(calls.some(x => x.indexOf('PvaDeleteBot') >= 0)).toBe(false);
       expect(report.kept.filter(k => k.name === 'Helfer')[0].text).toContain(c.status === 5 ? 'nicht bereitgestellt' : 'nicht veröffentlicht');
-      expect(report.containerDeleted).toBe(false);
     }
+  });
+
+  it('findet die Canvas-App im Ziel über ihren eindeutigen Namen (neue ID) und löscht sie in der Quelle', async () => {
+    const { ctx, calls } = setup('canvas', { canvas: true });
+    ctx.confirmedIds = ['f1', 'r1', 'v1', 'c1'];
+    const report = await ms.executeMove(ctx);
+    expect(calls.some(c => /DELETE .*canvasapps\(c1\)/.test(c))).toBe(true);
+    expect(report.kept.map(k => k.name)).not.toContain('TEST APP');
+    expect(report.containerDeleted).toBe(true);
   });
 
   it('löscht nur, was bestätigt wurde', async () => {
     const { ctx, calls } = setup('bestaetigt');
     ctx.confirmedIds = ['f1'];
     const report = await ms.executeMove(ctx);
-    // Variable und Referenz nicht bestätigt → bleiben; die Solution bleibt (nicht endgültiger Grund)
-    expect(calls.filter(c => /^DELETE/.test(c)).map(c => c.replace(/https:\/\/[^/]+\/api\/data\/v9\.2\//, ''))).toEqual(['DELETE workflows(f1)']);
-    expect(report.containerDeleted).toBe(false);
+    // Variable und Referenz nicht bestätigt → bleiben einzeln bestehen; die Solution selbst wird gelöscht
+    expect(calls.filter(c => /^DELETE/.test(c)).map(c => c.replace(/https:\/\/[^/]+\/api\/data\/v9\.2\//, ''))).toEqual(['DELETE workflows(f1)', 'DELETE solutions(s1)']);
+    expect(report.containerDeleted).toBe(true);
+    expect(report.kept.map(k => k.name)).toContain('Liste');
   });
 });

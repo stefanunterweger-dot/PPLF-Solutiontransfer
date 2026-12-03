@@ -30,15 +30,14 @@ const ENTITY_SETS: Record<MoveKind, string> = {
   cloudflow: 'workflows', canvasapp: 'canvasapps', appmodule: 'appmodules', agent: 'bots',
   envvar: 'environmentvariabledefinitions', connref: 'connectionreferences'
 };
-const ID_FIELDS: Record<MoveKind, string> = {
-  cloudflow: 'workflowid', canvasapp: 'canvasappid', appmodule: 'appmoduleid', agent: 'botid',
-  envvar: 'environmentvariabledefinitionid', connref: 'connectionreferenceid'
-};
 const WORKFLOW_KINDS: Record<number, string> = {
   0: 'Klassischer Workflow', 1: 'Dialog', 2: 'Geschäftsregel', 3: 'Aktion', 4: 'Geschäftsprozessfluss', 6: 'Desktop-Flow', 7: 'KI-Flow'
 };
 
 const typeLabel = (t: number): string => DataverseService.componentTypeLabel(t, true);
+/** Rechte-Tiefe in Worten (wie im Power Platform Admin Center) */
+const depthLabel = (d: string | undefined): string => ({ Basic: 'Benutzer', Local: 'Unternehmenseinheit', Deep: 'Unternehmenseinheit und darunter',
+  Global: 'Organisation' } as Record<string, string>)[d || ''] || 'kein Recht';
 const idFilter = (field: string, ids: string[]): string => encodeURIComponent(`(${ids.map(id => `${field} eq ${id}`).join(' or ')})`);
 
 /** Liest Datensätze in Blöcken zu 40 IDs. */
@@ -186,12 +185,13 @@ async function buildAnalysis(dv: DataverseService, solutionId: string): Promise<
     const modified = Date.parse(c.lastmodifiedtime || '');
     const published = Date.parse(c.lastpublishtime || '');
     const unpublished = !isNaN(modified) && (isNaN(published) || modified - published > 60 * 1000);
-    add({ id, componentType: TYPE_CANVASAPP, kind: 'canvasapp', name, managed: !!c.ismanaged, unpublishedChanges: unpublished },
+    add({ id, componentType: TYPE_CANVASAPP, kind: 'canvasapp', name, uniqueName: c.name, managed: !!c.ismanaged, unpublishedChanges: unpublished },
       unpublished ? keepOf('unpublished', 'hat gespeicherte, aber nicht veröffentlichte Änderungen – die fehlen im Ziel; erst veröffentlichen und erneut übertragen') : undefined);
   });
   missing(TYPE_CANVASAPP, canvasIds, canvases && canvases.map(c => ({ id: lc(c.canvasappid) })), 'canvasapp');
 
-  (apps || []).forEach(a => add({ id: lc(a.appmoduleid), componentType: TYPE_APPMODULE, kind: 'appmodule', name: a.name || a.uniquename || a.appmoduleid, managed: !!a.ismanaged }));
+  (apps || []).forEach(a => add({ id: lc(a.appmoduleid), componentType: TYPE_APPMODULE, kind: 'appmodule', name: a.name || a.uniquename || a.appmoduleid,
+    uniqueName: a.uniquename, managed: !!a.ismanaged }));
   missing(TYPE_APPMODULE, appIds, apps && apps.map(a => ({ id: lc(a.appmoduleid) })), 'appmodule');
 
   if (botType !== undefined) {
@@ -344,46 +344,42 @@ async function buildAnalysis(dv: DataverseService, solutionId: string): Promise<
  * Nach dem Import: Ist jede zu löschende Komponente im Ziel angekommen und lauffähig? Sonst bleibt sie in der Quelle
  * (nicht endgültig – nach dem Beheben kann man erneut verschieben).
  */
+/**
+ * Woran eine Komponente im Ziel wiedererkannt wird. Flows behalten beim Import ihre ID; Canvas-Apps bekommen im Ziel
+ * eine neue ID und werden deshalb – wie Apps, Agents, Variablen und Referenzen – über ihren eindeutigen Namen gesucht.
+ */
+const TARGET_KEYS: Record<MoveKind, { field: string; value: (i: IMoveItem) => string | undefined; guid?: boolean }> = {
+  cloudflow: { field: 'workflowid', value: i => i.id, guid: true },
+  canvasapp: { field: 'name', value: i => i.uniqueName },
+  appmodule: { field: 'uniquename', value: i => i.uniqueName },
+  agent: { field: 'schemaname', value: i => i.schemaName },
+  connref: { field: 'connectionreferencelogicalname', value: i => i.logicalName },
+  envvar: { field: 'schemaname', value: i => i.schemaName }
+};
+
 async function verifyInTarget(tgt: DataverseService, items: IMoveItem[]): Promise<Record<string, IKeep>> {
   const kept: Record<string, IKeep> = {};
-  const byKind = (k: MoveKind): IMoveItem[] => items.filter(i => i.kind === k);
-  const check = async (kind: MoveKind, select: string, judge: (item: IMoveItem, row: Record<string, unknown> | undefined) => IKeep | undefined): Promise<void> => {
-    const list = byKind(kind);
+  const check = async (kind: MoveKind, select: string, judge: (item: IMoveItem, row: Record<string, unknown>) => IKeep | undefined,
+    expand: string = ''): Promise<void> => {
+    const list = items.filter(i => i.kind === kind);
     if (list.length === 0) {
       return;
     }
-    let rows: Record<string, unknown>[];
+    const key = TARGET_KEYS[kind];
+    const keyOf = (i: IMoveItem): string => (key.value(i) || '').toLowerCase();
+    const rows: Record<string, unknown>[] = [];
     try {
-      rows = kind === 'connref'
-        ? await (async () => {
-          const out: Record<string, unknown>[] = [];
-          for (const part of chunk(list.filter(i => !!i.logicalName), 25)) {
-            out.push(...await tgt.queryAll<Record<string, unknown>>(`connectionreferences?$select=${select}&$filter=${encodeURIComponent(
-              part.map(i => `connectionreferencelogicalname eq ${odataString(i.logicalName as string)}`).join(' or '))}`));
-          }
-          return out;
-        })()
-        : kind === 'envvar'
-          ? await (async () => {
-            const out: Record<string, unknown>[] = [];
-            for (const part of chunk(list.filter(i => !!i.schemaName), 25)) {
-              out.push(...await tgt.queryAll<Record<string, unknown>>(`environmentvariabledefinitions?$select=${select}` +
-                `&$expand=environmentvariabledefinition_environmentvariablevalue($select=value)&$filter=${encodeURIComponent(
-                  part.map(i => `schemaname eq ${odataString(i.schemaName as string)}`).join(' or '))}`));
-            }
-            return out;
-          })()
-          : await readByIds<Record<string, unknown>>(tgt, ENTITY_SETS[kind], ID_FIELDS[kind], select, list.map(i => i.id));
+      for (const part of chunk(list.filter(i => !!keyOf(i)), 25)) {
+        const filter = part.map(i => `${key.field} eq ${key.guid ? key.value(i) : odataString(key.value(i) as string)}`).join(' or ');
+        const found = await tgt.queryAll<Record<string, unknown>>(`${ENTITY_SETS[kind]}?$select=${select}${expand}&$filter=${encodeURIComponent(filter)}`);
+        found.forEach(r => rows.push(r));
+      }
     } catch (e) {
       list.forEach(i => { kept[i.id] = keepOf('checkFailed', `Abgleich mit dem Ziel fehlgeschlagen (${errorMessage(e)})`); });
       return;
     }
     list.forEach(i => {
-      const row = rows.filter(r => kind === 'connref'
-        ? String(r.connectionreferencelogicalname || '').toLowerCase() === (i.logicalName || '').toLowerCase()
-        : kind === 'envvar'
-          ? String(r.schemaname || '').toLowerCase() === (i.schemaName || '').toLowerCase()
-          : String(r[ID_FIELDS[kind]] || '').toLowerCase() === i.id)[0];
+      const row = keyOf(i) ? rows.filter(r => String(r[key.field] || '').toLowerCase() === keyOf(i))[0] : undefined;
       const keep = row ? judge(i, row) : keepOf('notInTarget', 'ist im Ziel nicht vorhanden');
       if (keep) {
         kept[i.id] = keep;
@@ -391,23 +387,23 @@ async function verifyInTarget(tgt: DataverseService, items: IMoveItem[]): Promis
     });
   };
   await Promise.all([
-    check('cloudflow', 'workflowid,statecode', (i, r) => i.on && Number(r && r.statecode) !== 1
+    check('cloudflow', 'workflowid,statecode', (i, r) => i.on && Number(r.statecode) !== 1
       ? keepOf('targetOff', 'ist im Ziel nicht eingeschaltet – sonst liefe der Flow nirgends') : undefined),
-    check('canvasapp', 'canvasappid', () => undefined),
-    check('appmodule', 'appmoduleid', () => undefined),
+    check('canvasapp', 'canvasappid,name', () => undefined),
+    check('appmodule', 'appmoduleid,uniquename', () => undefined),
     // Agent: im Ziel bereitgestellt (statuscode 1) und – falls in der Quelle veröffentlicht – auch dort veröffentlicht
-    check('agent', 'botid,statuscode,publishedon', (i, r) => Number(r && r.statuscode) !== 1
+    check('agent', 'botid,schemaname,statuscode,publishedon', (i, r) => Number(r.statuscode) !== 1
       ? keepOf('targetOff', 'ist im Ziel nicht bereitgestellt (läuft noch, fehlgeschlagen oder Copilot-Studio-Kapazität fehlt) – sonst liefe der Agent nirgends')
-      : i.published && !(r && r.publishedon)
-        ? keepOf('targetOff', 'ist im Ziel noch nicht veröffentlicht – erst in Copilot Studio veröffentlichen, dann erneut verschieben')
+      : i.published && !r.publishedon
+        ? keepOf('targetOff', 'ist im Ziel noch nicht veröffentlicht – sonst liefe der Agent nirgends')
         : undefined),
-    check('connref', 'connectionreferenceid,connectionreferencelogicalname,connectionid', (i, r) => r && r.connectionid
+    check('connref', 'connectionreferenceid,connectionreferencelogicalname,connectionid', (i, r) => r.connectionid
       ? undefined : keepOf('targetUnbound', 'ist im Ziel keiner Verbindung zugeordnet')),
     check('envvar', 'environmentvariabledefinitionid,schemaname,defaultvalue', (i, r) => {
-      const values = ((r && r.environmentvariabledefinition_environmentvariablevalue) || []) as { value?: string }[];
-      const hasValue = !!(r && r.defaultvalue) || values.some(v => !!v.value);
+      const values = (r.environmentvariabledefinition_environmentvariablevalue || []) as { value?: string }[];
+      const hasValue = !!r.defaultvalue || values.some(v => !!v.value);
       return i.hasValue && !hasValue ? keepOf('targetNoValue', 'hat im Ziel keinen Wert – der Wert aus der Quelle ginge verloren') : undefined;
-    })
+    }, '&$expand=environmentvariabledefinition_environmentvariablevalue($select=value)')
   ]);
   return kept;
 }
@@ -568,24 +564,18 @@ export async function executeMove(ctx: IMoveContext): Promise<ICleanupReport> {
   ctx.onStep('moveDelete', report.failed.length ? 'error' : 'done', `${report.deleted.length} gelöscht` +
     (report.failed.length ? `, ${report.failed.length} fehlgeschlagen` : ''));
 
-  // 3. Solution selbst: nur löschen, wenn nichts aus vorübergehenden Gründen geblieben ist (sonst zum Nachsehen/Wiederholen behalten)
-  const transient = report.kept.filter(k => !k.final).length;
-  if (report.failed.length > 0 || transient > 0) {
-    report.containerKeptReason = report.failed.length > 0
-      ? 'Einige Löschungen sind fehlgeschlagen – zum Nachsehen und für einen weiteren Versuch bleibt sie bestehen.'
-      : `${transient} Teil${transient === 1 ? '' : 'e'} konnte${transient === 1 ? '' : 'n'} noch nicht gelöscht werden (z. B. im Ziel noch nicht lauffähig) – für einen weiteren Versuch bleibt sie bestehen.`;
-    ctx.onStep('deleteSource', 'skipped', 'bleibt bestehen');
-  } else {
-    ctx.onStep('deleteSource', 'running');
-    try {
-      await src.deleteSolution(ctx.solution.solutionid);
-      Object.assign(report, { containerDeleted: true });
-      ctx.onStep('deleteSource', 'done');
-      log('success', `Solution „${ctx.solution.friendlyname}“ in der Quelle gelöscht.`);
-    } catch (e) {
-      report.failed.push({ kindLabel: 'Solution', name: ctx.solution.friendlyname, error: errorMessage(e) });
-      ctx.onStep('deleteSource', 'error', 'bitte manuell löschen');
-    }
+  // 3. Solution selbst löschen. Was bleibt, bleibt einzeln (außerhalb der Solution) in der Quelle bestehen und steht mit
+  //    Grund im Bericht – die Solution selbst wird nicht mehr gebraucht (sie liegt jetzt im Ziel).
+  ctx.onStep('deleteSource', 'running');
+  try {
+    await src.deleteSolution(ctx.solution.solutionid);
+    Object.assign(report, { containerDeleted: true });
+    ctx.onStep('deleteSource', 'done', report.kept.length > 0 ? `${report.kept.length} Teil${report.kept.length === 1 ? ' bleibt' : 'e bleiben'} einzeln bestehen` : undefined);
+    log('success', `Solution „${ctx.solution.friendlyname}“ in der Quelle gelöscht.`);
+  } catch (e) {
+    report.containerKeptReason = `Löschen fehlgeschlagen (${errorMessage(e)}) – bitte im Maker-Portal löschen.`;
+    report.failed.push({ kindLabel: 'Solution', name: ctx.solution.friendlyname, error: errorMessage(e) });
+    ctx.onStep('deleteSource', 'error', 'bitte manuell löschen');
   }
 
   // 4. Verbindungen, die nur noch die gelöschten Teile verwendet haben
@@ -633,15 +623,20 @@ async function removeUnusedConnections(
   const [srcConns, tgtConns, readDepth, flowsRaw, apps] = await Promise.all([
     settle(pp.getConnections(env)),
     settle(pp.getConnections(ctx.target.id)),
-    settle((async () => {
-      const names = (await Promise.all([src.getReadPrivilegeName('workflow'), src.getReadPrivilegeName('connectionreference')]))
-        .filter((x): x is string => !!x);
-      if (names.length < 2) {
-        return false;
+    // Lesetiefe für Flows und Verbindungsreferenzen (nur „Organisation“ sieht alle) – mit lesbarem Ergebnis für den Bericht
+    (async (): Promise<{ global: boolean; detail: string }> => {
+      try {
+        const [wf, cr] = await Promise.all([src.getReadPrivilegeName('workflow'), src.getReadPrivilegeName('connectionreference')]);
+        if (!wf || !cr) {
+          return { global: false, detail: 'Namen der Leserechte nicht ermittelbar' };
+        }
+        const depths = await src.getPrivilegeDepths([wf, cr]);
+        return { global: depths[wf] === 'Global' && depths[cr] === 'Global',
+          detail: `Lesen von Flows: ${depthLabel(depths[wf])}, Lesen von Verbindungsreferenzen: ${depthLabel(depths[cr])}` };
+      } catch (e) {
+        return { global: false, detail: `Rechte nicht lesbar: ${errorMessage(e)}` };
       }
-      const depths = await src.getPrivilegeDepths(names);
-      return names.every(nm => depths[nm] === 'Global');
-    })()),
+    })(),
     settle(pp.listFlowsRaw(env)),
     settle(pp.listApps(env))
   ]);
@@ -685,7 +680,8 @@ async function removeUnusedConnections(
       runIsMe: !!conn && !!ctx.user.login && runAccount(conn).toLowerCase() === ctx.user.login.toLowerCase() && !conn.accountGuessed,
       sameAccountInTarget: targetSame,
       shared: shared.shared, sharedCount: shared.count,
-      readDepthGlobal: readDepth === true,
+      readDepthGlobal: readDepth.global,
+      readDepthDetail: readDepth.detail,
       otherRefs: otherRefs ? otherRefs.map(r => r.connectionreferencedisplayname || r.connectionreferencelogicalname || '?') : undefined,
       otherFlows,
       // Alle Apps, auf die die Person Zugriff hat (eigene und mit ihr geteilte) – sie nutzen beim Öffnen ihre Verbindungen

@@ -67,9 +67,9 @@ const KeptList: React.FC<{ items: { label: string; text: string }[] }> = ({ item
   );
 };
 
-/** Was nach den Komponenten passiert – passend zur Regel in executeMove (Solution bleibt bei vorübergehenden Gründen). */
-const afterText = (plan: IMovePlan): string => plan.kept.some(k => !k.keep.final)
-  ? ' – die Solution selbst bleibt bestehen, weil einige Teile noch nicht sicher geprüft werden konnten.'
+/** Was nach den Komponenten passiert (passend zu executeMove: die Solution wird immer gelöscht). */
+const afterText = (plan: IMovePlan): string => plan.kept.length > 0
+  ? ', danach die Solution selbst und Verbindungen, die sonst niemand nutzt. Was bleibt, bleibt einzeln (außerhalb einer Solution) bestehen.'
   : ', danach die Solution selbst und Verbindungen, die sonst niemand nutzt.';
 
 const kindOf = (k: { item: { kind?: keyof typeof MOVE_KIND_LABELS; componentType: number; name: string } }): string =>
@@ -194,7 +194,7 @@ export const CleanupReportView: React.FC<{ report: ICleanupReport }> = ({ report
       )}
       {kept.length > 0 && (
         <MessageBar messageBarType={MessageBarType.warning} isMultiline>
-          <strong>Bleibt bestehen:</strong>
+          <strong>Bleibt bestehen{report.containerDeleted ? ' (jetzt einzeln, außerhalb einer Solution)' : ''}:</strong>
           <KeptList items={kept} />
         </MessageBar>
       )}

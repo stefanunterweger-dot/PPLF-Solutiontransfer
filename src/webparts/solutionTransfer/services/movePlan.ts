@@ -55,6 +55,8 @@ export interface IMoveItem {
   connectorId?: string;
   /** Umgebungsvariable / Agent */
   schemaName?: string;
+  /** Canvas-App / modellgesteuerte App: eindeutiger Name (zum Wiederfinden im Ziel – Canvas-Apps bekommen dort eine neue ID) */
+  uniqueName?: string;
   /** Umgebungsvariable: hat in der Quelle einen Wert (aktuell oder Standard) */
   hasValue?: boolean;
   /** Agent: in der Quelle veröffentlicht (z. B. in Teams) */
@@ -274,6 +276,8 @@ export interface IConnectionFacts {
   sharedCount?: number;
   /** Lesetiefe „Organisation“ für Flows und Verbindungsreferenzen (sonst ist „sonst niemand“ nicht prüfbar) */
   readDepthGlobal: boolean;
+  /** gefundene Rechte in Worten (für den Grund) */
+  readDepthDetail?: string;
   /** andere Verbindungsreferenzen der Umgebung (undefined = nicht prüfbar) */
   otherRefs?: string[];
   /** andere Flows (undefined = nicht prüfbar) */
@@ -315,7 +319,8 @@ export function decideConnection(f: IConnectionFacts): { remove: boolean; reason
       : 'ob sie mit anderen geteilt ist, ließ sich nicht prüfen');
   }
   if (!f.readDepthGlobal) {
-    return keepIt('mit deinen Rechten ist nicht vollständig prüfbar, ob andere Flows oder Verbindungsreferenzen sie nutzen');
+    return keepIt('mit deinen Rechten ist nicht vollständig prüfbar, ob andere Flows oder Verbindungsreferenzen sie nutzen – ' +
+      `dafür braucht es Lesen auf Ebene „Organisation“${f.readDepthDetail ? ` (gefunden: ${f.readDepthDetail})` : ''}`);
   }
   if (!f.otherRefs) {
     return keepIt('ob andere Verbindungsreferenzen sie nutzen, ließ sich nicht prüfen');
@@ -422,9 +427,10 @@ export function summarizeCleanup(r: ICleanupReport): string {
   parts.push(`In der Quelle gelöscht: ${r.deleted.length} Komponente${r.deleted.length === 1 ? '' : 'n'}` +
     (r.connectionsDeleted.length ? ` und ${r.connectionsDeleted.length} Verbindung${r.connectionsDeleted.length === 1 ? '' : 'en'}` : '') +
     (r.containerDeleted ? ' sowie die Solution selbst' : '') + '.');
-  const keptCount = r.kept.length + r.connectionsKept.length;
-  if (keptCount > 0) {
-    parts.push(`${keptCount} Teil${keptCount === 1 ? ' bleibt' : 'e bleiben'} bestehen (mit Grund).`);
+  const keptNames = r.kept.map(k => `${k.kindLabel} „${k.name}“`).concat(r.connectionsKept.map(c => `Verbindung ${c.name}`));
+  if (keptNames.length > 0) {
+    parts.push(`Bestehen ${keptNames.length === 1 ? 'bleibt' : 'bleiben'}: ${keptNames.slice(0, 4).join(', ')}` +
+      `${keptNames.length > 4 ? ` und ${keptNames.length - 4} weitere` : ''} (Gründe unter „In der Quelle“).`);
   }
   if (r.failed.length > 0) {
     parts.push(`${r.failed.length} Löschung${r.failed.length === 1 ? '' : 'en'} fehlgeschlagen.`);

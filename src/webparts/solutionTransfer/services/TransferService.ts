@@ -378,7 +378,8 @@ export async function runTransfer(
         solution: plan.solution, confirmedIds: plan.move.confirmedIds, onStep: (k, s, d) => cb.onStep(k, s, d), onLog: cb.onLog
       });
       Object.assign(result, { cleanup: report, sourceDeleted: report.containerDeleted });
-      moveProblem = !!report.skipped || report.failed.length > 0 || report.leftOff.length > 0;
+      // Auch melden, wenn etwas nur aus Sicherheitsgründen geblieben ist (z. B. im Ziel nicht lauffähig)
+      moveProblem = !!report.skipped || report.failed.length > 0 || report.leftOff.length > 0 || report.kept.some(k => !k.final);
     }
     result.message = `${result.message} ${summarizeCleanup(result.cleanup as ICleanupReport)}`;
   }
@@ -388,9 +389,11 @@ export async function runTransfer(
     result.nextSteps = nextSteps(plan.kind || 'solution', plan.source, plan.target, o.managed, agentId, post);
     if (moveProblem) {
       result.nextSteps.unshift({
-        text: 'Verschieben: In der Quelle ist nicht alles wie geplant gelöscht worden – Details unter „In der Quelle“. ' +
-          'Nach dem Beheben kann die Solution erneut verschoben werden – dabei NICHT „Als Upgrade importieren“ wählen, ' +
-          'sonst löscht das Upgrade die schon verschobenen Teile auch im Ziel.',
+        text: result.cleanup && result.cleanup.skipped
+          ? 'Verschieben: In der Quelle wurde nichts gelöscht – Grund unter „In der Quelle“. Nach dem Beheben kann die Solution ' +
+            'erneut verschoben werden – dabei NICHT „Als Upgrade importieren“ wählen.'
+          : 'Verschieben: Einige Teile sind in der Quelle geblieben – welche und warum, steht unter „In der Quelle“. Sie liegen dort ' +
+            'jetzt außerhalb einer Solution; nach dem Prüfen (z. B. im Ziel einschalten) bei Bedarf im Maker-Portal löschen.',
         url: `https://make.powerapps.com/environments/${encodeURIComponent(plan.source.id)}/solutions`,
         linkText: 'Lösungen in der Quelle'
       });
